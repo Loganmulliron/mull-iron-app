@@ -1,1 +1,154 @@
-# mull-iron-app
+# Mull Iron field app
+
+Phone and tablet app for Mull Iron crews (structural steel erection, Ironworkers Local 17, Cleveland). One Expo / React Native codebase for the App Store and Google Play, plus a small API and Postgres database for timesheets, the directory, and job-site emergency cards.
+
+The injury guide is a **draft**. It is bundled in the app and works with no signal. It is not for use on a live job until Mull Iron's safety manager and a licensed physician sign off. The app keeps that banner on every safety screen.
+
+## What the first version does
+
+- **Home.** Mull Iron wordmark and logo slot, a red SAFETY button that stays on screen, and tiles for Timesheets and Contacts. Announcements, Documents, and Jobs are labeled coming soon.
+- **Safety.** "WHAT HAPPENED? TAP ONE" for 14 scenarios. Each scenario has the call-911-if box, numbered steps, a don't list, an after line, physician-review flags marked `[TBC*]`, a Call 911 button, and Home and Notify & Report. Emergency info for the selected job (hospital, AED, first-aid kit, eyewash, first-aider, foreman, safety manager, GC, Local 17 steward, and the rest of the card) is on the safety screens with tap-to-call. Admins edit the card.
+- **Timesheets.** A foreman enters regular and overtime hours for themselves and the crew by job and day, with an optional cost code and notes. They save a draft and submit the week. An admin approves or rejects, and downloads a CSV for a week, a job, or both. A worker can read the hours entered for them.
+- **Contacts.** Searchable directory with tap-to-call, tap-to-text, and email. Admins add and edit. The seeded people are examples (`@example.com`, 555 numbers), not real employees.
+
+## Demo logins
+
+Password for every sample account: `demo1234`
+
+| Role | Name | Email |
+| --- | --- | --- |
+| Admin (safety manager) | Avery Chen | avery.chen@example.com |
+| Foreman | Dana Okonkwo | dana.okonkwo@example.com |
+| Worker | Marcus Hale | marcus.hale@example.com |
+
+Priya Shah (`priya.shah@example.com`) and Luis Romero (`luis.romero@example.com`) are also worker logins with the same password, so they show up on the crew list.
+
+Dana's current week is a draft. The week of Nov 30, 2026 is submitted and waiting on Avery. The week of Nov 23, 2026 is already approved, which is what the CSV export uses when "Approved only" is on.
+
+## Run it on a phone (Expo Go)
+
+You need Node 22 or newer. From this folder:
+
+```bash
+npm install --prefix server
+npm install --prefix mobile
+```
+
+Start the API (leave this running):
+
+```bash
+npm run dev
+```
+
+That listens on port 4000 and creates a local Postgres-compatible database the first time. The log prints the demo logins.
+
+In a second terminal, start the app:
+
+```bash
+npm --prefix mobile start
+```
+
+Install **Expo Go** on the phone, join the same Wi-Fi as the computer, and scan the QR code. The phone reaches the API at `http://<your computer's LAN address>:4000` automatically, using the same address Expo uses for the packager. If that hop is blocked, stop Expo and start it with the address printed by `ipconfig` or `ip addr`:
+
+```bash
+cd mobile
+EXPO_PUBLIC_API_URL=http://192.168.1.20:4000 npx expo start
+```
+
+Replace `192.168.1.20` with your computer. Allow inbound TCP 4000 if a firewall prompts.
+
+To click through it in a browser instead:
+
+```bash
+npm --prefix mobile run web
+```
+
+Open http://localhost:8081. The web preview talks to http://localhost:4000.
+
+## Offline safety guide
+
+Scenario wording, the notify page, and hotlines are imported from `content/injuryGuide.ts`. They are in the app binary. Opening SAFETY does not wait on the network. Job-site cards ship with two example sites and are saved on the device after the API has been reached once, so a later loss of signal still shows the last card. Witness notes on Notify & Report stay on the phone.
+
+Edit the guide in `content/injuryGuide.ts`. Keep `[TBC*]` on any line that still needs a physician, and keep a matching note in that scenario's `flags`. Do not delete `DRAFT_BANNER` until the review is done.
+
+## Tests
+
+```bash
+npm test
+```
+
+That checks week boundaries, hour rules, who may submit or approve, CSV escaping, the 14 scenarios and their flags, and a full API pass: sign-in, save, submit, reject rules, approve, CSV, contacts, and site cards.
+
+## Hosted database
+
+Local development uses [PGlite](https://pglite.dev/) (Postgres in the API process, files under `server/data/`, not committed). For a real host, create a Postgres database (Supabase, Neon, RDS, or similar) and set:
+
+```bash
+DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/mulliron
+JWT_SECRET=a-long-random-string
+PORT=4000
+```
+
+See `server/.env.example`. Start the API the same way. Empty databases get the demo seed. Delete `server/data` if you want the local demo to reseed.
+
+Point the app at that host before you build:
+
+```bash
+EXPO_PUBLIC_API_URL=https://your-api.example
+```
+
+The checked-in `mobile/eas.json` still says `https://REPLACE-WITH-YOUR-API.example` for preview and production. Change that before building a store binary.
+
+## Build with EAS
+
+The native projects are generated by EAS (there is no committed `ios/` or `android/` folder). From `mobile/`:
+
+```bash
+npm install -g eas-cli
+eas login
+eas init
+```
+
+`eas init` attaches this project to an Expo account and writes the project id into `app.json`. Then:
+
+```bash
+eas build --profile preview --platform android
+eas build --profile preview --platform ios
+```
+
+Preview builds are for the crew to install directly (Android APK, iOS internal distribution). Store builds:
+
+```bash
+eas build --profile production --platform android
+eas build --profile production --platform ios
+```
+
+Bundle id / package name is `com.mulliron.field`. Change it in `mobile/app.json` if Mull Iron already owns a different id.
+
+## App Store and Google Play
+
+Do this only after the safety guide is approved and the API is on a real URL with real logins. The draft banner is still in the binary until you remove it.
+
+1. Enroll in the [Apple Developer Program](https://developer.apple.com/programs/) and [Google Play Console](https://play.google.com/console).
+2. Create the app records with the name **Mull Iron** and the bundle id `com.mulliron.field`.
+3. Host `docs/privacy-policy.md` at a public URL and use it in both consoles. It is a draft for counsel.
+4. In App Store Connect, set encryption to exempt (the app only uses HTTPS; `ITSAppUsesNonExemptEncryption` is already false). Category: Business. Do not list it as a medical device. Age rating: no restricted content. Privacy nutrition labels: contact info and user content (timesheets), not used for tracking.
+5. Play Console: complete the data-safety form the same way, the content-rating questionnaire, and app access instructions using the demo accounts only if a reviewer must sign in. Production should use real accounts by then.
+6. Screenshots: phone and tablet. The files in `docs/screenshots/` are a starting set from a web preview at phone (390×844) and tablet (834×1112) sizes. Store listings want device-framed shots from the production build too.
+7. Submit:
+
+```bash
+cd mobile
+eas submit --profile production --platform ios
+eas submit --profile production --platform android
+```
+
+The first iOS submit needs an App Store Connect app and an Apple team. The first Android submit needs a Play service account JSON key (`eas submit` prompts for it).
+
+## Next steps
+
+- **Hosting.** Put the API on any Node host and Postgres on Supabase, Neon, or RDS. Set `DATABASE_URL`, `JWT_SECRET`, and `EXPO_PUBLIC_API_URL`, then rebuild.
+- **Real logins.** Replace the shared demo password. The API uses email and a bcrypt hash today. A company directory (Google Workspace or the union hall's IdP) can sit in front of the same user table later. Shorten the 30-day token when you do.
+- **Payroll export.** CSV columns are `week_start, work_date, foreman, worker, job_number, job_name, cost_code, regular_hours, overtime_hours, notes, status`. "Approved only" is the default. That is not a certified payroll or union fringe file. Match the columns to whatever the office actually imports (Foundation, ComputerEase, or the Local 17 report) before anyone pays from it.
+- **Store accounts.** Apple Developer and Play Console accounts, a public privacy-policy URL, and a decision that the guide is approved for the field. Until that review, keep the draft banner and do not hand the safety module to a crew as their emergency procedure.
+- **Logo.** Replace `LogoSlot` in `mobile/src/components/ui.tsx` and the PNGs in `mobile/assets/` with the real Mull Iron mark.

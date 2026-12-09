@@ -1,0 +1,90 @@
+import Constants from 'expo-constants';
+import { Platform } from 'react-native';
+
+export class ApiError extends Error {
+  status: number;
+  details?: string[];
+
+  constructor(status: number, message: string, details?: string[]) {
+    super(message);
+    this.status = status;
+    this.details = details;
+  }
+}
+
+export function getApiUrl(): string {
+  const env = process.env.EXPO_PUBLIC_API_URL?.trim();
+  if (env) return env.replace(/\/$/, '');
+  const hostUri =
+    Constants.expoConfig?.hostUri ??
+    Constants.expoGoConfig?.debuggerHost;
+  const host = hostUri?.split(':')[0];
+  if (host && Platform.OS !== 'web') return `http://${host}:4000`;
+  return 'http://localhost:4000';
+}
+
+type Options = {
+  method?: string;
+  body?: unknown;
+  token?: string | null;
+};
+
+async function request(path: string, options: Options = {}): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    return await fetch(`${getApiUrl()}${path}`, {
+      method: options.method ?? 'GET',
+      headers: {
+        Accept: 'application/json',
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+      },
+      body: options.body ? JSON.stringify(options.body) : undefined,
+      signal: controller.signal,
+    });
+  } catch {
+    throw new ApiError(0, `Can't reach the Mull Iron server at ${getApiUrl()}.`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function api<T>(path: string, options: Options = {}): Promise<T> {
+  const response = await request(path, options);
+  const text = await response.text();
+  let data: { error?: string; errors?: string[] } = {};
+  if (text) {
+    try {
+      data = JSON.parse(text) as { error?: string; errors?: string[] };
+    } catch {
+      throw new ApiError(response.status, 'The server sent a response the app could not read.');
+    }
+  }
+  if (!response.ok) {
+    throw new ApiError(response.status, data.error || `Request failed (${response.status}).`, data.errors);
+  }
+  return data as T;
+}
+
+export async function apiText(path: string, token: string): Promise<string> {
+  const response = await request(path, { token });
+  const text = await response.text();
+  if (!response.ok) {
+    let message = 'Export failed.';
+    try {
+      message = (JSON.parse(text) as { error?: string }).error || message;
+    } catch {
+      /* the body is not JSON */
+    }
+    throw new ApiError(response.status, message);
+  }
+  return text;
+}
+
+export function errorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    return error.details?.length ? `${error.message}\n${error.details.join('\n')}` : error.message;
+  }
+  return 'Something went wrong.';
+}

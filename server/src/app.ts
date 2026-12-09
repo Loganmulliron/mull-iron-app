@@ -1,0 +1,627 @@
+import { randomUUID } from 'node:crypto';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import cors from 'cors';
+import { EMERGENCY_FIELDS } from '../../content/injuryGuide';
+import type { Contact, JobSite } from '../../content/types';
+import type { ExportRow, HoursLine, TimesheetLine, TimesheetWeek, User, WeekStatus } from '../../shared/types';
+import {
+  canTransition,
+  exportFilename,
+  filterExportRows,
+  mondayOf,
+  summarize,
+  toCsv,
+  validateWeek,
+} from '../../shared/timesheet';
+import { checkPassword, readToken, signToken } from './auth';
+import type { Database, Row } from './db';
+import { closeDb, getDb, migrate } from './db';
+import { seed } from './seed';
+
+export class HttpError extends Error {
+  status: number;
+  details?: string[];
+
+  constructor(status: number, message: string, details?: string[]) {
+    super(message);
+    this.status = status;
+    this.details = details;
+  }
+}
+
+function snake(key: string): string {
+  return key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+}
+
+function param(value: string | string[] | undefined): string {
+  if (Array.isArray(value)) return value[0] ?? '';
+  return value ?? '';
+}
+
+function queryValue(value: unknown): string {
+  if (Array.isArray(value)) return String(value[0] ?? '');
+  if (value == null) return '';
+  return String(value);
+}
+
+function mapUser(row: Row): User {
+  return {
+    id: String(row.id),
+    email: String(row.email),
+    name: String(row.name),
+    role: String(row.role) as User['role'],
+    phone: String(row.phone ?? ''),
+    title: String(row.title ?? ''),
+    department: String(row.department ?? ''),
+  };
+}
+
+function mapSite(row: Row): JobSite {
+  const emergency = Object.fromEntries(
+    EMERGENCY_FIELDS.map((field) => [field.key, String(row[snake(field.key)] ?? '')]),
+  );
+  return {
+    ...(emergency as unknown as JobSite),
+    id: String(row.id),
+    name: String(row.name),
+    jobNumber: String(row.job_number),
+    active: row.active === true || row.active === 1,
+  };
+}
+
+function mapContact(row: Row): Contact {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    title: String(row.title ?? ''),
+    department: String(row.department ?? ''),
+    phone: String(row.phone ?? ''),
+    email: String(row.email ?? ''),
+    active: row.active === true || row.active === 1,
+  };
+}
+
+function mapLine(row: Row): TimesheetLine {
+  return {
+    id: String(row.id),
+    workerId: row.worker_id == null ? null : String(row.worker_id),
+    workerName: String(row.worker_name),
+    jobNumber: String(row.job_number),
+    jobName: String(row.job_name ?? ''),
+    costCode: String(row.cost_code ?? ''),
+    workDate: String(row.work_date),
+    regularHours: Number(row.regular_hours),
+    overtimeHours: Number(row.overtime_hours),
+    notes: String(row.notes ?? ''),
+  };
+}
+
+function mapWeek(row: Row, lines: TimesheetLine[]): TimesheetWeek {
+  const totals = summarize(lines);
+  return {
+    id: String(row.id),
+    foremanId: String(row.foreman_id),
+    foremanName: String(row.foreman_name ?? ''),
+    weekStart: String(row.week_start),
+    status: String(row.status) as WeekStatus,
+    reviewNote: String(row.review_note ?? ''),
+    submittedAt: row.submitted_at == null ? null : String(row.submitted_at),
+    reviewedAt: row.reviewed_at == null ? null : String(row.reviewed_at),
+    lines,
+    totals: { regular: totals.regular, overtime: totals.overtime },
+  };
+}
+
+function normalizeLines(input: unknown): HoursLine[] {
+  if (!Array.isArray(input)) throw new HttpError(400, 'Hours are missing.');
+  return input.map((raw) => {
+    const row = (raw ?? {}) as Record<string, unknown>;
+    return {
+      workerName: String(row.workerName ?? ''),
+      workerId: row.workerId ? String(row.workerId) : null,
+      jobNumber: String(row.jobNumber ?? ''),
+      jobName: String(row.jobName ?? ''),
+      costCode: String(row.costCode ?? ''),
+      workDate: String(row.workDate ?? ''),
+      regularHours: Number(row.regularHours),
+      overtimeHours: Number(row.overtimeHours),
+      notes: String(row.notes ?? ''),
+    };
+  });
+}
+
+function cleanText(value: unknown, label: string, max: number): string {
+  const text = String(value ?? '').trim();
+  if (text.length > max) throw new HttpError(400, `${label} is too long.`);
+  return text;
+}
+
+export function buildApp(db: Database) {
+  const app = express();
+  app.use(cors());
+  app.use(express.json({ limit: '1mb' }));
+
+  async function requireUser(req: Request): Promise<User> {
+    const header = String(req.headers.authorization ?? '');
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    if (!token) throw new HttpError(401, 'Sign in required.');
+    let userId = '';
+    try {
+      userId = readToken(token).sub;
+    } catch {
+      throw new HttpError(401, 'Sign in required.');
+    }
+    const rows = await db.query('SELECT * FROM users WHERE id = $1 AND active = TRUE', [userId]);
+    if (!rows[0]) throw new HttpError(401, 'Sign in required.');
+    return mapUser(rows[0]);
+  }
+
+  function requireRole(user: User, ...roles: User['role'][]) {
+    if (!roles.includes(user.role)) throw new HttpError(403, 'You do not have access to that.');
+  }
+
+  async function linesForWeeks(whereSql: string, params: unknown[]): Promise<Map<string, TimesheetLine[]>> {
+    const rows = await db.query(
+      `SELECT l.* FROM timesheet_lines l
+       JOIN timesheet_weeks w ON w.id = l.week_id
+       WHERE ${whereSql}
+       ORDER BY l.work_date, l.worker_name`,
+      params,
+    );
+    const grouped = new Map<string, TimesheetLine[]>();
+    for (const row of rows) {
+      const id = String(row.week_id);
+      const list = grouped.get(id) ?? [];
+      list.push(mapLine(row));
+      grouped.set(id, list);
+    }
+    return grouped;
+  }
+
+  async function loadWeekById(id: string): Promise<TimesheetWeek> {
+    const rows = await db.query(
+      `SELECT w.*, u.name AS foreman_name
+       FROM timesheet_weeks w JOIN users u ON u.id = w.foreman_id
+       WHERE w.id = $1`,
+      [id],
+    );
+    if (!rows[0]) throw new HttpError(404, 'Timesheet not found.');
+    const lines = await db.query(
+      'SELECT * FROM timesheet_lines WHERE week_id = $1 ORDER BY work_date, worker_name',
+      [id],
+    );
+    return mapWeek(rows[0], lines.map(mapLine));
+  }
+
+  app.get('/', (_req, res) => {
+    res.json({ service: 'mull-iron', health: '/api/health' });
+  });
+
+  app.get('/api/health', async (_req, res) => {
+    await db.query('SELECT 1 AS ok');
+    res.json({ ok: true, service: 'mull-iron', database: db.label });
+  });
+
+  app.post('/api/auth/login', async (req, res) => {
+    const email = String(req.body?.email ?? '').trim().toLowerCase();
+    const password = String(req.body?.password ?? '');
+    const rows = await db.query('SELECT * FROM users WHERE lower(email) = $1 AND active = TRUE', [email]);
+    const row = rows[0];
+    if (!row || !(await checkPassword(password, String(row.password_hash)))) {
+      throw new HttpError(401, 'Those credentials were not recognized.');
+    }
+    const user = mapUser(row);
+    res.json({ token: signToken(user), user });
+  });
+
+  app.get('/api/me', async (req, res) => {
+    res.json({ user: await requireUser(req) });
+  });
+
+  app.get('/api/sites', async (_req, res) => {
+    const rows = await db.query(
+      'SELECT * FROM job_sites WHERE active = TRUE ORDER BY job_number',
+    );
+    res.json({ sites: rows.map(mapSite) });
+  });
+
+  app.put('/api/sites/:id', async (req, res) => {
+    const user = await requireUser(req);
+    requireRole(user, 'admin');
+    const id = param(req.params.id);
+    const existing = await db.query('SELECT id FROM job_sites WHERE id = $1', [id]);
+    if (!existing[0]) throw new HttpError(404, 'Job site not found.');
+    const name = cleanText(req.body?.name, 'Site name', 120);
+    const jobNumber = cleanText(req.body?.jobNumber, 'Job number', 40);
+    if (name.length < 2) throw new HttpError(400, 'Enter a site name.');
+    if (!jobNumber) throw new HttpError(400, 'Enter a job number.');
+    const sets = ['name = $1', 'job_number = $2'];
+    const params: unknown[] = [name, jobNumber];
+    for (const field of EMERGENCY_FIELDS) {
+      const text = cleanText(req.body?.[field.key], field.label, 600);
+      params.push(text);
+      sets.push(`${snake(field.key)} = $${params.length}`);
+    }
+    params.push(id);
+    try {
+      await db.query(`UPDATE job_sites SET ${sets.join(', ')} WHERE id = $${params.length}`, params);
+    } catch (error) {
+      if ((error as { code?: string }).code === '23505') {
+        throw new HttpError(409, 'That job number is already used.');
+      }
+      throw error;
+    }
+    const rows = await db.query('SELECT * FROM job_sites WHERE id = $1', [id]);
+    res.json({ site: mapSite(rows[0]) });
+  });
+
+  app.get('/api/contacts', async (_req, res) => {
+    const rows = await db.query(
+      'SELECT * FROM contacts WHERE active = TRUE ORDER BY name',
+    );
+    res.json({ contacts: rows.map(mapContact) });
+  });
+
+  app.post('/api/contacts', async (req, res) => {
+    const user = await requireUser(req);
+    requireRole(user, 'admin');
+    const value = readContact(req.body);
+    const id = randomUUID();
+    await db.query(
+      `INSERT INTO contacts (id, name, title, department, phone, email, active)
+       VALUES ($1,$2,$3,$4,$5,$6,TRUE)`,
+      [id, value.name, value.title, value.department, value.phone, value.email],
+    );
+    const rows = await db.query('SELECT * FROM contacts WHERE id = $1', [id]);
+    res.status(201).json({ contact: mapContact(rows[0]) });
+  });
+
+  app.put('/api/contacts/:id', async (req, res) => {
+    const user = await requireUser(req);
+    requireRole(user, 'admin');
+    const id = param(req.params.id);
+    const existing = await db.query('SELECT id FROM contacts WHERE id = $1 AND active = TRUE', [id]);
+    if (!existing[0]) throw new HttpError(404, 'Contact not found.');
+    const value = readContact(req.body);
+    await db.query(
+      `UPDATE contacts SET name=$1, title=$2, department=$3, phone=$4, email=$5 WHERE id=$6`,
+      [value.name, value.title, value.department, value.phone, value.email, id],
+    );
+    const rows = await db.query('SELECT * FROM contacts WHERE id = $1', [id]);
+    res.json({ contact: mapContact(rows[0]) });
+  });
+
+  app.delete('/api/contacts/:id', async (req, res) => {
+    const user = await requireUser(req);
+    requireRole(user, 'admin');
+    const id = param(req.params.id);
+    const rows = await db.query(
+      'UPDATE contacts SET active = FALSE WHERE id = $1 AND active = TRUE RETURNING id',
+      [id],
+    );
+    if (!rows[0]) throw new HttpError(404, 'Contact not found.');
+    res.json({ ok: true });
+  });
+
+  app.get('/api/crew', async (req, res) => {
+    const user = await requireUser(req);
+    requireRole(user, 'foreman', 'admin');
+    const rows = await db.query(
+      `SELECT id, name, role, title, phone FROM users
+       WHERE active = TRUE AND role IN ('worker', 'foreman')
+       ORDER BY name`,
+    );
+    res.json({
+      crew: rows.map((row) => ({
+        id: String(row.id),
+        name: String(row.name),
+        role: String(row.role),
+        title: String(row.title ?? ''),
+        phone: String(row.phone ?? ''),
+      })),
+    });
+  });
+
+  app.get('/api/timesheets/week/:weekStart', async (req, res) => {
+    const user = await requireUser(req);
+    requireRole(user, 'foreman');
+    let weekStart = '';
+    try {
+      weekStart = mondayOf(param(req.params.weekStart));
+    } catch {
+      throw new HttpError(400, 'Week date is not valid.');
+    }
+    const rows = await db.query(
+      'SELECT id FROM timesheet_weeks WHERE foreman_id = $1 AND week_start = $2',
+      [user.id, weekStart],
+    );
+    if (!rows[0]) {
+      res.json({ week: null });
+      return;
+    }
+    res.json({ week: await loadWeekById(String(rows[0].id)) });
+  });
+
+  app.put('/api/timesheets/week/:weekStart', async (req, res) => {
+    const user = await requireUser(req);
+    requireRole(user, 'foreman');
+    let weekStart = '';
+    try {
+      weekStart = mondayOf(param(req.params.weekStart));
+    } catch {
+      throw new HttpError(400, 'Week date is not valid.');
+    }
+    const action = req.body?.action === 'submit' ? 'submit' : 'save';
+    const lines = normalizeLines(req.body?.lines);
+    const errors = validateWeek(lines, weekStart);
+    if (action === 'submit' && lines.length === 0) errors.push('Add hours before submitting the week.');
+    if (errors.length) throw new HttpError(400, 'Fix the hours before saving.', errors);
+
+    const weekId = await db.transaction(async (query) => {
+      const found = await query<Row>(
+        'SELECT * FROM timesheet_weeks WHERE foreman_id = $1 AND week_start = $2',
+        [user.id, weekStart],
+      );
+      let status: WeekStatus = 'draft';
+      let id = '';
+      if (!found[0]) {
+        id = randomUUID();
+        const now = new Date().toISOString();
+        await query(
+          `INSERT INTO timesheet_weeks
+            (id, foreman_id, week_start, status, review_note, updated_at)
+           VALUES ($1,$2,$3,'draft','',$4)`,
+          [id, user.id, weekStart, now],
+        );
+      } else {
+        id = String(found[0].id);
+        status = String(found[0].status) as WeekStatus;
+      }
+      if (status === 'approved') {
+        throw new HttpError(409, 'This week is approved. Ask an admin to reopen it.');
+      }
+      if (status === 'submitted') {
+        throw new HttpError(409, 'This week is with the office. Ask them to reject it before you change it.');
+      }
+      const next: WeekStatus = action === 'submit' ? 'submitted' : 'draft';
+      if (status !== next && !canTransition(status, next, user.role)) {
+        throw new HttpError(403, 'You cannot change this timesheet.');
+      }
+      await query('DELETE FROM timesheet_lines WHERE week_id = $1', [id]);
+      for (const line of lines) {
+        let jobName = (line.jobName ?? '').trim();
+        if (!jobName) {
+          const sites = await query<Row>('SELECT name FROM job_sites WHERE job_number = $1', [
+            line.jobNumber.trim(),
+          ]);
+          jobName = sites[0] ? String(sites[0].name) : '';
+        }
+        let workerId = line.workerId ? String(line.workerId) : null;
+        if (workerId) {
+          const workers = await query<Row>('SELECT id FROM users WHERE id = $1', [workerId]);
+          if (!workers[0]) workerId = null;
+        }
+        await query(
+          `INSERT INTO timesheet_lines
+            (id, week_id, worker_id, worker_name, job_number, job_name, cost_code, work_date, regular_hours, overtime_hours, notes)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+          [
+            randomUUID(),
+            id,
+            workerId,
+            line.workerName.trim(),
+            line.jobNumber.trim(),
+            jobName,
+            (line.costCode ?? '').trim(),
+            line.workDate,
+            Number(line.regularHours),
+            Number(line.overtimeHours),
+            (line.notes ?? '').trim(),
+          ],
+        );
+      }
+      const now = new Date().toISOString();
+      if (action === 'submit') {
+        await query(
+          `UPDATE timesheet_weeks
+           SET status = 'submitted', submitted_at = $1, review_note = '', reviewed_at = NULL, reviewed_by = NULL, updated_at = $1
+           WHERE id = $2`,
+          [now, id],
+        );
+      } else {
+        await query(
+          `UPDATE timesheet_weeks SET status = 'draft', updated_at = $1 WHERE id = $2`,
+          [now, id],
+        );
+      }
+      return id;
+    });
+
+    res.json({ week: await loadWeekById(weekId) });
+  });
+
+  app.get('/api/timesheets/mine', async (req, res) => {
+    const user = await requireUser(req);
+    const rows = await db.query(
+      `SELECT l.*, w.week_start, w.status, u.name AS foreman_name
+       FROM timesheet_lines l
+       JOIN timesheet_weeks w ON w.id = l.week_id
+       JOIN users u ON u.id = w.foreman_id
+       WHERE l.worker_id = $1
+       ORDER BY w.week_start DESC, l.work_date, l.job_number`,
+      [user.id],
+    );
+    res.json({
+      lines: rows.map((row) => ({
+        ...mapLine(row),
+        weekStart: String(row.week_start),
+        status: String(row.status),
+        foremanName: String(row.foreman_name),
+      })),
+    });
+  });
+
+  app.get('/api/timesheets/export.csv', async (req, res) => {
+    const user = await requireUser(req);
+    requireRole(user, 'admin');
+    const weekRaw = queryValue(req.query.week);
+    const job = queryValue(req.query.job).trim();
+    const approvedOnly = !['0', 'false', 'no'].includes(queryValue(req.query.approvedOnly || '1'));
+    let weekStart = '';
+    if (weekRaw) {
+      try {
+        weekStart = mondayOf(weekRaw);
+      } catch {
+        throw new HttpError(400, 'Week date is not valid.');
+      }
+    }
+    const rows = await db.query(
+      `SELECT w.week_start, l.work_date, u.name AS foreman, l.worker_name AS worker,
+              l.job_number, l.job_name, l.cost_code, l.regular_hours, l.overtime_hours, l.notes, w.status
+       FROM timesheet_lines l
+       JOIN timesheet_weeks w ON w.id = l.week_id
+       JOIN users u ON u.id = w.foreman_id
+       ORDER BY w.week_start, l.work_date, l.worker_name`,
+    );
+    const exportRows: ExportRow[] = rows.map((row) => ({
+      week_start: String(row.week_start),
+      work_date: String(row.work_date),
+      foreman: String(row.foreman),
+      worker: String(row.worker),
+      job_number: String(row.job_number),
+      job_name: String(row.job_name ?? ''),
+      cost_code: String(row.cost_code ?? ''),
+      regular_hours: Number(row.regular_hours),
+      overtime_hours: Number(row.overtime_hours),
+      notes: String(row.notes ?? ''),
+      status: String(row.status),
+    }));
+    const filtered = filterExportRows(exportRows, {
+      weekStart: weekStart || undefined,
+      jobNumber: job || undefined,
+      approvedOnly,
+    });
+    const filename = exportFilename({ weekStart: weekStart || undefined, jobNumber: job || undefined });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(toCsv(filtered));
+  });
+
+  app.get('/api/timesheets', async (req, res) => {
+    const user = await requireUser(req);
+    requireRole(user, 'foreman', 'admin');
+    const weekRaw = queryValue(req.query.week);
+    const status = queryValue(req.query.status);
+    let weekStart = '';
+    if (weekRaw) {
+      try {
+        weekStart = mondayOf(weekRaw);
+      } catch {
+        throw new HttpError(400, 'Week date is not valid.');
+      }
+    }
+    const foremanId = user.role === 'foreman' ? user.id : '';
+    const weeks = await db.query(
+      `SELECT w.*, u.name AS foreman_name
+       FROM timesheet_weeks w JOIN users u ON u.id = w.foreman_id
+       WHERE ($1 = '' OR w.week_start = $1)
+         AND ($2 = '' OR w.status = $2)
+         AND ($3 = '' OR w.foreman_id = $3)
+       ORDER BY w.week_start DESC, u.name`,
+      [weekStart, status, foremanId],
+    );
+    const grouped = await linesForWeeks(
+      `($1 = '' OR w.week_start = $1) AND ($2 = '' OR w.status = $2) AND ($3 = '' OR w.foreman_id = $3)`,
+      [weekStart, status, foremanId],
+    );
+    res.json({
+      weeks: weeks.map((row) => mapWeek(row, grouped.get(String(row.id)) ?? [])),
+    });
+  });
+
+  app.post('/api/timesheets/:id/review', async (req, res) => {
+    const user = await requireUser(req);
+    requireRole(user, 'admin');
+    const decision = String(req.body?.decision ?? '');
+    const note = String(req.body?.note ?? '').trim();
+    if (!['approved', 'rejected', 'reopen'].includes(decision)) {
+      throw new HttpError(400, 'Choose approve, reject, or reopen.');
+    }
+    if (decision === 'rejected' && !note) {
+      throw new HttpError(400, 'Enter a reason for the rejection.');
+    }
+    const id = param(req.params.id);
+    const rows = await db.query('SELECT * FROM timesheet_weeks WHERE id = $1', [id]);
+    if (!rows[0]) throw new HttpError(404, 'Timesheet not found.');
+    const status = String(rows[0].status) as WeekStatus;
+    const next: WeekStatus = decision === 'reopen' ? 'draft' : (decision as WeekStatus);
+    if (!canTransition(status, next, 'admin')) {
+      throw new HttpError(409, `This week is ${status} and cannot move to ${next}.`);
+    }
+    const now = new Date().toISOString();
+    await db.query(
+      `UPDATE timesheet_weeks
+       SET status = $1, review_note = $2, reviewed_at = $3, reviewed_by = $4, updated_at = $5
+       WHERE id = $6`,
+      [
+        next,
+        decision === 'reopen' ? '' : note,
+        decision === 'reopen' ? null : now,
+        decision === 'reopen' ? null : user.id,
+        now,
+        id,
+      ],
+    );
+    res.json({ week: await loadWeekById(id) });
+  });
+
+  app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (error instanceof HttpError) {
+      res.status(error.status).json({ error: error.message, errors: error.details });
+      return;
+    }
+    console.error(error);
+    res.status(500).json({ error: 'Something went wrong on the server.' });
+  });
+
+  return app;
+}
+
+function readContact(body: Record<string, unknown> | undefined) {
+  const name = cleanText(body?.name, 'Name', 80);
+  const title = cleanText(body?.title, 'Title', 80);
+  const department = cleanText(body?.department, 'Department', 80);
+  const phone = cleanText(body?.phone, 'Phone', 40);
+  const email = cleanText(body?.email, 'Email', 120);
+  if (name.length < 2) throw new HttpError(400, 'Enter a name.');
+  if (phone.replace(/\D/g, '').length < 7) throw new HttpError(400, 'Enter a phone number.');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter an email address.');
+  return { name, title, department, phone, email };
+}
+
+export async function start(port = Number(process.env.PORT ?? 4000)) {
+  const db = await getDb();
+  await migrate(db);
+  const seeded = await seed(db);
+  if (seeded && process.env.NODE_ENV !== 'production') {
+    const { DEMO_LOGINS, DEMO_PASSWORD } = await import('../../content/publicSeed');
+    console.log(`Seeded demo data. Password for every sample account: ${DEMO_PASSWORD}`);
+    for (const account of Object.values(DEMO_LOGINS)) {
+      console.log(`  ${account.role}: ${account.email}`);
+    }
+  }
+  const app = buildApp(db);
+  const { createServer } = await import('node:http');
+  const server = createServer(app);
+  await new Promise<void>((resolve) => {
+    server.listen(port, '0.0.0.0', () => resolve());
+  });
+  const address = server.address();
+  const actual = typeof address === 'object' && address ? address.port : port;
+  console.log(`Mull Iron API listening on http://0.0.0.0:${actual} (${db.label})`);
+  return server;
+}
+
+export async function shutdown(): Promise<void> {
+  await closeDb();
+}

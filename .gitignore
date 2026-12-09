@@ -1,0 +1,15 @@
+node_modules/
+.expo/
+dist/
+web-build/
+server/data/
+.env
+.env*.local
+*.log
+.DS_Store
+playwright-report/
+test-results/
+*.tsbuildinfo
+.kotlin/
+ios/
+android/

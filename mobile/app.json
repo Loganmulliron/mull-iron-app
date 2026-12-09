@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "Mull Iron",
+    "slug": "mull-iron",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "scheme": "mulliron",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#14181F",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.mulliron.field",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.mulliron.field",
+      "adaptiveIcon": {
+        "backgroundColor": "#B00020",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-status-bar",
+      "expo-secure-store"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "eas": {}
+    },
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#14181F"
+    }
+  }
+}

@@ -1,0 +1,206 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import type { Server } from 'node:http';
+import { DEMO_LOGINS, DEMO_PASSWORD } from '../../content/publicSeed';
+
+test('timesheet API: draft, submit, review, export', { timeout: 90_000 }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'mull-'));
+  process.env.PGDATA = dir;
+  process.env.JWT_SECRET = 'test-secret';
+  process.env.NODE_ENV = 'test';
+  delete process.env.DATABASE_URL;
+
+  const { start, shutdown } = await import('../src/app');
+  let server: Server | null = null;
+  try {
+    server = await start(0);
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    const base = `http://127.0.0.1:${port}`;
+
+    async function call(pathname: string, options: { method?: string; token?: string; body?: unknown } = {}) {
+      const response = await fetch(base + pathname, {
+        method: options.method ?? 'GET',
+        headers: {
+          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+        },
+        body: options.body ? JSON.stringify(options.body) : undefined,
+      });
+      const text = await response.text();
+      const data = text ? JSON.parse(text) : {};
+      return { status: response.status, data, text, contentType: response.headers.get('content-type') };
+    }
+
+    async function login(email: string) {
+      const result = await call('/api/auth/login', {
+        method: 'POST',
+        body: { email, password: DEMO_PASSWORD },
+      });
+      assert.equal(result.status, 200);
+      return result.data as { token: string; user: { id: string; role: string } };
+    }
+
+    const health = await call('/api/health');
+    assert.equal(health.status, 200);
+    assert.equal(health.data.ok, true);
+
+    const bad = await call('/api/auth/login', {
+      method: 'POST',
+      body: { email: DEMO_LOGINS.foreman.email, password: 'nope' },
+    });
+    assert.equal(bad.status, 401);
+
+    const foreman = await login(DEMO_LOGINS.foreman.email);
+    const worker = await login(DEMO_LOGINS.worker.email);
+    const admin = await login(DEMO_LOGINS.admin.email);
+
+    const draft = await call('/api/timesheets/week/2026-12-09', { token: foreman.token });
+    assert.equal(draft.status, 200);
+    assert.equal(draft.data.week.weekStart, '2026-12-07');
+    assert.equal(draft.data.week.status, 'draft');
+    assert.equal(draft.data.week.totals.regular, 32);
+    assert.equal(draft.data.week.totals.overtime, 1.5);
+
+    const forbidden = await call('/api/timesheets/week/2026-12-07', {
+      method: 'PUT',
+      token: worker.token,
+      body: { action: 'save', lines: [] },
+    });
+    assert.equal(forbidden.status, 403);
+
+    const invalid = await call('/api/timesheets/week/2026-12-07', {
+      method: 'PUT',
+      token: foreman.token,
+      body: {
+        action: 'save',
+        lines: [
+          {
+            workerName: 'Marcus Hale',
+            workerId: 'user-marcus',
+            jobNumber: '2401',
+            workDate: '2026-12-09',
+            regularHours: 30,
+            overtimeHours: 0,
+          },
+        ],
+      },
+    });
+    assert.equal(invalid.status, 400);
+
+    const saved = await call('/api/timesheets/week/2026-12-07', {
+      method: 'PUT',
+      token: foreman.token,
+      body: {
+        action: 'save',
+        lines: [
+          ...draft.data.week.lines,
+          {
+            workerName: 'Dana Okonkwo',
+            workerId: foreman.user.id,
+            jobNumber: '2401',
+            jobName: 'Progressive Field steel (example)',
+            workDate: '2026-12-09',
+            regularHours: 8,
+            overtimeHours: 0,
+            notes: 'Walkthrough, example',
+          },
+        ],
+      },
+    });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.data.week.totals.regular, 40);
+
+    const submitted = await call('/api/timesheets/week/2026-12-07', {
+      method: 'PUT',
+      token: foreman.token,
+      body: { action: 'submit', lines: saved.data.week.lines },
+    });
+    assert.equal(submitted.status, 200);
+    assert.equal(submitted.data.week.status, 'submitted');
+
+    const locked = await call('/api/timesheets/week/2026-12-07', {
+      method: 'PUT',
+      token: foreman.token,
+      body: { action: 'save', lines: saved.data.week.lines },
+    });
+    assert.equal(locked.status, 409);
+
+    const approved = await call(`/api/timesheets/${submitted.data.week.id}/review`, {
+      method: 'POST',
+      token: admin.token,
+      body: { decision: 'approved', note: 'Looks right.' },
+    });
+    assert.equal(approved.status, 200);
+    assert.equal(approved.data.week.status, 'approved');
+
+    const csv = await fetch(`${base}/api/timesheets/export.csv?week=2026-12-07`, {
+      headers: { Authorization: `Bearer ${admin.token}` },
+    });
+    const csvText = await csv.text();
+    assert.equal(csv.status, 200);
+    assert.match(csvText, /Walkthrough, example/);
+    assert.match(csvText, /8\.00/);
+
+    const foremanExport = await call('/api/timesheets/export.csv', { token: foreman.token });
+    assert.equal(foremanExport.status, 403);
+
+    const pending = await call('/api/timesheets?status=submitted', { token: admin.token });
+    assert.equal(pending.status, 200);
+    assert.ok(pending.data.weeks.some((week: { weekStart: string }) => week.weekStart === '2026-11-30'));
+
+    const needsNote = await call(`/api/timesheets/${pending.data.weeks[0].id}/review`, {
+      method: 'POST',
+      token: admin.token,
+      body: { decision: 'rejected', note: '  ' },
+    });
+    assert.equal(needsNote.status, 400);
+
+    const mine = await call('/api/timesheets/mine', { token: worker.token });
+    assert.equal(mine.status, 200);
+    assert.ok(mine.data.lines.some((entry: { workerName: string }) => entry.workerName === 'Marcus Hale'));
+
+    const created = await call('/api/contacts', {
+      method: 'POST',
+      token: admin.token,
+      body: {
+        name: 'Taylor Brooks',
+        title: 'Detailer (example)',
+        department: 'Office',
+        phone: '(216) 555-0199',
+        email: 'taylor.brooks@example.com',
+      },
+    });
+    assert.equal(created.status, 201);
+
+    const crewBlocked = await call('/api/contacts', {
+      method: 'POST',
+      token: foreman.token,
+      body: created.data.contact,
+    });
+    assert.equal(crewBlocked.status, 403);
+
+    const site = await call('/api/sites');
+    const updated = await call(`/api/sites/${site.data.sites[0].id}`, {
+      method: 'PUT',
+      token: admin.token,
+      body: { ...site.data.sites[0], hospital: 'EXAMPLE — Updated hospital, (216) 555-0190' },
+    });
+    assert.equal(updated.status, 200);
+    assert.match(updated.data.site.hospital, /Updated hospital/);
+
+    const siteBlocked = await call(`/api/sites/${site.data.sites[0].id}`, {
+      method: 'PUT',
+      token: foreman.token,
+      body: site.data.sites[0],
+    });
+    assert.equal(siteBlocked.status, 403);
+  } finally {
+    if (server) await new Promise((resolve) => server?.close(resolve));
+    await shutdown();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
