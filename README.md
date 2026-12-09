@@ -4,6 +4,24 @@ Phone and tablet app for Mull Iron crews (structural steel erection, Ironworkers
 
 The injury guide is a **draft**. It is bundled in the app and works with no signal. It is not for use on a live job until Mull Iron's safety manager and a licensed physician sign off. The app keeps that banner on every safety screen.
 
+## Try it in a browser
+
+Public demo (no install, no server):
+
+https://loganmulliron.github.io/mull-iron-app/
+
+Open that link, tap **Sign in**, and the sample accounts are listed on the screen. Password for every one of them: `demo1234`.
+
+| Role | Name | Email |
+| --- | --- | --- |
+| Admin (safety manager) | Avery Chen | avery.chen@example.com |
+| Foreman | Dana Okonkwo | dana.okonkwo@example.com |
+| Worker | Marcus Hale | marcus.hale@example.com |
+
+Safety, timesheets, and contacts all work in the browser. Hours and directory edits stay in that browser (they are not sent to Mull Iron). A new push to `main` rebuilds this page.
+
+The iPhone and Android app is unchanged: it still talks to the API. Only the GitHub Pages build uses the in-browser demo.
+
 ## What the first version does
 
 - **Home.** Mull Iron wordmark and logo slot, a red SAFETY button that stays on screen, and tiles for Timesheets and Contacts. Announcements, Documents, and Jobs are labeled coming soon.
@@ -57,13 +75,13 @@ EXPO_PUBLIC_API_URL=http://192.168.1.20:4000 npx expo start
 
 Replace `192.168.1.20` with your computer. Allow inbound TCP 4000 if a firewall prompts.
 
-To click through it in a browser instead:
+To click through it in a browser on your own computer, with the API running:
 
 ```bash
 npm --prefix mobile run web
 ```
 
-Open http://localhost:8081. The web preview talks to http://localhost:4000.
+Open http://localhost:8081. That preview talks to http://localhost:4000. The public link above does not need this step.
 
 ## Offline safety guide
 

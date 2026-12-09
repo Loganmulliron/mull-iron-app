@@ -4,6 +4,7 @@ import { ScrollView, Text, View } from 'react-native';
 import { Button, ErrorText, TextField, TopBar } from '@/components/ui';
 import { errorText, getApiUrl } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { isDemoMode } from '@/lib/demoApi';
 import { DEMO_LOGINS, DEMO_PASSWORD } from '@/lib/guide';
 import { theme, type as font } from '@/lib/theme';
 
@@ -36,9 +37,27 @@ export default function SignInScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <TopBar title="Sign in" subtitle="Demo accounts use example.com addresses." />
+      <TopBar
+        title="Sign in"
+        subtitle={isDemoMode() ? 'Tap a sample account. Password is filled in.' : 'Demo accounts use example.com addresses.'}
+      />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
         <ErrorText text={error} />
+        {isDemoMode() ? (
+          <View style={{ gap: 4 }}>
+            <Text style={{ fontSize: font.body, fontWeight: '800', color: theme.ink }}>
+              Browser demo. These are sample people, not real employees. Your changes stay in this browser.
+            </Text>
+            {(Object.keys(DEMO_LOGINS) as (keyof typeof DEMO_LOGINS)[]).map((role) => {
+              const account = DEMO_LOGINS[role];
+              return (
+                <Text key={role} style={{ fontSize: font.label, fontWeight: '800', color: theme.ink }}>
+                  {account.role}: {account.name} · {account.email}
+                </Text>
+              );
+            })}
+          </View>
+        ) : null}
         {(Object.keys(DEMO_LOGINS) as (keyof typeof DEMO_LOGINS)[]).map((role) => {
           const account = DEMO_LOGINS[role];
           return (
@@ -58,7 +77,9 @@ export default function SignInScreen() {
         <TextField label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" testID="sign-in-email" />
         <TextField label="Password" value={password} onChangeText={setPassword} secureTextEntry testID="sign-in-password" />
         <Button label={busy ? 'Signing in…' : 'Sign in'} disabled={busy} onPress={() => void submit()} />
-        <Text style={{ fontSize: 14, fontWeight: '700', color: theme.muted }}>Server: {getApiUrl()}</Text>
+        <Text style={{ fontSize: 14, fontWeight: '700', color: theme.muted }}>
+          {isDemoMode() ? 'No server. Data stays in this browser.' : `Server: ${getApiUrl()}`}
+        </Text>
       </ScrollView>
     </View>
   );

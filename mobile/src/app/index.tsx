@@ -3,6 +3,7 @@ import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-na
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Wordmark } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
+import { isDemoMode } from '@/lib/demoApi';
 import { theme, type as font } from '@/lib/theme';
 
 const MODULES = [
@@ -88,6 +89,11 @@ export default function HomeScreen() {
       <Text style={{ fontSize: font.body, fontWeight: '800', color: tablet ? theme.white : theme.ink }}>
         {user ? `${user.name} · ${user.role}` : 'Sign in for timesheets and office tools.'}
       </Text>
+      {isDemoMode() && !user ? (
+        <Text style={{ fontSize: font.label, fontWeight: '800', color: tablet ? theme.white : theme.ink }}>
+          Browser demo. Sign in shows the sample accounts. Changes stay on this device.
+        </Text>
+      ) : null}
       {user ? (
         <Button label="Sign out" tone={tablet ? 'outline' : 'outline'} onPress={() => void signOut()} />
       ) : (

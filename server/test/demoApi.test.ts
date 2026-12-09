@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { DEMO_LOGINS, DEMO_PASSWORD } from '../../content/publicSeed';
+import { handleDemo, resetDemoStore } from '../../mobile/src/lib/demoApi';
+
+test('browser demo store covers sign-in, timesheets, contacts, and export', () => {
+  resetDemoStore();
+
+  const bad = handleDemo('/api/auth/login', {
+    method: 'POST',
+    body: { email: DEMO_LOGINS.foreman.email, password: 'nope' },
+  });
+  assert.equal(bad.status, 401);
+
+  function login(email: string) {
+    const result = handleDemo('/api/auth/login', {
+      method: 'POST',
+      body: { email, password: DEMO_PASSWORD },
+    });
+    assert.equal(result.status, 200);
+    return result.json as { token: string; user: { id: string; role: string; name: string } };
+  }
+
+  const foreman = login(DEMO_LOGINS.foreman.email);
+  const worker = login(DEMO_LOGINS.worker.email);
+  const admin = login(DEMO_LOGINS.admin.email);
+  assert.equal(foreman.user.role, 'foreman');
+
+  const me = handleDemo('/api/me', { token: admin.token });
+  assert.equal(me.status, 200);
+  assert.equal((me.json as { user: { email: string } }).user.email, DEMO_LOGINS.admin.email);
+
+  const draft = handleDemo('/api/timesheets/week/2026-12-09', { token: foreman.token });
+  assert.equal(draft.status, 200);
+  const week = (draft.json as { week: { weekStart: string; status: string; totals: { regular: number; overtime: number }; lines: unknown[] } }).week;
+  assert.equal(week.weekStart, '2026-12-07');
+  assert.equal(week.status, 'draft');
+  assert.equal(week.totals.regular, 32);
+  assert.equal(week.totals.overtime, 1.5);
+
+  const forbidden = handleDemo('/api/timesheets/week/2026-12-07', {
+    method: 'PUT',
+    token: worker.token,
+    body: { action: 'save', lines: [] },
+  });
+  assert.equal(forbidden.status, 403);
+
+  const invalid = handleDemo('/api/timesheets/week/2026-12-07', {
+    method: 'PUT',
+    token: foreman.token,
+    body: {
+      action: 'save',
+      lines: [
+        {
+          workerName: 'Marcus Hale',
+          workerId: 'user-marcus',
+          jobNumber: '2401',
+          workDate: '2026-12-09',
+          regularHours: 30,
+          overtimeHours: 0,
+        },
+      ],
+    },
+  });
+  assert.equal(invalid.status, 400);
+
+  const mine = handleDemo('/api/timesheets/mine', { token: worker.token });
+  assert.equal(mine.status, 200);
+  const mineLines = (mine.json as { lines: { workerName: string }[] }).lines;
+  assert.ok(mineLines.length > 0);
+  assert.ok(mineLines.every((line) => line.workerName === 'Marcus Hale'));
+
+  const pending = handleDemo('/api/timesheets?status=submitted', { token: admin.token });
+  assert.equal(pending.status, 200);
+  const submitted = (pending.json as { weeks: { id: string; status: string }[] }).weeks;
+  assert.ok(submitted.some((item) => item.status === 'submitted'));
+
+  const csv = handleDemo('/api/timesheets/export.csv?week=2026-11-23&approvedOnly=1', { token: admin.token });
+  assert.equal(csv.status, 200);
+  assert.match(csv.text ?? '', /Marcus Hale/);
+  assert.match(csv.text ?? '', /2401/);
+
+  const workerExport = handleDemo('/api/timesheets/export.csv', { token: worker.token });
+  assert.equal(workerExport.status, 403);
+
+  const sites = handleDemo('/api/sites');
+  assert.equal(sites.status, 200);
+  assert.equal((sites.json as { sites: unknown[] }).sites.length, 2);
+
+  const contacts = handleDemo('/api/contacts');
+  assert.equal(contacts.status, 200);
+  const before = (contacts.json as { contacts: { id: string }[] }).contacts.length;
+
+  const created = handleDemo('/api/contacts', {
+    method: 'POST',
+    token: admin.token,
+    body: {
+      name: 'Jordan Lee',
+      title: 'Welder',
+      department: 'Field',
+      phone: '(216) 555-0199',
+      email: 'jordan.lee@example.com',
+    },
+  });
+  assert.equal(created.status, 200);
+
+  const after = handleDemo('/api/contacts');
+  assert.equal((after.json as { contacts: unknown[] }).contacts.length, before + 1);
+
+  const workerCreate = handleDemo('/api/contacts', {
+    method: 'POST',
+    token: worker.token,
+    body: {
+      name: 'Nope',
+      title: 'Welder',
+      department: 'Field',
+      phone: '(216) 555-0198',
+      email: 'nope@example.com',
+    },
+  });
+  assert.equal(workerCreate.status, 403);
+
+  resetDemoStore();
+  const reseeded = handleDemo('/api/contacts');
+  assert.equal((reseeded.json as { contacts: unknown[] }).contacts.length, before);
+});

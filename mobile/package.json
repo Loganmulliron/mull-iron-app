@@ -28,6 +28,7 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
+    "export:pages": "EXPO_PUBLIC_DEMO=1 EXPO_PUBLIC_BASE_URL=/mull-iron-app expo export --platform web && node scripts/prepare-pages.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "expo lint"
   },

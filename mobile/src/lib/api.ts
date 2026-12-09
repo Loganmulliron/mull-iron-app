@@ -1,5 +1,6 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
+import { handleDemo, isDemoMode } from '@/lib/demoApi';
 
 export class ApiError extends Error {
   status: number;
@@ -13,6 +14,7 @@ export class ApiError extends Error {
 }
 
 export function getApiUrl(): string {
+  if (isDemoMode()) return 'this browser';
   const env = process.env.EXPO_PUBLIC_API_URL?.trim();
   if (env) return env.replace(/\/$/, '');
   const hostUri =
@@ -51,6 +53,14 @@ async function request(path: string, options: Options = {}): Promise<Response> {
 }
 
 export async function api<T>(path: string, options: Options = {}): Promise<T> {
+  if (isDemoMode()) {
+    const result = handleDemo(path, options);
+    const data = (result.json ?? {}) as { error?: string; errors?: string[] };
+    if (result.status >= 400 || result.json == null) {
+      throw new ApiError(result.status, data.error || `Request failed (${result.status}).`, data.errors);
+    }
+    return result.json as T;
+  }
   const response = await request(path, options);
   const text = await response.text();
   let data: { error?: string; errors?: string[] } = {};
@@ -68,6 +78,14 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
 }
 
 export async function apiText(path: string, token: string): Promise<string> {
+  if (isDemoMode()) {
+    const result = handleDemo(path, { token });
+    if (result.status >= 400 || result.text == null) {
+      const data = (result.json ?? {}) as { error?: string };
+      throw new ApiError(result.status, data.error || 'Export failed.');
+    }
+    return result.text;
+  }
   const response = await request(path, { token });
   const text = await response.text();
   if (!response.ok) {
