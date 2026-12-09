@@ -1,0 +1,65 @@
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useState } from 'react';
+import { ScrollView, Text, View } from 'react-native';
+import { Button, ErrorText, TextField, TopBar } from '@/components/ui';
+import { errorText, getApiUrl } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
+import { DEMO_LOGINS, DEMO_PASSWORD } from '@/lib/guide';
+import { theme, type as font } from '@/lib/theme';
+
+function safeNext(value: string | string[] | undefined): '/timesheets' | '/' {
+  const next = Array.isArray(value) ? value[0] : value;
+  return next === '/timesheets' ? '/timesheets' : '/';
+}
+
+export default function SignInScreen() {
+  const router = useRouter();
+  const params = useLocalSearchParams<{ next?: string }>();
+  const { signIn } = useAuth();
+  const [email, setEmail] = useState(DEMO_LOGINS.foreman.email);
+  const [password, setPassword] = useState(DEMO_PASSWORD);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit(nextEmail = email, nextPassword = password) {
+    setBusy(true);
+    setError('');
+    try {
+      await signIn(nextEmail.trim(), nextPassword);
+      router.replace(safeNext(params.next));
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <TopBar title="Sign in" subtitle="Demo accounts use example.com addresses." />
+      <ScrollView contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
+        <ErrorText text={error} />
+        {(Object.keys(DEMO_LOGINS) as (keyof typeof DEMO_LOGINS)[]).map((role) => {
+          const account = DEMO_LOGINS[role];
+          return (
+            <Button
+              key={role}
+              testID={`sign-in-${role}`}
+              label={`Sign in as ${account.name}`}
+              tone={role === 'foreman' ? 'red' : 'ink'}
+              disabled={busy}
+              onPress={() => void submit(account.email, DEMO_PASSWORD)}
+            />
+          );
+        })}
+        <Text style={{ fontSize: font.label, fontWeight: '800', color: theme.ink }}>
+          Password for every demo account: {DEMO_PASSWORD}
+        </Text>
+        <TextField label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" testID="sign-in-email" />
+        <TextField label="Password" value={password} onChangeText={setPassword} secureTextEntry testID="sign-in-password" />
+        <Button label={busy ? 'Signing in…' : 'Sign in'} disabled={busy} onPress={() => void submit()} />
+        <Text style={{ fontSize: 14, fontWeight: '700', color: theme.muted }}>Server: {getApiUrl()}</Text>
+      </ScrollView>
+    </View>
+  );
+}
