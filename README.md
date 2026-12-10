@@ -19,11 +19,11 @@ Open that link, tap **Sign in**, and the sample accounts are listed on the scree
 | Worker | Marcus Hale | marcus.hale@example.com |
 | Shop | Parker Singh | parker.singh@example.com |
 
-Safety, timesheets, and contacts all work in the browser. Hours, contacts, and site plans stay in that browser (they are not sent to Mull Iron). A new push to `main` rebuilds this page.
+Safety, timesheets, and contacts all work in the browser. Hours, contacts, and site plans stay in that browser (they are not sent to Mull Iron). A push to `main` rebuilds this page through GitHub Actions and publishes it to that link.
 
 The phone app still talks to the API. Only the GitHub Pages build keeps the data in the browser.
 
-If that link is a 404, the repo owner turns on Pages once: open **Settings → Pages → Build and deployment** and set **Source** to **GitHub Actions**. The workflow file is already in the repo. After that, use **Re-run failed jobs** on the latest "Deploy web demo" run, or push any commit to `main`.
+Pages is set to build from GitHub Actions (`.github/workflows/pages.yml`). If the link is ever a 404, check **Settings → Pages → Build and deployment** and set **Source** back to **GitHub Actions**.
 
 ## What the first version does
 
