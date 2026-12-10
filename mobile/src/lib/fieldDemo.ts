@@ -1,6 +1,6 @@
 import { SEED_CREW, SEED_JHAS, SEED_SHIPMENTS, SEED_TALKS } from '../../../content/fieldOpsSeed';
 import { SEED_NONCONFORMANCES } from '../../../content/nonconformanceSeed';
-import { SEED_USERS } from '../../../content/publicSeed';
+import { companyDirectory, SEED_USERS } from '../../../content/publicSeed';
 import { readNonconformanceInput, type Nonconformance } from '../../../shared/nonconformance';
 import {
   readJhaInput,
@@ -21,6 +21,8 @@ export class FieldHttp extends Error {
   }
 }
 
+export type ExtraPerson = { id: string; name: string; trade: string };
+
 export type FieldState = {
   seq: number;
   nonconformances: Nonconformance[];
@@ -28,6 +30,7 @@ export type FieldState = {
   talks: ToolboxTalk[];
   jhas: Jha[];
   shipments: Shipment[];
+  extraPeople?: ExtraPerson[];
 };
 
 export function freshField(): Omit<FieldState, 'seq'> {
@@ -37,7 +40,21 @@ export function freshField(): Omit<FieldState, 'seq'> {
     talks: JSON.parse(JSON.stringify(SEED_TALKS)) as ToolboxTalk[],
     jhas: JSON.parse(JSON.stringify(SEED_JHAS)) as Jha[],
     shipments: JSON.parse(JSON.stringify(SEED_SHIPMENTS)) as Shipment[],
+    extraPeople: [],
   };
+}
+
+function extras(db: FieldState): ExtraPerson[] {
+  if (!Array.isArray(db.extraPeople)) db.extraPeople = [];
+  return db.extraPeople;
+}
+
+function knownPeople(db: FieldState): Set<string> {
+  return new Set([...companyDirectory().map((person) => person.id), ...extras(db).map((person) => person.id)]);
+}
+
+function allPeople(db: FieldState) {
+  return [...companyDirectory(), ...extras(db)];
 }
 
 function userFrom(token?: string | null) {
@@ -84,24 +101,32 @@ export function routeField(
 
   if (method === 'GET' && path === '/api/crew-assignments') {
     userFrom(token);
-    const people = SEED_USERS.filter((person) => person.role === 'worker' || person.role === 'foreman' || person.role === 'shop').map(
-      (person) => ({ id: person.id, name: person.name, role: person.role, title: person.title }),
-    );
     return {
       status: 200,
       json: {
         assignments: db.crew.filter((row) => !job || row.jobNumber === job),
-        people,
+        people: allPeople(db).map((person) => ({ ...person, role: person.trade, title: person.trade })),
       },
     };
+  }
+  if (method === 'POST' && path === '/api/directory-people') {
+    const user = userFrom(token);
+    need(user.role, 'foreman', 'admin');
+    const name = String(body.name ?? '').trim();
+    const trade = String(body.trade ?? '').trim();
+    if (name.length < 2) throw new FieldHttp(400, "Enter the person's name.");
+    if (name.length > 80 || trade.length > 80) throw new FieldHttp(400, 'Name or trade is too long.');
+    const person = { id: nid(db, 'person'), name, trade };
+    extras(db).push(person);
+    return { status: 201, json: { person } };
   }
   const crewMatch = path.match(/^\/api\/crew-assignments\/([^/]+)$/);
   if (crewMatch && method === 'PUT') {
     const user = userFrom(token);
-    need(user.role, 'admin');
+    need(user.role, 'foreman', 'admin');
     const jobNumber = decodeURIComponent(crewMatch[1]);
     const userIds = Array.isArray(body.userIds) ? body.userIds.map((id) => String(id)) : [];
-    const known = new Set(SEED_USERS.map((person) => person.id));
+    const known = knownPeople(db);
     db.crew = db.crew.filter((row) => row.jobNumber !== jobNumber);
     for (const userId of userIds) {
       if (known.has(userId)) db.crew.push({ jobNumber, userId });

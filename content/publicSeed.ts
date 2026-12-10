@@ -185,3 +185,19 @@ export const CONTACTS: Contact[] = [
     active: true,
   },
 ];
+
+export type DirectoryPerson = { id: string; name: string; trade: string };
+
+/** Logins plus the rest of the directory, except the main office line. */
+export function companyDirectory(): DirectoryPerson[] {
+  const people: DirectoryPerson[] = SEED_USERS.map((user) => ({
+    id: user.id,
+    name: user.name,
+    trade: user.title,
+  }));
+  for (const contact of CONTACTS) {
+    if (contact.id === 'contact-office' || contact.id.startsWith('contact-user-')) continue;
+    people.push({ id: contact.id, name: contact.name, trade: contact.title });
+  }
+  return people.sort((a, b) => a.name.localeCompare(b.name));
+}

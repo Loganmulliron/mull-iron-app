@@ -11,7 +11,7 @@ import type { ToolboxTalk } from '../../../../shared/fieldOps';
 
 const TOPICS = ['Fall protection', 'Heat illness', 'Rigging', 'Housekeeping'];
 
-type Person = { id: string; name: string; role: string };
+type Person = { id: string; name: string; trade?: string; role?: string };
 
 export default function ToolboxScreen() {
   const params = useLocalSearchParams<{ job?: string }>();
@@ -23,7 +23,13 @@ export default function ToolboxScreen() {
   const [topic, setTopic] = useState(TOPICS[0]);
   const [talkDate, setTalkDate] = useState(localISODate(new Date()));
   const [people, setPeople] = useState<Person[]>([]);
+  const [directory, setDirectory] = useState<Person[]>([]);
+  const [assignedIds, setAssignedIds] = useState<string[]>([]);
   const [picked, setPicked] = useState<string[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [search, setSearch] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newTrade, setNewTrade] = useState('');
   const [talks, setTalks] = useState<ToolboxTalk[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -40,10 +46,15 @@ export default function ToolboxScreen() {
           api<{ talks: ToolboxTalk[] }>(`/api/toolbox?job=${jobNumber}`, { token }),
         ]);
         if (cancelled) return;
-        const ids = new Set(crew.assignments.map((row) => row.userId));
-        setPeople(crew.people.filter((person) => ids.has(person.id)));
+        const ids = crew.assignments.map((row) => row.userId);
+        const idSet = new Set(ids);
+        setDirectory(crew.people);
+        setAssignedIds(ids);
+        setPeople(crew.people.filter((person) => idSet.has(person.id)));
         setTalks(history.talks);
         setPicked([]);
+        setAdding(false);
+        setSearch('');
       } catch (err) {
         if (!cancelled) setError(errorText(err));
       }
@@ -67,6 +78,57 @@ export default function ToolboxScreen() {
 
   function toggle(id: string) {
     setPicked((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  }
+
+  function label(person: Person) {
+    return person.trade || person.role || '';
+  }
+
+  async function assign(nextIds: string[], nextPeople: Person[]) {
+    const data = await api<{ assignments: { userId: string }[] }>(`/api/crew-assignments/${jobNumber}`, {
+      method: 'PUT',
+      token,
+      body: { userIds: nextIds },
+    });
+    const ids = data.assignments.map((row) => row.userId);
+    const idSet = new Set(ids);
+    setAssignedIds(ids);
+    setDirectory(nextPeople);
+    setPeople(nextPeople.filter((person) => idSet.has(person.id)));
+  }
+
+  async function addExisting(person: Person) {
+    setBusy(true);
+    setError('');
+    try {
+      await assign([...assignedIds, person.id], directory);
+      setAdding(false);
+      setSearch('');
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addNew() {
+    setBusy(true);
+    setError('');
+    try {
+      const created = await api<{ person: Person }>('/api/directory-people', {
+        method: 'POST',
+        token,
+        body: { name: newName, trade: newTrade },
+      });
+      await assign([...assignedIds, created.person.id], [...directory, created.person]);
+      setNewName('');
+      setNewTrade('');
+      setAdding(false);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function save() {
@@ -114,11 +176,44 @@ export default function ToolboxScreen() {
                 <Pressable key={person.id} testID={`talk-person-${person.id}`} onPress={() => toggle(person.id)} style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                   <View style={{ width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: theme.blue, backgroundColor: on ? theme.blue : theme.white }} />
                   <Text style={{ fontSize: 16, fontWeight: '600' }}>{person.name}</Text>
-                  <Text style={{ color: theme.muted }}>{person.role}</Text>
+                  <Text style={{ color: theme.muted }}>{label(person)}</Text>
                 </Pressable>
               );
             })}
-            {!people.length ? <Text style={{ color: theme.muted }}>No crew assigned yet. An admin can add people on the job page.</Text> : null}
+            {!people.length ? <Text style={{ color: theme.muted }}>No one is on this job yet.</Text> : null}
+            <Button testID="talk-add-employee" label="Add employee to this job" tone="outline" onPress={() => setAdding(true)} />
+            {adding ? (
+              <View testID="talk-picker" style={{ borderTopWidth: 1, borderTopColor: theme.line, paddingTop: 12, gap: 10 }}>
+                <Text style={{ fontWeight: '700' }}>Add to this job</Text>
+                <TextField testID="talk-picker-search" label="Search the directory" value={search} onChangeText={setSearch} placeholder="Name or trade" />
+                {directory
+                  .filter((person) => !assignedIds.includes(person.id))
+                  .filter((person) => {
+                    const needle = search.trim().toLowerCase();
+                    if (!needle) return true;
+                    return `${person.name} ${label(person)}`.toLowerCase().includes(needle);
+                  })
+                  .map((person) => (
+                    <Pressable
+                      key={person.id}
+                      testID={`talk-pick-${person.id}`}
+                      disabled={busy}
+                      onPress={() => void addExisting(person)}
+                      style={{ minHeight: 48, justifyContent: 'center' }}
+                    >
+                      <Text style={{ fontSize: 16, fontWeight: '600' }}>{person.name}</Text>
+                      <Text style={{ color: theme.muted, fontSize: 13 }}>{label(person)}</Text>
+                    </Pressable>
+                  ))}
+                <Text style={{ fontWeight: '700', marginTop: 4 }}>Not in the directory</Text>
+                <TextField testID="talk-new-name" label="Name" value={newName} onChangeText={setNewName} />
+                <TextField testID="talk-new-trade" label="Trade" value={newTrade} onChangeText={setNewTrade} placeholder="Ironworker, welder…" />
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <Button label="Cancel" tone="outline" flex onPress={() => setAdding(false)} />
+                  <Button testID="talk-new-save" label={busy ? 'Adding…' : 'Add person'} flex disabled={busy} onPress={() => void addNew()} />
+                </View>
+              </View>
+            ) : null}
             <ErrorText text={error} />
             <Button testID="talk-save" label={busy ? 'Saving…' : 'Save attendance'} disabled={busy} onPress={() => void save()} />
           </View>

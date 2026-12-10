@@ -58,6 +58,7 @@ type DemoDb = {
   talks: import('../../../shared/fieldOps').ToolboxTalk[];
   jhas: import('../../../shared/fieldOps').Jha[];
   shipments: import('../../../shared/fieldOps').Shipment[];
+  extraPeople?: import('./fieldDemo').ExtraPerson[];
 };
 
 export type DemoResult = {

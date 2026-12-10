@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Express, Request } from 'express';
-import { SEED_USERS } from '../../content/publicSeed';
+import { companyDirectory } from '../../content/publicSeed';
 import { readNonconformanceInput, type Nonconformance } from '../../shared/nonconformance';
 import {
   readJhaInput,
@@ -139,21 +139,36 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
       `SELECT job_number, user_id FROM crew_assignments WHERE ($1 = '' OR job_number = $1) ORDER BY job_number`,
       [job],
     );
-    const people = SEED_USERS.filter((user) => user.role === 'worker' || user.role === 'foreman' || user.role === 'shop').map(
-      (user) => ({ id: user.id, name: user.name, role: user.role, title: user.title }),
-    );
+    const extras = await db.query('SELECT id, name, trade FROM directory_people ORDER BY name');
+    const people = [
+      ...companyDirectory(),
+      ...extras.map((row) => ({ id: String(row.id), name: String(row.name), trade: String(row.trade) })),
+    ].map((person) => ({ ...person, role: person.trade, title: person.trade }));
     res.json({
       assignments: rows.map((row) => ({ jobNumber: String(row.job_number), userId: String(row.user_id) })),
       people,
     });
   });
 
+  app.post('/api/directory-people', async (req, res) => {
+    const user = await auth.requireUser(req);
+    auth.requireRole(user, 'foreman', 'admin');
+    const name = String(req.body?.name ?? '').trim();
+    const trade = String(req.body?.trade ?? '').trim();
+    if (name.length < 2) throw new HttpError(400, 'Enter the person\'s name.');
+    if (name.length > 80 || trade.length > 80) throw new HttpError(400, 'Name or trade is too long.');
+    const id = randomUUID();
+    await db.query('INSERT INTO directory_people (id, name, trade) VALUES ($1,$2,$3)', [id, name, trade]);
+    res.status(201).json({ person: { id, name, trade } });
+  });
+
   app.put('/api/crew-assignments/:jobNumber', async (req, res) => {
     const user = await auth.requireUser(req);
-    auth.requireRole(user, 'admin');
+    auth.requireRole(user, 'foreman', 'admin');
     const jobNumber = param(req.params.jobNumber);
     const userIds = Array.isArray(req.body?.userIds) ? req.body.userIds.map((id: unknown) => String(id)) : [];
-    const known = new Set(SEED_USERS.map((person) => person.id));
+    const extras = await db.query('SELECT id FROM directory_people');
+    const known = new Set([...companyDirectory().map((person) => person.id), ...extras.map((row) => String(row.id))]);
     await db.transaction(async (query) => {
       await query('DELETE FROM crew_assignments WHERE job_number = $1', [jobNumber]);
       for (const userId of userIds) {

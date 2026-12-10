@@ -147,6 +147,28 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   assert.equal(talks.status, 200);
   assert.ok((talks.json as { talks: unknown[] }).talks.length >= 1);
 
+  const added = handleDemo('/api/crew-assignments/2401', {
+    method: 'PUT',
+    token: foreman.token,
+    body: { userIds: ['user-dana', 'user-marcus', 'user-priya', 'user-luis', 'contact-morgan'] },
+  });
+  assert.equal(added.status, 200);
+  const crew = handleDemo('/api/crew-assignments?job=2401', { token: foreman.token });
+  const crewPeople = (crew.json as { assignments: { userId: string }[] }).assignments;
+  assert.ok(crewPeople.some((row) => row.userId === 'contact-morgan'));
+  const workerAdd = handleDemo('/api/directory-people', {
+    method: 'POST',
+    token: worker.token,
+    body: { name: 'New Hand', trade: 'Welder' },
+  });
+  assert.equal(workerAdd.status, 403);
+  const hired = handleDemo('/api/directory-people', {
+    method: 'POST',
+    token: foreman.token,
+    body: { name: 'New Hand', trade: 'Welder' },
+  });
+  assert.equal(hired.status, 201);
+
   const savedTalk = handleDemo('/api/toolbox', {
     method: 'POST',
     token: foreman.token,
