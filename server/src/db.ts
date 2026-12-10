@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   name TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('worker', 'foreman', 'admin')),
+  role TEXT NOT NULL CHECK (role IN ('worker', 'foreman', 'admin', 'shop')),
   phone TEXT NOT NULL DEFAULT '',
   title TEXT NOT NULL DEFAULT '',
   department TEXT NOT NULL DEFAULT '',
@@ -90,6 +90,21 @@ CREATE TABLE IF NOT EXISTS timesheet_lines (
 CREATE INDEX IF NOT EXISTS idx_lines_week ON timesheet_lines(week_id);
 CREATE INDEX IF NOT EXISTS idx_lines_worker ON timesheet_lines(worker_id);
 CREATE INDEX IF NOT EXISTS idx_contacts_name ON contacts(name);
+
+CREATE TABLE IF NOT EXISTS site_plans (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('job', 'shop', 'standard')),
+  job_number TEXT NOT NULL DEFAULT '',
+  example BOOLEAN NOT NULL DEFAULT FALSE,
+  example_label TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL DEFAULT '',
+  hospital TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  steps_json TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  active BOOLEAN NOT NULL DEFAULT TRUE
+);
 `;
 
 let singleton: Promise<Database> | null = null;
@@ -177,6 +192,10 @@ export function getDb(): Promise<Database> {
 
 export async function migrate(db: Database): Promise<void> {
   await db.exec(SCHEMA);
+  await db.exec(`
+    ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+    ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('worker', 'foreman', 'admin', 'shop'));
+  `);
 }
 
 export async function closeDb(): Promise<void> {

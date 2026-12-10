@@ -123,4 +123,23 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   resetDemoStore();
   const reseeded = handleDemo('/api/contacts');
   assert.equal((reseeded.json as { contacts: unknown[] }).contacts.length, before);
+
+  const plans = handleDemo('/api/plans');
+  assert.equal(plans.status, 200);
+  const list = (plans.json as { plans: { id: string; kind: string; steps: { type: string; party?: string }[] }[] }).plans;
+  assert.equal(list.filter((plan) => plan.kind === 'job').length, 3);
+  const field = list.find((plan) => plan.id === 'plan-2401');
+  assert.ok(field);
+  const nine = field.steps.findIndex((step) => step.type === '911');
+  const gc = field.steps.findIndex((step) => step.party === 'gc');
+  assert.ok(gc > nine);
+
+  const shop = login('parker.singh@example.com');
+  assert.equal(shop.user.role, 'shop');
+  const blocked = handleDemo('/api/plans/plan-2401', {
+    method: 'PUT',
+    token: shop.token,
+    body: field,
+  });
+  assert.equal(blocked.status, 403);
 });

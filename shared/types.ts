@@ -1,4 +1,4 @@
-export type Role = 'worker' | 'foreman' | 'admin';
+export type Role = 'worker' | 'foreman' | 'admin' | 'shop';
 
 export type WeekStatus = 'draft' | 'submitted' | 'approved' | 'rejected';
 

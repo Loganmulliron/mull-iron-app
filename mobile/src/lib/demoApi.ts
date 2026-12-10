@@ -1,6 +1,8 @@
 import { EMERGENCY_FIELDS } from '../../../content/injuryGuide';
 import { CONTACTS, DEMO_PASSWORD, SEED_USERS, SITES } from '../../../content/publicSeed';
+import { SITE_PLANS } from '../../../content/sitePlans';
 import { SEED_WEEKS } from '../../../content/timesheetSeed';
+import { readPlanInput, type SitePlan } from '../../../shared/plans';
 import type { Contact, JobSite } from '../../../content/types';
 import {
   canTransition,
@@ -25,7 +27,7 @@ import type {
  * Native builds do not set that flag, so they keep calling the real server.
  */
 
-const STORAGE_KEY = 'mull-iron-demo-v1';
+const STORAGE_KEY = 'mull-iron-demo-v2';
 
 export function isDemoMode(): boolean {
   return process.env.EXPO_PUBLIC_DEMO === '1';
@@ -44,11 +46,12 @@ type DemoWeek = {
 };
 
 type DemoDb = {
-  version: 1;
+  version: 2;
   seq: number;
   sites: JobSite[];
   contacts: Contact[];
   weeks: DemoWeek[];
+  plans: SitePlan[];
 };
 
 export type DemoResult = {
@@ -143,11 +146,12 @@ function freshDb(): DemoDb {
     }),
   }));
   return {
-    version: 1,
+    version: 2,
     seq,
     sites: clone(SITES),
     contacts: clone(CONTACTS),
     weeks,
+    plans: clone(SITE_PLANS),
   };
 }
 
@@ -156,7 +160,7 @@ function load(): DemoDb {
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as DemoDb;
-      if (parsed?.version === 1 && Array.isArray(parsed.weeks) && Array.isArray(parsed.sites)) {
+      if (parsed?.version === 2 && Array.isArray(parsed.weeks) && Array.isArray(parsed.sites) && Array.isArray(parsed.plans)) {
         return parsed;
       }
     } catch {
@@ -436,6 +440,68 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     const index = db.sites.findIndex((site) => site.id === id);
     db.sites[index] = next;
     return json(200, { site: next });
+  }
+
+  if (method === 'GET' && path === '/api/plans') {
+    const plans = [...db.plans].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
+    return json(200, { plans });
+  }
+
+  if (method === 'POST' && path === '/api/plans') {
+    const user = requireUser(options.token);
+    requireRole(user, 'admin');
+    const parsed = readPlanInput(body);
+    if (!parsed.ok) throw new DemoHttp(400, parsed.error);
+    if (parsed.value.kind !== 'job') {
+      throw new DemoHttp(400, 'New plans are for job sites. Shop and Other are already in the app.');
+    }
+    if (!parsed.value.jobNumber) throw new DemoHttp(400, 'Enter a job number.');
+    if (db.plans.some((plan) => plan.jobNumber === parsed.value.jobNumber)) {
+      throw new DemoHttp(409, 'That job number already has a plan.');
+    }
+    const jobOrders = db.plans.filter((plan) => plan.kind === 'job').map((plan) => plan.sortOrder);
+    const sortOrder = Math.min(99, Math.max(0, ...jobOrders, 0) + 10);
+    const plan: SitePlan = { id: nextId(db, 'plan'), ...parsed.value, kind: 'job', sortOrder };
+    db.plans.push(plan);
+    return json(201, { plan });
+  }
+
+  const planMatch = path.match(/^\/api\/plans\/([^/]+)$/);
+  if (planMatch && method === 'PUT') {
+    const user = requireUser(options.token);
+    requireRole(user, 'admin');
+    const id = decodeURIComponent(planMatch[1]);
+    const index = db.plans.findIndex((plan) => plan.id === id);
+    if (index < 0) throw new DemoHttp(404, 'Site plan not found.');
+    const existing = db.plans[index];
+    const parsed = readPlanInput({ ...body, kind: existing.kind });
+    if (!parsed.ok) throw new DemoHttp(400, parsed.error);
+    const jobNumber = existing.kind === 'job' ? parsed.value.jobNumber : '';
+    if (existing.kind === 'job' && !jobNumber) throw new DemoHttp(400, 'Enter a job number.');
+    if (jobNumber && db.plans.some((plan) => plan.id !== id && plan.jobNumber === jobNumber)) {
+      throw new DemoHttp(409, 'That job number already has a plan.');
+    }
+    const plan: SitePlan = {
+      ...existing,
+      ...parsed.value,
+      id,
+      kind: existing.kind,
+      jobNumber,
+      sortOrder: existing.sortOrder,
+    };
+    db.plans[index] = plan;
+    return json(200, { plan });
+  }
+
+  if (planMatch && method === 'DELETE') {
+    const user = requireUser(options.token);
+    requireRole(user, 'admin');
+    const id = decodeURIComponent(planMatch[1]);
+    const existing = db.plans.find((plan) => plan.id === id);
+    if (!existing) throw new DemoHttp(404, 'Site plan not found.');
+    if (existing.kind !== 'job') throw new DemoHttp(409, 'The shop plan and the company plan stay in the app.');
+    db.plans = db.plans.filter((plan) => plan.id !== id);
+    return json(200, { ok: true });
   }
 
   if (method === 'GET' && path === '/api/contacts') {

@@ -60,12 +60,22 @@ export const SEED_USERS: SeedUser[] = [
     title: 'Ironworker',
     department: 'Field',
   },
+  {
+    id: 'user-parker',
+    email: 'parker.singh@example.com',
+    name: 'Parker Singh',
+    role: 'shop',
+    phone: '(216) 555-0120',
+    title: 'Shop',
+    department: 'Shop',
+  },
 ];
 
 export const DEMO_LOGINS = {
   admin: SEED_USERS[0],
   foreman: SEED_USERS[1],
   worker: SEED_USERS[2],
+  shop: SEED_USERS[5],
 };
 
 export const SITES: JobSite[] = [

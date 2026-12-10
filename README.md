@@ -17,15 +17,18 @@ Open that link, tap **Sign in**, and the sample accounts are listed on the scree
 | Admin (safety manager) | Avery Chen | avery.chen@example.com |
 | Foreman | Dana Okonkwo | dana.okonkwo@example.com |
 | Worker | Marcus Hale | marcus.hale@example.com |
+| Shop | Parker Singh | parker.singh@example.com |
 
-Safety, timesheets, and contacts all work in the browser. Hours and directory edits stay in that browser (they are not sent to Mull Iron). A new push to `main` rebuilds this page.
+Safety, timesheets, and contacts all work in the browser. Hours, contacts, and site plans stay in that browser (they are not sent to Mull Iron). A new push to `main` rebuilds this page.
 
-The iPhone and Android app is unchanged: it still talks to the API. Only the GitHub Pages build uses the in-browser demo.
+The phone app still talks to the API. Only the GitHub Pages build keeps the data in the browser.
+
+If that link is a 404, the repo owner turns on Pages once: open **Settings → Pages → Build and deployment** and set **Source** to **GitHub Actions**. The workflow file is already in the repo. After that, use **Re-run failed jobs** on the latest "Deploy web demo" run, or push any commit to `main`.
 
 ## What the first version does
 
 - **Home.** Mull Iron wordmark and logo slot, a red SAFETY button that stays on screen, and tiles for Timesheets and Contacts. Announcements, Documents, and Jobs are labeled coming soon.
-- **Safety.** "WHAT HAPPENED? TAP ONE" for 14 scenarios. Each scenario has the call-911-if box, numbered steps, a don't list, an after line, physician-review flags marked `[TBC*]`, a Call 911 button, and Home and Notify & Report. Emergency info for the selected job (hospital, AED, first-aid kit, eyewash, first-aider, foreman, safety manager, GC, Local 17 steward, and the rest of the card) is on the safety screens with tap-to-call. Admins edit the card.
+- **Safety.** The red button asks where you are working: each large GC job, the shop, or "Other / no site plan". The phone remembers the last pick. The injury page is one numbered list: the first-aid steps for that injury, with that site's calls in order (911, then the GC, medic, Mull Iron safety manager, steward, and anyone else on the plan). Each person is a tap-to-call and tap-to-text button. The address, hospital, and gate or muster notes are on the same screen. Call 911 is never listed under a GC or OSHA call for a serious injury. Admins add and edit plans. The seeded jobs are marked "Example - replace with the GC's real plan". Shop staff (Parker Singh) open on the Shop plan. The plans are saved on the phone after the first load, so a later loss of signal still shows the last copy. The 14-scenario guide, draft banner, and emergency card are still there.
 - **Timesheets.** A foreman enters regular and overtime hours for themselves and the crew by job and day, with an optional cost code and notes. They save a draft and submit the week. An admin approves or rejects, and downloads a CSV for a week, a job, or both. A worker can read the hours entered for them.
 - **Contacts.** Searchable directory with tap-to-call, tap-to-text, and email. Admins add and edit. The seeded people are examples (`@example.com`, 555 numbers), not real employees.
 
@@ -38,8 +41,9 @@ Password for every sample account: `demo1234`
 | Admin (safety manager) | Avery Chen | avery.chen@example.com |
 | Foreman | Dana Okonkwo | dana.okonkwo@example.com |
 | Worker | Marcus Hale | marcus.hale@example.com |
+| Shop | Parker Singh | parker.singh@example.com |
 
-Priya Shah (`priya.shah@example.com`) and Luis Romero (`luis.romero@example.com`) are also worker logins with the same password, so they show up on the crew list.
+Priya Shah (`priya.shah@example.com`) and Luis Romero (`luis.romero@example.com`) are also worker logins with the same password, so they show up on the crew list. Parker is the shop login: Safety opens on the Shop plan.
 
 Dana's current week is a draft. The week of Nov 30, 2026 is submitted and waiting on Avery. The week of Nov 23, 2026 is already approved, which is what the CSV export uses when "Approved only" is on.
 

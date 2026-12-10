@@ -198,6 +198,45 @@ test('timesheet API: draft, submit, review, export', { timeout: 90_000 }, async 
       body: site.data.sites[0],
     });
     assert.equal(siteBlocked.status, 403);
+
+    const plans = await call('/api/plans');
+    assert.equal(plans.status, 200);
+    assert.equal(plans.data.plans.filter((plan: { kind: string }) => plan.kind === 'job').length, 3);
+    const field = plans.data.plans.find((plan: { id: string }) => plan.id === 'plan-2401');
+    const nine = field.steps.findIndex((step: { type: string }) => step.type === '911');
+    const gc = field.steps.findIndex((step: { type: string; party?: string }) => step.party === 'gc');
+    assert.ok(nine >= 0 && gc > nine);
+
+    const shopUser = await login('parker.singh@example.com');
+    assert.equal(shopUser.user.role, 'shop');
+    const shopBlocked = await call('/api/plans', {
+      method: 'POST',
+      token: shopUser.token,
+      body: { name: 'Nope', kind: 'job', jobNumber: '9990', steps: field.steps },
+    });
+    assert.equal(shopBlocked.status, 403);
+
+    const badOrder = await call('/api/plans/plan-2401', {
+      method: 'PUT',
+      token: admin.token,
+      body: {
+        ...field,
+        steps: [
+          { id: 'gc', type: 'person', name: 'Alex Quinn', role: 'GC site safety rep', phone: '(216) 555-0144', party: 'gc' },
+          { id: 'call', type: '911' },
+          { id: 'aid', type: 'injury' },
+        ],
+      },
+    });
+    assert.equal(badOrder.status, 400);
+
+    const renamed = await call('/api/plans/plan-shop', {
+      method: 'PUT',
+      token: admin.token,
+      body: { ...plans.data.plans.find((plan: { id: string }) => plan.id === 'plan-shop'), notes: 'EXAMPLE — muster at the office' },
+    });
+    assert.equal(renamed.status, 200);
+    assert.match(renamed.data.plan.notes, /muster at the office/);
   } finally {
     if (server) await new Promise((resolve) => server?.close(resolve));
     await shutdown();

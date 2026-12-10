@@ -58,7 +58,7 @@ export default function TimesheetsScreen() {
   }
   if (!user || !token) return <NeedSignIn />;
   if (user.role === 'admin') return <AdminReview token={token} />;
-  if (user.role === 'worker') return <MyHours token={token} name={user.name} />;
+  if (user.role === 'worker' || user.role === 'shop') return <MyHours token={token} name={user.name} />;
   return <ForemanWeek token={token} user={user} />;
 }
 

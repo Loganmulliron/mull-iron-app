@@ -68,6 +68,7 @@ test('validateWeek accepts a normal crew day and rejects bad hours', () => {
 test('status changes follow role', () => {
   assert.equal(canTransition('draft', 'submitted', 'foreman'), true);
   assert.equal(canTransition('draft', 'submitted', 'worker'), false);
+  assert.equal(canTransition('draft', 'submitted', 'shop'), false);
   assert.equal(canTransition('draft', 'approved', 'admin'), false);
   assert.equal(canTransition('submitted', 'approved', 'admin'), true);
   assert.equal(canTransition('submitted', 'rejected', 'admin'), true);

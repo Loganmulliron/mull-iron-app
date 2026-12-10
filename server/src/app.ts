@@ -4,6 +4,7 @@ import cors from 'cors';
 import { EMERGENCY_FIELDS } from '../../content/injuryGuide';
 import type { Contact, JobSite } from '../../content/types';
 import type { ExportRow, HoursLine, TimesheetLine, TimesheetWeek, User, WeekStatus } from '../../shared/types';
+import { readPlanInput, type PlanStep, type SitePlan } from '../../shared/plans';
 import {
   canTransition,
   exportFilename,
@@ -66,6 +67,29 @@ function mapSite(row: Row): JobSite {
     name: String(row.name),
     jobNumber: String(row.job_number),
     active: row.active === true || row.active === 1,
+  };
+}
+
+function mapPlan(row: Row): SitePlan {
+  let steps: PlanStep[] = [];
+  try {
+    const parsed = JSON.parse(String(row.steps_json ?? '[]'));
+    if (Array.isArray(parsed)) steps = parsed as PlanStep[];
+  } catch {
+    steps = [];
+  }
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    kind: String(row.kind) as SitePlan['kind'],
+    jobNumber: String(row.job_number ?? ''),
+    example: row.example === true || row.example === 1,
+    exampleLabel: String(row.example_label ?? ''),
+    address: String(row.address ?? ''),
+    hospital: String(row.hospital ?? ''),
+    notes: String(row.notes ?? ''),
+    sortOrder: Number(row.sort_order ?? 0),
+    steps,
   };
 }
 
@@ -300,6 +324,108 @@ export function buildApp(db: Database) {
       [id],
     );
     if (!rows[0]) throw new HttpError(404, 'Contact not found.');
+    res.json({ ok: true });
+  });
+
+  app.get('/api/plans', async (_req, res) => {
+    const rows = await db.query(
+      'SELECT * FROM site_plans WHERE active = TRUE ORDER BY sort_order, name',
+    );
+    res.json({ plans: rows.map(mapPlan) });
+  });
+
+  app.post('/api/plans', async (req, res) => {
+    const user = await requireUser(req);
+    requireRole(user, 'admin');
+    const parsed = readPlanInput(req.body);
+    if (!parsed.ok) throw new HttpError(400, parsed.error);
+    if (parsed.value.kind !== 'job') {
+      throw new HttpError(400, 'New plans are for job sites. Shop and Other are already in the app.');
+    }
+    if (!parsed.value.jobNumber) throw new HttpError(400, 'Enter a job number.');
+    const taken = await db.query(
+      'SELECT id FROM site_plans WHERE active = TRUE AND job_number = $1',
+      [parsed.value.jobNumber],
+    );
+    if (taken[0]) throw new HttpError(409, 'That job number already has a plan.');
+    const max = await db.query<{ n: number }>(
+      `SELECT COALESCE(MAX(sort_order), 0)::int AS n FROM site_plans WHERE kind = 'job' AND active = TRUE`,
+    );
+    const sortOrder = Math.min(99, Number(max[0]?.n ?? 0) + 10);
+    const id = randomUUID();
+    const value = parsed.value;
+    await db.query(
+      `INSERT INTO site_plans
+        (id, name, kind, job_number, example, example_label, address, hospital, notes, steps_json, sort_order, active)
+       VALUES ($1,$2,'job',$3,$4,$5,$6,$7,$8,$9,$10,TRUE)`,
+      [
+        id,
+        value.name,
+        value.jobNumber,
+        value.example,
+        value.exampleLabel,
+        value.address,
+        value.hospital,
+        value.notes,
+        JSON.stringify(value.steps),
+        sortOrder,
+      ],
+    );
+    const rows = await db.query('SELECT * FROM site_plans WHERE id = $1', [id]);
+    res.status(201).json({ plan: mapPlan(rows[0]) });
+  });
+
+  app.put('/api/plans/:id', async (req, res) => {
+    const user = await requireUser(req);
+    requireRole(user, 'admin');
+    const id = param(req.params.id);
+    const existingRows = await db.query('SELECT * FROM site_plans WHERE id = $1 AND active = TRUE', [id]);
+    if (!existingRows[0]) throw new HttpError(404, 'Site plan not found.');
+    const existing = mapPlan(existingRows[0]);
+    const parsed = readPlanInput({ ...(req.body ?? {}), kind: existing.kind === 'job' ? 'job' : existing.kind });
+    if (!parsed.ok) throw new HttpError(400, parsed.error);
+    const value = parsed.value;
+    const kind = existing.kind === 'job' ? 'job' : existing.kind;
+    const jobNumber = kind === 'job' ? value.jobNumber : '';
+    if (kind === 'job' && !jobNumber) throw new HttpError(400, 'Enter a job number.');
+    if (jobNumber) {
+      const taken = await db.query(
+        'SELECT id FROM site_plans WHERE active = TRUE AND job_number = $1 AND id <> $2',
+        [jobNumber, id],
+      );
+      if (taken[0]) throw new HttpError(409, 'That job number already has a plan.');
+    }
+    await db.query(
+      `UPDATE site_plans
+       SET name=$1, kind=$2, job_number=$3, example=$4, example_label=$5, address=$6, hospital=$7, notes=$8, steps_json=$9
+       WHERE id=$10`,
+      [
+        value.name,
+        kind,
+        jobNumber,
+        value.example,
+        value.exampleLabel,
+        value.address,
+        value.hospital,
+        value.notes,
+        JSON.stringify(value.steps),
+        id,
+      ],
+    );
+    const rows = await db.query('SELECT * FROM site_plans WHERE id = $1', [id]);
+    res.json({ plan: mapPlan(rows[0]) });
+  });
+
+  app.delete('/api/plans/:id', async (req, res) => {
+    const user = await requireUser(req);
+    requireRole(user, 'admin');
+    const id = param(req.params.id);
+    const rows = await db.query('SELECT kind FROM site_plans WHERE id = $1 AND active = TRUE', [id]);
+    if (!rows[0]) throw new HttpError(404, 'Site plan not found.');
+    if (rows[0].kind !== 'job') {
+      throw new HttpError(409, 'The shop plan and the company plan stay in the app.');
+    }
+    await db.query('UPDATE site_plans SET active = FALSE WHERE id = $1', [id]);
     res.json({ ok: true });
   });
 

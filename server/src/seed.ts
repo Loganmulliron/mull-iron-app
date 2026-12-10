@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CONTACTS, DEMO_PASSWORD, SEED_USERS, SITES } from '../../content/publicSeed';
+import { SITE_PLANS } from '../../content/sitePlans';
 import { SEED_WEEKS } from '../../content/timesheetSeed';
 import { EMERGENCY_FIELDS } from '../../content/injuryGuide';
 import { hashPassword } from './auth';
@@ -9,7 +10,33 @@ function snake(key: string): string {
   return key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
 }
 
+async function ensurePlans(db: Database): Promise<void> {
+  const existing = await db.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM site_plans');
+  if (Number(existing[0]?.n ?? 0) > 0) return;
+  for (const plan of SITE_PLANS) {
+    await db.query(
+      `INSERT INTO site_plans
+        (id, name, kind, job_number, example, example_label, address, hospital, notes, steps_json, sort_order, active)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,TRUE)`,
+      [
+        plan.id,
+        plan.name,
+        plan.kind,
+        plan.jobNumber,
+        plan.example,
+        plan.exampleLabel,
+        plan.address,
+        plan.hospital,
+        plan.notes,
+        JSON.stringify(plan.steps),
+        plan.sortOrder,
+      ],
+    );
+  }
+}
+
 export async function seed(db: Database): Promise<boolean> {
+  await ensurePlans(db);
   const existing = await db.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM users');
   if (Number(existing[0]?.n ?? 0) > 0) return false;
 
