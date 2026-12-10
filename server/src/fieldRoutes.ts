@@ -1,0 +1,311 @@
+import { randomUUID } from 'node:crypto';
+import type { Express, Request } from 'express';
+import { SEED_USERS } from '../../content/publicSeed';
+import { readNonconformanceInput, type Nonconformance } from '../../shared/nonconformance';
+import {
+  readJhaInput,
+  readShipmentInput,
+  readTalkInput,
+  type Jha,
+  type JhaAck,
+  type Shipment,
+  type ToolboxTalk,
+} from '../../shared/fieldOps';
+import type { User } from '../../shared/types';
+import type { Database, Row } from './db';
+import { HttpError } from './http';
+
+type Auth = {
+  requireUser(req: Request): Promise<User>;
+  requireRole(user: User, ...roles: User['role'][]): void;
+};
+
+function param(value: string | string[] | undefined): string {
+  if (Array.isArray(value)) return value[0] ?? '';
+  return value ?? '';
+}
+
+function queryValue(value: unknown): string {
+  if (Array.isArray(value)) return String(value[0] ?? '');
+  if (value == null) return '';
+  return String(value);
+}
+
+function parseJson<T>(raw: unknown, fallback: T): T {
+  try {
+    return JSON.parse(String(raw ?? '')) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function mapNc(row: Row): Nonconformance {
+  return {
+    id: String(row.id),
+    jobNumber: String(row.job_number),
+    jobName: String(row.job_name ?? ''),
+    description: String(row.description),
+    photoDataUrl: row.photo_data == null || row.photo_data === '' ? null : String(row.photo_data),
+    reportedBy: String(row.reported_by),
+    reportedById: row.reported_by_id == null ? null : String(row.reported_by_id),
+    reportedAt: String(row.reported_at),
+    notifyPm: 'later',
+  };
+}
+
+function mapTalk(row: Row): ToolboxTalk {
+  return {
+    id: String(row.id),
+    jobNumber: String(row.job_number),
+    jobName: String(row.job_name ?? ''),
+    topic: String(row.topic),
+    talkDate: String(row.talk_date),
+    createdById: String(row.created_by_id),
+    createdByName: String(row.created_by_name),
+    attendeeIds: parseJson<string[]>(row.attendee_ids, []),
+    createdAt: String(row.created_at),
+  };
+}
+
+function mapJha(row: Row): Jha {
+  return {
+    id: String(row.id),
+    jobNumber: String(row.job_number),
+    jobName: String(row.job_name ?? ''),
+    title: String(row.title),
+    jhaDate: String(row.jha_date),
+    tasks: parseJson(row.tasks_json, []),
+    ppe: String(row.ppe ?? ''),
+    tieOffPlan: String(row.tie_off_plan ?? ''),
+    competentPerson: String(row.competent_person ?? ''),
+    signedOffBy: String(row.signed_off_by ?? ''),
+    signedOffAt: row.signed_off_at == null ? null : String(row.signed_off_at),
+    source: row.source === 'import' ? 'import' : 'app',
+    sourceNote: String(row.source_note ?? ''),
+    acknowledgements: parseJson<JhaAck[]>(row.acknowledgements_json, []),
+  };
+}
+
+function mapShipment(row: Row): Shipment {
+  return {
+    id: String(row.id),
+    jobNumber: String(row.job_number),
+    jobName: String(row.job_name ?? ''),
+    loadNumber: String(row.load_number),
+    pieces: String(row.pieces),
+    truck: String(row.truck ?? ''),
+    driver: String(row.driver ?? ''),
+    shipDate: String(row.ship_date),
+    status: String(row.status) as Shipment['status'],
+    deliveryNote: String(row.delivery_note ?? ''),
+    deliveryPhoto: row.delivery_photo == null || row.delivery_photo === '' ? null : String(row.delivery_photo),
+    deliveredAt: row.delivered_at == null ? null : String(row.delivered_at),
+    deliveredBy: row.delivered_by == null ? null : String(row.delivered_by),
+    source: row.source === 'import' ? 'import' : 'demo',
+  };
+}
+
+export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
+  app.get('/api/nonconformances', async (req, res) => {
+    await auth.requireUser(req);
+    const job = queryValue(req.query.job);
+    const rows = await db.query(
+      `SELECT * FROM nonconformances WHERE ($1 = '' OR job_number = $1) ORDER BY reported_at DESC, id DESC`,
+      [job],
+    );
+    res.json({ nonconformances: rows.map(mapNc) });
+  });
+
+  app.post('/api/nonconformances', async (req, res) => {
+    const user = await auth.requireUser(req);
+    const parsed = readNonconformanceInput(req.body, user);
+    if (!parsed.ok) throw new HttpError(400, parsed.error);
+    const id = randomUUID();
+    const value = parsed.value;
+    await db.query(
+      `INSERT INTO nonconformances
+        (id, job_number, job_name, description, photo_data, reported_by, reported_by_id, reported_at, notify_pm)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'later')`,
+      [id, value.jobNumber, value.jobName, value.description, value.photoDataUrl, value.reportedBy, value.reportedById, value.reportedAt],
+    );
+    const rows = await db.query('SELECT * FROM nonconformances WHERE id = $1', [id]);
+    res.status(201).json({ nonconformance: mapNc(rows[0]) });
+  });
+
+  app.get('/api/crew-assignments', async (req, res) => {
+    await auth.requireUser(req);
+    const job = queryValue(req.query.job);
+    const rows = await db.query(
+      `SELECT job_number, user_id FROM crew_assignments WHERE ($1 = '' OR job_number = $1) ORDER BY job_number`,
+      [job],
+    );
+    const people = SEED_USERS.filter((user) => user.role === 'worker' || user.role === 'foreman' || user.role === 'shop').map(
+      (user) => ({ id: user.id, name: user.name, role: user.role, title: user.title }),
+    );
+    res.json({
+      assignments: rows.map((row) => ({ jobNumber: String(row.job_number), userId: String(row.user_id) })),
+      people,
+    });
+  });
+
+  app.put('/api/crew-assignments/:jobNumber', async (req, res) => {
+    const user = await auth.requireUser(req);
+    auth.requireRole(user, 'admin');
+    const jobNumber = param(req.params.jobNumber);
+    const userIds = Array.isArray(req.body?.userIds) ? req.body.userIds.map((id: unknown) => String(id)) : [];
+    const known = new Set(SEED_USERS.map((person) => person.id));
+    await db.transaction(async (query) => {
+      await query('DELETE FROM crew_assignments WHERE job_number = $1', [jobNumber]);
+      for (const userId of userIds) {
+        if (!known.has(userId)) continue;
+        await query('INSERT INTO crew_assignments (job_number, user_id) VALUES ($1,$2)', [jobNumber, userId]);
+      }
+    });
+    const rows = await db.query('SELECT job_number, user_id FROM crew_assignments WHERE job_number = $1', [jobNumber]);
+    res.json({ assignments: rows.map((row) => ({ jobNumber: String(row.job_number), userId: String(row.user_id) })) });
+  });
+
+  app.get('/api/toolbox', async (req, res) => {
+    await auth.requireUser(req);
+    const job = queryValue(req.query.job);
+    const rows = await db.query(
+      `SELECT * FROM toolbox_talks WHERE ($1 = '' OR job_number = $1) ORDER BY talk_date DESC, created_at DESC`,
+      [job],
+    );
+    res.json({ talks: rows.map(mapTalk) });
+  });
+
+  app.post('/api/toolbox', async (req, res) => {
+    const user = await auth.requireUser(req);
+    auth.requireRole(user, 'foreman', 'admin');
+    const parsed = readTalkInput(req.body);
+    if (!parsed.ok) throw new HttpError(400, parsed.error);
+    const assigned = await db.query('SELECT user_id FROM crew_assignments WHERE job_number = $1', [parsed.value.jobNumber]);
+    const allowed = new Set(assigned.map((row) => String(row.user_id)));
+    if (!allowed.size) throw new HttpError(400, 'No one is assigned to this job yet.');
+    const attendeeIds = parsed.value.attendeeIds.filter((id) => allowed.has(id));
+    if (!attendeeIds.length) throw new HttpError(400, 'Mark people who are assigned to this job.');
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    await db.query(
+      `INSERT INTO toolbox_talks
+        (id, job_number, job_name, topic, talk_date, created_by_id, created_by_name, attendee_ids, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [id, parsed.value.jobNumber, parsed.value.jobName, parsed.value.topic, parsed.value.talkDate, user.id, user.name, JSON.stringify(attendeeIds), now],
+    );
+    const rows = await db.query('SELECT * FROM toolbox_talks WHERE id = $1', [id]);
+    res.status(201).json({ talk: mapTalk(rows[0]) });
+  });
+
+  app.get('/api/jhas', async (req, res) => {
+    await auth.requireUser(req);
+    const job = queryValue(req.query.job);
+    const rows = await db.query(
+      `SELECT * FROM jhas WHERE ($1 = '' OR job_number = $1) ORDER BY jha_date DESC`,
+      [job],
+    );
+    res.json({ jhas: rows.map(mapJha) });
+  });
+
+  app.post('/api/jhas', async (req, res) => {
+    const user = await auth.requireUser(req);
+    auth.requireRole(user, 'admin');
+    const parsed = readJhaInput(req.body);
+    if (!parsed.ok) throw new HttpError(400, parsed.error);
+    const id = randomUUID();
+    const value = parsed.value;
+    await db.query(
+      `INSERT INTO jhas
+        (id, job_number, job_name, title, jha_date, tasks_json, ppe, tie_off_plan, competent_person, signed_off_by, signed_off_at, source, source_note, acknowledgements_json)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'[]')`,
+      [id, value.jobNumber, value.jobName, value.title, value.jhaDate, JSON.stringify(value.tasks), value.ppe, value.tieOffPlan, value.competentPerson, value.signedOffBy || user.name, value.signedOffAt, value.source, value.sourceNote],
+    );
+    const rows = await db.query('SELECT * FROM jhas WHERE id = $1', [id]);
+    res.status(201).json({ jha: mapJha(rows[0]) });
+  });
+
+  app.post('/api/jhas/:id/ack', async (req, res) => {
+    const user = await auth.requireUser(req);
+    const id = param(req.params.id);
+    const rows = await db.query('SELECT * FROM jhas WHERE id = $1', [id]);
+    if (!rows[0]) throw new HttpError(404, 'JHA not found.');
+    const jha = mapJha(rows[0]);
+    if (user.role !== 'admin') {
+      const assigned = await db.query(
+        'SELECT user_id FROM crew_assignments WHERE job_number = $1 AND user_id = $2',
+        [jha.jobNumber, user.id],
+      );
+      if (!assigned[0]) throw new HttpError(403, 'You are not assigned to this job.');
+    }
+    if (!jha.acknowledgements.some((ack) => ack.userId === user.id)) {
+      jha.acknowledgements.push({ userId: user.id, name: user.name, at: new Date().toISOString() });
+      await db.query('UPDATE jhas SET acknowledgements_json = $1 WHERE id = $2', [JSON.stringify(jha.acknowledgements), id]);
+    }
+    const next = await db.query('SELECT * FROM jhas WHERE id = $1', [id]);
+    res.json({ jha: mapJha(next[0]) });
+  });
+
+  app.get('/api/shipments', async (req, res) => {
+    await auth.requireUser(req);
+    const job = queryValue(req.query.job);
+    const rows = await db.query(
+      `SELECT * FROM shipments WHERE ($1 = '' OR job_number = $1) ORDER BY ship_date DESC, load_number`,
+      [job],
+    );
+    res.json({ shipments: rows.map(mapShipment) });
+  });
+
+  app.post('/api/shipments', async (req, res) => {
+    const user = await auth.requireUser(req);
+    auth.requireRole(user, 'shop', 'admin');
+    const parsed = readShipmentInput(req.body);
+    if (!parsed.ok) throw new HttpError(400, parsed.error);
+    const id = randomUUID();
+    const value = parsed.value;
+    await db.query(
+      `INSERT INTO shipments
+        (id, job_number, job_name, load_number, pieces, truck, driver, ship_date, status, delivery_note, delivery_photo, delivered_at, delivered_by, source)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'',NULL,NULL,NULL,'demo')`,
+      [id, value.jobNumber, value.jobName, value.loadNumber, value.pieces, value.truck, value.driver, value.shipDate, value.status],
+    );
+    const rows = await db.query('SELECT * FROM shipments WHERE id = $1', [id]);
+    res.status(201).json({ shipment: mapShipment(rows[0]) });
+  });
+
+  app.put('/api/shipments/:id', async (req, res) => {
+    const user = await auth.requireUser(req);
+    auth.requireRole(user, 'shop', 'admin');
+    const id = param(req.params.id);
+    const existing = await db.query('SELECT * FROM shipments WHERE id = $1', [id]);
+    if (!existing[0]) throw new HttpError(404, 'Load not found.');
+    const parsed = readShipmentInput({ ...req.body, jobNumber: existing[0].job_number, jobName: existing[0].job_name });
+    if (!parsed.ok) throw new HttpError(400, parsed.error);
+    const value = parsed.value;
+    await db.query(
+      `UPDATE shipments SET load_number=$1, pieces=$2, truck=$3, driver=$4, ship_date=$5, status=$6 WHERE id=$7`,
+      [value.loadNumber, value.pieces, value.truck, value.driver, value.shipDate, value.status, id],
+    );
+    const rows = await db.query('SELECT * FROM shipments WHERE id = $1', [id]);
+    res.json({ shipment: mapShipment(rows[0]) });
+  });
+
+  app.post('/api/shipments/:id/deliver', async (req, res) => {
+    const user = await auth.requireUser(req);
+    auth.requireRole(user, 'worker', 'foreman', 'admin');
+    const id = param(req.params.id);
+    const existing = await db.query('SELECT * FROM shipments WHERE id = $1', [id]);
+    if (!existing[0]) throw new HttpError(404, 'Load not found.');
+    const note = String(req.body?.note ?? '').trim().slice(0, 500);
+    const photo = req.body?.photoDataUrl ? String(req.body.photoDataUrl) : null;
+    if (photo && (!photo.startsWith('data:image/') || photo.length > 500_000)) {
+      throw new HttpError(400, 'Photo is too large.');
+    }
+    const now = new Date().toISOString();
+    await db.query(
+      `UPDATE shipments SET status='delivered', delivery_note=$1, delivery_photo=$2, delivered_at=$3, delivered_by=$4 WHERE id=$5`,
+      [note, photo, now, user.name, id],
+    );
+    const rows = await db.query('SELECT * FROM shipments WHERE id = $1', [id]);
+    res.json({ shipment: mapShipment(rows[0]) });
+  });
+}

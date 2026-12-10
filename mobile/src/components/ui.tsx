@@ -1,39 +1,69 @@
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DISCLAIMER, DRAFT_BANNER } from '@/lib/guide';
 import { theme, type as font } from '@/lib/theme';
 
-export function LogoSlot({ size = 72 }: { size?: number }) {
-  const flange = Math.max(8, Math.round(size * 0.14));
-  const web = Math.max(8, Math.round(size * 0.12));
-  const span = Math.round(size * 0.62);
-  const stem = Math.round(size * 0.34);
+export function BrandMark({ size = 72 }: { size?: number }) {
   return (
     <View
-      accessibilityLabel="Mull Iron logo placeholder"
+      accessibilityLabel="Mull Iron"
       style={{
         width: size,
         height: size,
-        borderRadius: 12,
-        backgroundColor: theme.red,
+        borderRadius: Math.round(size * 0.22),
+        backgroundColor: theme.white,
         alignItems: 'center',
         justifyContent: 'center',
+        overflow: 'hidden',
       }}
     >
-      <View style={{ width: span, height: flange, backgroundColor: theme.white, borderRadius: 1 }} />
-      <View style={{ width: web, height: stem, backgroundColor: theme.white }} />
-      <View style={{ width: span, height: flange, backgroundColor: theme.white, borderRadius: 1 }} />
+      <Image
+        source={require('../../assets/brand/head-bw.png')}
+        style={{ width: size * 0.86, height: size * 0.86 }}
+        resizeMode="contain"
+        accessibilityLabel="Mull Iron"
+      />
     </View>
   );
+}
+
+/** Head plus the Mull Iron wordmark, for the sign-in screen and other large spots. */
+export function BrandLockup({ width = 320 }: { width?: number }) {
+  const height = Math.round(width * (485 / 961));
+  return (
+    <Image
+      source={require('../../assets/brand/lockup-bw.png')}
+      style={{ width, height, alignSelf: 'center' }}
+      resizeMode="contain"
+      accessibilityLabel="Mull Iron"
+    />
+  );
+}
+
+export function Icon({
+  name,
+  color = theme.blue,
+  size = 22,
+}: {
+  name: ComponentProps<typeof Ionicons>['name'];
+  color?: string;
+  size?: number;
+}) {
+  return <Ionicons name={name} size={size} color={color} />;
+}
+
+export function LogoSlot({ size = 72 }: { size?: number }) {
+  return <BrandMark size={size} />;
 }
 
 export function Wordmark({ light = false }: { light?: boolean }) {
   const color = light ? theme.white : theme.ink;
   return (
     <View style={styles.brand}>
-      <LogoSlot />
+      <BrandMark size={64} />
       <View style={{ flex: 1 }}>
         <Text style={[styles.wordmark, { color }]}>MULL IRON</Text>
         <Text style={[styles.tagline, { color }]}>Structural steel · Local 17 · Cleveland</Text>
@@ -62,10 +92,10 @@ export function Button({
   accessibilityLabel?: string;
 }) {
   const palette = {
-    ink: { bg: theme.ink, fg: theme.white, border: theme.ink },
-    red: { bg: theme.red, fg: theme.white, border: '#5C0012' },
-    outline: { bg: theme.white, fg: theme.ink, border: theme.ink },
-    green: { bg: theme.green, fg: theme.white, border: '#0D3314' },
+    ink: { bg: theme.blue, fg: theme.white, border: theme.blue },
+    red: { bg: theme.red, fg: theme.white, border: theme.red },
+    outline: { bg: theme.white, fg: theme.ink, border: theme.line },
+    green: { bg: theme.green, fg: theme.white, border: theme.green },
   }[tone];
   return (
     <Pressable
@@ -77,13 +107,13 @@ export function Button({
       onPress={onPress}
       style={({ pressed }) => [
         {
-          minHeight: size === 'giant' ? 92 : 64,
-          paddingHorizontal: 14,
-          paddingVertical: 12,
+          minHeight: size === 'giant' ? 76 : 48,
+          paddingHorizontal: 16,
+          paddingVertical: 10,
           backgroundColor: palette.bg,
           borderColor: palette.border,
-          borderWidth: 3,
-          borderRadius: 14,
+          borderWidth: 1,
+          borderRadius: 12,
           alignItems: 'center',
           justifyContent: 'center',
           opacity: disabled ? 0.45 : pressed ? 0.86 : 1,
@@ -94,8 +124,8 @@ export function Button({
       <Text
         style={{
           color: palette.fg,
-          fontSize: size === 'giant' ? 30 : font.button,
-          fontWeight: '900',
+          fontSize: size === 'giant' ? 22 : font.button,
+          fontWeight: '700',
           textAlign: 'center',
           letterSpacing: size === 'giant' ? 0.5 : 0,
         }}
@@ -134,7 +164,7 @@ export function TextField({
         onChangeText={onChangeText}
         multiline={multiline}
         placeholder={placeholder}
-        placeholderTextColor="#5C5346"
+        placeholderTextColor="#8B95A8"
         keyboardType={keyboardType}
         secureTextEntry={secureTextEntry}
         autoCapitalize={keyboardType === 'email-address' ? 'none' : 'sentences'}
@@ -196,32 +226,32 @@ export function ErrorText({ text }: { text: string }) {
 
 const styles = StyleSheet.create({
   brand: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  wordmark: { fontSize: 28, fontWeight: '900', letterSpacing: 0.8 },
-  tagline: { fontSize: 14, fontWeight: '700', marginTop: 2 },
-  fieldLabel: { fontSize: font.label, fontWeight: '800', color: theme.ink },
+  wordmark: { fontSize: 22, fontWeight: '700', letterSpacing: 0.6 },
+  tagline: { fontSize: 13, fontWeight: '600', marginTop: 2, opacity: 0.85 },
+  fieldLabel: { fontSize: font.label, fontWeight: '700', color: theme.muted, letterSpacing: 0.2 },
   input: {
-    minHeight: 56,
-    borderWidth: 2,
-    borderColor: theme.ink,
+    minHeight: 48,
+    borderWidth: 1,
+    borderColor: theme.line,
     borderRadius: 12,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     paddingVertical: 10,
     fontSize: font.body,
     color: theme.ink,
     backgroundColor: theme.white,
   },
   topBar: {
-    backgroundColor: theme.ink,
+    backgroundColor: theme.blue,
     paddingHorizontal: 16,
     paddingBottom: 12,
     gap: 4,
   },
   menuLink: { minHeight: 44, justifyContent: 'center' },
-  menuText: { color: theme.white, fontSize: 16, fontWeight: '800' },
-  topTitle: { color: theme.white, fontSize: font.title, fontWeight: '900' },
-  topSub: { color: theme.white, fontSize: font.label, fontWeight: '700' },
+  menuText: { color: theme.white, fontSize: 14, fontWeight: '700' },
+  topTitle: { color: theme.white, fontSize: font.title, fontWeight: '700' },
+  topSub: { color: 'rgba(255,255,255,0.82)', fontSize: font.label, fontWeight: '600' },
   banner: {
-    backgroundColor: '#1A1400',
+    backgroundColor: theme.brandDark,
     borderBottomWidth: 4,
     borderBottomColor: theme.amber,
     paddingHorizontal: 16,
@@ -233,11 +263,16 @@ const styles = StyleSheet.create({
   bannerLink: { color: theme.amber, fontSize: 15, fontWeight: '800', textDecorationLine: 'underline' },
   card: {
     backgroundColor: theme.card,
-    borderWidth: 3,
-    borderColor: theme.ink,
-    borderRadius: 14,
-    padding: 14,
+    borderWidth: 1,
+    borderColor: theme.line,
+    borderRadius: 16,
+    padding: 16,
     gap: 8,
+    shadowColor: '#1C2434',
+    shadowOpacity: 0.05,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 1,
   },
   errorBox: {
     backgroundColor: '#FFF1F2',

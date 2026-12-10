@@ -3,6 +3,7 @@ import { CONTACTS, DEMO_PASSWORD, SEED_USERS, SITES } from '../../../content/pub
 import { SITE_PLANS } from '../../../content/sitePlans';
 import { SEED_WEEKS } from '../../../content/timesheetSeed';
 import { readPlanInput, type SitePlan } from '../../../shared/plans';
+import { FieldHttp, freshField, routeField } from './fieldDemo';
 import type { Contact, JobSite } from '../../../content/types';
 import {
   canTransition,
@@ -27,7 +28,7 @@ import type {
  * Native builds do not set that flag, so they keep calling the real server.
  */
 
-const STORAGE_KEY = 'mull-iron-demo-v2';
+const STORAGE_KEY = 'mull-iron-demo-v3';
 
 export function isDemoMode(): boolean {
   return process.env.EXPO_PUBLIC_DEMO === '1';
@@ -46,12 +47,17 @@ type DemoWeek = {
 };
 
 type DemoDb = {
-  version: 2;
+  version: 3;
   seq: number;
   sites: JobSite[];
   contacts: Contact[];
   weeks: DemoWeek[];
   plans: SitePlan[];
+  nonconformances: import('../../../shared/nonconformance').Nonconformance[];
+  crew: import('../../../shared/fieldOps').CrewAssignment[];
+  talks: import('../../../shared/fieldOps').ToolboxTalk[];
+  jhas: import('../../../shared/fieldOps').Jha[];
+  shipments: import('../../../shared/fieldOps').Shipment[];
 };
 
 export type DemoResult = {
@@ -146,12 +152,13 @@ function freshDb(): DemoDb {
     }),
   }));
   return {
-    version: 2,
+    version: 3,
     seq,
     sites: clone(SITES),
     contacts: clone(CONTACTS),
     weeks,
     plans: clone(SITE_PLANS),
+    ...freshField(),
   };
 }
 
@@ -160,7 +167,7 @@ function load(): DemoDb {
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as DemoDb;
-      if (parsed?.version === 2 && Array.isArray(parsed.weeks) && Array.isArray(parsed.sites) && Array.isArray(parsed.plans)) {
+      if (parsed?.version === 3 && Array.isArray(parsed.weeks) && Array.isArray(parsed.sites) && Array.isArray(parsed.plans) && Array.isArray(parsed.talks)) {
         return parsed;
       }
     } catch {
@@ -632,6 +639,14 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     };
     db.weeks[index] = next;
     return json(200, { week: toWeek(next) });
+  }
+
+  try {
+    const extra = routeField(db, method, url, body, options.token);
+    if (extra) return { status: extra.status, json: extra.json };
+  } catch (error) {
+    if (error instanceof FieldHttp) throw new DemoHttp(error.status, error.message);
+    throw error;
   }
 
   throw new DemoHttp(404, 'Not found.');

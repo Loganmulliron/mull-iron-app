@@ -28,7 +28,7 @@ export function RichText({ text, style }: { text: string; style?: TextStyle }) {
             style,
             token.bold ? { fontWeight: '900' } : null,
             token.tbc
-              ? { fontWeight: '900', backgroundColor: '#FFE082', color: '#14181F' }
+              ? { fontWeight: '900', backgroundColor: '#FFE082', color: '#14204A' }
               : null,
           ]}
         >

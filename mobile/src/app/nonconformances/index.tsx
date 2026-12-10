@@ -1,0 +1,203 @@
+import { useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { Image, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { Button, ErrorText, TextField, TopBar } from '@/components/ui';
+import { api, errorText } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
+import { localISODate } from '@/lib/domain';
+import { usePlans } from '@/lib/plans';
+import { theme, type as font } from '@/lib/theme';
+import type { Nonconformance } from '../../../../shared/nonconformance';
+
+export default function NonconformancesScreen() {
+  const { ready, user, token } = useAuth();
+  if (!ready) {
+    return (
+      <View style={{ flex: 1, backgroundColor: theme.bg }}>
+        <TopBar title="Nonconformances" />
+        <Text style={{ padding: 16, fontSize: font.body, fontWeight: '800' }}>Loading…</Text>
+      </View>
+    );
+  }
+  if (!user || !token) return <NeedSignIn />;
+  return <Logbook token={token} name={user.name} />;
+}
+
+function NeedSignIn() {
+  const router = useRouter();
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <TopBar title="Nonconformances" subtitle="Sign in to log a problem on a job." />
+      <View style={{ padding: 16 }}>
+        <Button label="Sign in" onPress={() => router.push({ pathname: '/sign-in', params: { next: '/nonconformances' } })} />
+      </View>
+    </View>
+  );
+}
+
+function Logbook({ token, name }: { token: string; name: string }) {
+  const { plans } = usePlans();
+  const jobs = plans.filter((plan) => plan.kind === 'job' || plan.kind === 'shop');
+  const [jobNumber, setJobNumber] = useState(jobs[0]?.jobNumber ?? '');
+  const [description, setDescription] = useState('');
+  const [reportedBy, setReportedBy] = useState(name);
+  const [reportedAt, setReportedAt] = useState(localISODate(new Date()));
+  const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
+  const [items, setItems] = useState<Nonconformance[]>([]);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await api<{ nonconformances: Nonconformance[] }>('/api/nonconformances', { token });
+        if (!cancelled) setItems(data.nonconformances);
+      } catch (err) {
+        if (!cancelled) setError(errorText(err));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  const selected = jobs.find((job) => job.jobNumber === jobNumber) ?? jobs[0];
+
+  async function submit() {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const data = await api<{ nonconformance: Nonconformance }>('/api/nonconformances', {
+        method: 'POST',
+        token,
+        body: {
+          jobNumber: selected?.jobNumber ?? jobNumber,
+          jobName: selected?.name ?? '',
+          description,
+          reportedBy,
+          reportedAt,
+          photoDataUrl,
+        },
+      });
+      setItems((current) => [data.nonconformance, ...current]);
+      setDescription('');
+      setPhotoDataUrl(null);
+      setMessage('Saved on this device. The project manager is not notified yet.');
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function pickPhoto() {
+    if (Platform.OS !== 'web' || !('document' in globalThis)) {
+      setError('Adding a photo works in the browser demo. The phone camera comes later.');
+      return;
+    }
+    const doc = globalThis.document;
+    const input = doc.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new globalThis.Image();
+        img.onload = () => {
+          const max = 800;
+          const scale = Math.min(1, max / Math.max(img.width, img.height));
+          const canvas = doc.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return;
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          setPhotoDataUrl(canvas.toDataURL('image/jpeg', 0.7));
+          setError('');
+        };
+        img.src = String(reader.result);
+      };
+      reader.readAsDataURL(file);
+    };
+    input.click();
+  }
+
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <TopBar title="Nonconformances" subtitle="Field, shop, and foreman" />
+      <ScrollView contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
+        <View style={{ backgroundColor: theme.brandLight, borderWidth: 1, borderColor: theme.line, borderRadius: 14, padding: 14, gap: 6 }}>
+          <Text style={{ fontSize: font.body, fontWeight: '900', color: theme.ink }}>Notify the project manager — coming later</Text>
+          <Text style={{ fontSize: font.label, fontWeight: '700', color: theme.text }}>
+            Email to the job's project manager, and a PM view in the app, are not built yet. Nothing is sent.
+          </Text>
+        </View>
+        <Text style={{ fontSize: 22, fontWeight: '900', color: theme.ink }}>Log one</Text>
+        <Text style={{ fontSize: font.label, fontWeight: '800' }}>Job</Text>
+        <View style={{ gap: 8 }}>
+          {jobs.map((job) => {
+            const active = job.jobNumber === (selected?.jobNumber ?? '');
+            return (
+              <Pressable
+                key={job.id}
+                testID={`nc-job-${job.jobNumber || job.id}`}
+                accessibilityRole="button"
+                onPress={() => setJobNumber(job.jobNumber)}
+                style={{
+                  minHeight: 56,
+                  borderWidth: 1,
+                  borderColor: active ? theme.blue : theme.line,
+                  borderRadius: 14,
+                  backgroundColor: active ? theme.blue : theme.white,
+                  paddingHorizontal: 14,
+                  justifyContent: 'center',
+                }}
+              >
+                <Text style={{ color: active ? theme.white : theme.ink, fontSize: 18, fontWeight: '700' }}>
+                  {job.kind === 'shop' ? 'Shop' : `Job ${job.jobNumber}`}
+                </Text>
+                <Text style={{ color: active ? theme.white : theme.ink, fontSize: 16, fontWeight: '700' }}>{job.name}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <TextField label="What is wrong" value={description} onChangeText={setDescription} multiline />
+        <TextField label="Who reported it" value={reportedBy} onChangeText={setReportedBy} />
+        <TextField label="Date (YYYY-MM-DD)" value={reportedAt} onChangeText={setReportedAt} />
+        <Button label={photoDataUrl ? 'Photo added — tap to replace' : 'Add a photo (optional)'} tone="outline" onPress={pickPhoto} />
+        {photoDataUrl ? (
+          <Image source={{ uri: photoDataUrl }} style={{ width: '100%', height: 180, borderRadius: 12 }} resizeMode="cover" />
+        ) : null}
+        <ErrorText text={error} />
+        {message ? <Text style={{ fontSize: font.body, fontWeight: '800', color: theme.green }}>{message}</Text> : null}
+        <Button testID="nc-save" label={busy ? 'Saving…' : 'Save nonconformance'} disabled={busy} onPress={() => void submit()} />
+        <Text style={{ fontSize: 22, fontWeight: '900', color: theme.ink }}>Submitted</Text>
+        {!items.length ? <Text style={{ fontSize: font.body, fontWeight: '800' }}>None yet.</Text> : null}
+        {items.map((item) => (
+          <View
+            key={item.id}
+            style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 14, padding: 14, gap: 6 }}
+          >
+            <Text style={{ fontSize: 20, fontWeight: '900' }}>
+              {item.jobNumber === 'SHOP' || item.jobName === 'Shop' ? 'Shop' : `Job ${item.jobNumber}`}
+              {item.jobName ? ` · ${item.jobName}` : ''}
+            </Text>
+            <Text style={{ fontSize: font.body, fontWeight: '700' }}>{item.description}</Text>
+            <Text style={{ fontSize: font.label, fontWeight: '800' }}>
+              {item.reportedBy} · {item.reportedAt}
+            </Text>
+            {item.photoDataUrl ? (
+              <Image source={{ uri: item.photoDataUrl }} style={{ width: '100%', height: 160, borderRadius: 12 }} resizeMode="cover" />
+            ) : null}
+            <Text style={{ fontSize: font.label, fontWeight: '900', color: theme.ink }}>Notify PM — coming later</Text>
+          </View>
+        ))}
+      </ScrollView>
+    </View>
+  );
+}

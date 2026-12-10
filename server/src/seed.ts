@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { CONTACTS, DEMO_PASSWORD, SEED_USERS, SITES } from '../../content/publicSeed';
+import { SEED_CREW, SEED_JHAS, SEED_SHIPMENTS, SEED_TALKS } from '../../content/fieldOpsSeed';
+import { SEED_NONCONFORMANCES } from '../../content/nonconformanceSeed';
 import { SITE_PLANS } from '../../content/sitePlans';
 import { SEED_WEEKS } from '../../content/timesheetSeed';
 import { EMERGENCY_FIELDS } from '../../content/injuryGuide';
@@ -35,8 +37,62 @@ async function ensurePlans(db: Database): Promise<void> {
   }
 }
 
+async function ensureField(db: Database): Promise<void> {
+  const crew = await db.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM crew_assignments');
+  if (Number(crew[0]?.n ?? 0) === 0) {
+    for (const row of SEED_CREW) {
+      await db.query('INSERT INTO crew_assignments (job_number, user_id) VALUES ($1,$2)', [row.jobNumber, row.userId]);
+    }
+  }
+  const talks = await db.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM toolbox_talks');
+  if (Number(talks[0]?.n ?? 0) === 0) {
+    for (const talk of SEED_TALKS) {
+      await db.query(
+        `INSERT INTO toolbox_talks
+          (id, job_number, job_name, topic, talk_date, created_by_id, created_by_name, attendee_ids, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [talk.id, talk.jobNumber, talk.jobName, talk.topic, talk.talkDate, talk.createdById, talk.createdByName, JSON.stringify(talk.attendeeIds), talk.createdAt],
+      );
+    }
+  }
+  const jhas = await db.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM jhas');
+  if (Number(jhas[0]?.n ?? 0) === 0) {
+    for (const jha of SEED_JHAS) {
+      await db.query(
+        `INSERT INTO jhas
+          (id, job_number, job_name, title, jha_date, tasks_json, ppe, tie_off_plan, competent_person, signed_off_by, signed_off_at, source, source_note, acknowledgements_json)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+        [jha.id, jha.jobNumber, jha.jobName, jha.title, jha.jhaDate, JSON.stringify(jha.tasks), jha.ppe, jha.tieOffPlan, jha.competentPerson, jha.signedOffBy, jha.signedOffAt, jha.source, jha.sourceNote, JSON.stringify(jha.acknowledgements)],
+      );
+    }
+  }
+  const loads = await db.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM shipments');
+  if (Number(loads[0]?.n ?? 0) === 0) {
+    for (const load of SEED_SHIPMENTS) {
+      await db.query(
+        `INSERT INTO shipments
+          (id, job_number, job_name, load_number, pieces, truck, driver, ship_date, status, delivery_note, delivery_photo, delivered_at, delivered_by, source)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+        [load.id, load.jobNumber, load.jobName, load.loadNumber, load.pieces, load.truck, load.driver, load.shipDate, load.status, load.deliveryNote, load.deliveryPhoto, load.deliveredAt, load.deliveredBy, load.source],
+      );
+    }
+  }
+  const notes = await db.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM nonconformances');
+  if (Number(notes[0]?.n ?? 0) === 0) {
+    for (const item of SEED_NONCONFORMANCES) {
+      await db.query(
+        `INSERT INTO nonconformances
+          (id, job_number, job_name, description, photo_data, reported_by, reported_by_id, reported_at, notify_pm)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'later')`,
+        [item.id, item.jobNumber, item.jobName, item.description, item.photoDataUrl, item.reportedBy, item.reportedById, item.reportedAt],
+      );
+    }
+  }
+}
+
 export async function seed(db: Database): Promise<boolean> {
   await ensurePlans(db);
+  await ensureField(db);
   const existing = await db.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM users');
   if (Number(existing[0]?.n ?? 0) > 0) return false;
 

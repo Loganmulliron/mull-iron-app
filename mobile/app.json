@@ -7,7 +7,7 @@
     "icon": "./assets/icon.png",
     "scheme": "mulliron",
     "userInterfaceStyle": "light",
-    "backgroundColor": "#14181F",
+    "backgroundColor": "#2A3E8E",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.mulliron.field",
@@ -18,7 +18,7 @@
     "android": {
       "package": "com.mulliron.field",
       "adaptiveIcon": {
-        "backgroundColor": "#B00020",
+        "backgroundColor": "#2A3E8E",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -32,7 +32,9 @@
     "plugins": [
       "expo-router",
       "expo-status-bar",
-      "expo-secure-store"
+      "expo-secure-store",
+      "expo-font",
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true
@@ -43,7 +45,7 @@
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#14181F"
+      "backgroundColor": "#2A3E8E"
     }
   }
 }

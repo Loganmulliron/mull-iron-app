@@ -1,16 +1,18 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
-import { Button, ErrorText, TextField, TopBar } from '@/components/ui';
+import { BrandLockup, Button, ErrorText, TextField, TopBar } from '@/components/ui';
 import { errorText, getApiUrl } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { isDemoMode } from '@/lib/demoApi';
 import { DEMO_LOGINS, DEMO_PASSWORD } from '@/lib/guide';
 import { theme, type as font } from '@/lib/theme';
 
-function safeNext(value: string | string[] | undefined): '/timesheets' | '/' {
+const NEXT = ['/timesheets', '/nonconformances', '/toolbox', '/jha', '/shipping', '/jobs'] as const;
+
+function safeNext(value: string | string[] | undefined): (typeof NEXT)[number] | '/' {
   const next = Array.isArray(value) ? value[0] : value;
-  return next === '/timesheets' ? '/timesheets' : '/';
+  return NEXT.find((item) => item === next) ?? '/';
 }
 
 export default function SignInScreen() {
@@ -42,6 +44,9 @@ export default function SignInScreen() {
         subtitle={isDemoMode() ? 'Tap a sample account. Password is filled in.' : 'Demo accounts use example.com addresses.'}
       />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
+        <View style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 16, padding: 16 }}>
+          <BrandLockup width={300} />
+        </View>
         <ErrorText text={error} />
         {isDemoMode() ? (
           <View style={{ gap: 4 }}>

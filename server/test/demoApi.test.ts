@@ -142,4 +142,32 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
     body: field,
   });
   assert.equal(blocked.status, 403);
+
+  const talks = handleDemo('/api/toolbox?job=2401', { token: foreman.token });
+  assert.equal(talks.status, 200);
+  assert.ok((talks.json as { talks: unknown[] }).talks.length >= 1);
+
+  const savedTalk = handleDemo('/api/toolbox', {
+    method: 'POST',
+    token: foreman.token,
+    body: { jobNumber: '2401', jobName: 'Progressive Field steel (example)', topic: 'Housekeeping', talkDate: '2026-12-09', attendeeIds: ['user-marcus', 'user-dana'] },
+  });
+  assert.equal(savedTalk.status, 201);
+
+  const acked = handleDemo('/api/jhas/jha-2401-example/ack', { method: 'POST', token: worker.token });
+  assert.equal(acked.status, 200);
+
+  const load = handleDemo('/api/shipments', {
+    method: 'POST',
+    token: shop.token,
+    body: { jobNumber: '2401', loadNumber: '2401-99', pieces: 'X1', shipDate: '2026-12-10', status: 'scheduled' },
+  });
+  assert.equal(load.status, 201);
+  const delivered = handleDemo(`/api/shipments/${(load.json as { shipment: { id: string } }).shipment.id}/deliver`, {
+    method: 'POST',
+    token: worker.token,
+    body: { note: 'On the dock' },
+  });
+  assert.equal(delivered.status, 200);
+  assert.equal((delivered.json as { shipment: { status: string } }).shipment.status, 'delivered');
 });

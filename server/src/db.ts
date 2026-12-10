@@ -105,6 +105,70 @@ CREATE TABLE IF NOT EXISTS site_plans (
   sort_order INTEGER NOT NULL DEFAULT 0,
   active BOOLEAN NOT NULL DEFAULT TRUE
 );
+
+CREATE TABLE IF NOT EXISTS nonconformances (
+  id TEXT PRIMARY KEY,
+  job_number TEXT NOT NULL,
+  job_name TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL,
+  photo_data TEXT,
+  reported_by TEXT NOT NULL,
+  reported_by_id TEXT,
+  reported_at TEXT NOT NULL,
+  notify_pm TEXT NOT NULL DEFAULT 'later'
+);
+
+CREATE TABLE IF NOT EXISTS crew_assignments (
+  job_number TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  PRIMARY KEY (job_number, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS toolbox_talks (
+  id TEXT PRIMARY KEY,
+  job_number TEXT NOT NULL,
+  job_name TEXT NOT NULL DEFAULT '',
+  topic TEXT NOT NULL,
+  talk_date TEXT NOT NULL,
+  created_by_id TEXT NOT NULL,
+  created_by_name TEXT NOT NULL,
+  attendee_ids TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS jhas (
+  id TEXT PRIMARY KEY,
+  job_number TEXT NOT NULL,
+  job_name TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL,
+  jha_date TEXT NOT NULL,
+  tasks_json TEXT NOT NULL,
+  ppe TEXT NOT NULL DEFAULT '',
+  tie_off_plan TEXT NOT NULL DEFAULT '',
+  competent_person TEXT NOT NULL DEFAULT '',
+  signed_off_by TEXT NOT NULL DEFAULT '',
+  signed_off_at TEXT,
+  source TEXT NOT NULL DEFAULT 'app',
+  source_note TEXT NOT NULL DEFAULT '',
+  acknowledgements_json TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE TABLE IF NOT EXISTS shipments (
+  id TEXT PRIMARY KEY,
+  job_number TEXT NOT NULL,
+  job_name TEXT NOT NULL DEFAULT '',
+  load_number TEXT NOT NULL,
+  pieces TEXT NOT NULL,
+  truck TEXT NOT NULL DEFAULT '',
+  driver TEXT NOT NULL DEFAULT '',
+  ship_date TEXT NOT NULL,
+  status TEXT NOT NULL,
+  delivery_note TEXT NOT NULL DEFAULT '',
+  delivery_photo TEXT,
+  delivered_at TEXT,
+  delivered_by TEXT,
+  source TEXT NOT NULL DEFAULT 'demo'
+);
 `;
 
 let singleton: Promise<Database> | null = null;

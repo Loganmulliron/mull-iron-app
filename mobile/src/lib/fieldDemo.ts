@@ -1,0 +1,216 @@
+import { SEED_CREW, SEED_JHAS, SEED_SHIPMENTS, SEED_TALKS } from '../../../content/fieldOpsSeed';
+import { SEED_NONCONFORMANCES } from '../../../content/nonconformanceSeed';
+import { SEED_USERS } from '../../../content/publicSeed';
+import { readNonconformanceInput, type Nonconformance } from '../../../shared/nonconformance';
+import {
+  readJhaInput,
+  readShipmentInput,
+  readTalkInput,
+  type CrewAssignment,
+  type Jha,
+  type Shipment,
+  type ToolboxTalk,
+} from '../../../shared/fieldOps';
+import type { Role } from '../../../shared/types';
+
+export class FieldHttp extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export type FieldState = {
+  seq: number;
+  nonconformances: Nonconformance[];
+  crew: CrewAssignment[];
+  talks: ToolboxTalk[];
+  jhas: Jha[];
+  shipments: Shipment[];
+};
+
+export function freshField(): Omit<FieldState, 'seq'> {
+  return {
+    nonconformances: JSON.parse(JSON.stringify(SEED_NONCONFORMANCES)) as Nonconformance[],
+    crew: JSON.parse(JSON.stringify(SEED_CREW)) as CrewAssignment[],
+    talks: JSON.parse(JSON.stringify(SEED_TALKS)) as ToolboxTalk[],
+    jhas: JSON.parse(JSON.stringify(SEED_JHAS)) as Jha[],
+    shipments: JSON.parse(JSON.stringify(SEED_SHIPMENTS)) as Shipment[],
+  };
+}
+
+function userFrom(token?: string | null) {
+  const id = token?.startsWith('demo.') ? token.slice('demo.'.length) : '';
+  const user = SEED_USERS.find((item) => item.id === id);
+  if (!user) throw new FieldHttp(401, 'Sign in required.');
+  return user;
+}
+
+function need(role: Role, ...roles: Role[]) {
+  if (!roles.includes(role)) throw new FieldHttp(403, 'You do not have access to that.');
+}
+
+function nid(db: FieldState, prefix: string) {
+  db.seq += 1;
+  return `${prefix}-${db.seq}`;
+}
+
+export function routeField(
+  db: FieldState,
+  method: string,
+  url: URL,
+  body: Record<string, unknown>,
+  token?: string | null,
+): { status: number; json: unknown } | null {
+  const path = url.pathname;
+  const job = url.searchParams.get('job') ?? '';
+
+  if (method === 'GET' && path === '/api/nonconformances') {
+    userFrom(token);
+    const nonconformances = db.nonconformances
+      .filter((item) => !job || item.jobNumber === job)
+      .sort((a, b) => b.reportedAt.localeCompare(a.reportedAt));
+    return { status: 200, json: { nonconformances } };
+  }
+  if (method === 'POST' && path === '/api/nonconformances') {
+    const user = userFrom(token);
+    const parsed = readNonconformanceInput(body, user);
+    if (!parsed.ok) throw new FieldHttp(400, parsed.error);
+    const nonconformance = { id: nid(db, 'nc'), ...parsed.value };
+    db.nonconformances.unshift(nonconformance);
+    return { status: 201, json: { nonconformance } };
+  }
+
+  if (method === 'GET' && path === '/api/crew-assignments') {
+    userFrom(token);
+    const people = SEED_USERS.filter((person) => person.role === 'worker' || person.role === 'foreman' || person.role === 'shop').map(
+      (person) => ({ id: person.id, name: person.name, role: person.role, title: person.title }),
+    );
+    return {
+      status: 200,
+      json: {
+        assignments: db.crew.filter((row) => !job || row.jobNumber === job),
+        people,
+      },
+    };
+  }
+  const crewMatch = path.match(/^\/api\/crew-assignments\/([^/]+)$/);
+  if (crewMatch && method === 'PUT') {
+    const user = userFrom(token);
+    need(user.role, 'admin');
+    const jobNumber = decodeURIComponent(crewMatch[1]);
+    const userIds = Array.isArray(body.userIds) ? body.userIds.map((id) => String(id)) : [];
+    const known = new Set(SEED_USERS.map((person) => person.id));
+    db.crew = db.crew.filter((row) => row.jobNumber !== jobNumber);
+    for (const userId of userIds) {
+      if (known.has(userId)) db.crew.push({ jobNumber, userId });
+    }
+    return { status: 200, json: { assignments: db.crew.filter((row) => row.jobNumber === jobNumber) } };
+  }
+
+  if (method === 'GET' && path === '/api/toolbox') {
+    userFrom(token);
+    const talks = db.talks.filter((talk) => !job || talk.jobNumber === job).sort((a, b) => b.talkDate.localeCompare(a.talkDate));
+    return { status: 200, json: { talks } };
+  }
+  if (method === 'POST' && path === '/api/toolbox') {
+    const user = userFrom(token);
+    need(user.role, 'foreman', 'admin');
+    const parsed = readTalkInput(body);
+    if (!parsed.ok) throw new FieldHttp(400, parsed.error);
+    const allowed = new Set(db.crew.filter((row) => row.jobNumber === parsed.value.jobNumber).map((row) => row.userId));
+    if (!allowed.size) throw new FieldHttp(400, 'No one is assigned to this job yet.');
+    const attendeeIds = parsed.value.attendeeIds.filter((id) => allowed.has(id));
+    if (!attendeeIds.length) throw new FieldHttp(400, 'Mark people who are assigned to this job.');
+    const talk: ToolboxTalk = {
+      id: nid(db, 'talk'),
+      ...parsed.value,
+      attendeeIds,
+      createdById: user.id,
+      createdByName: user.name,
+      createdAt: new Date().toISOString(),
+    };
+    db.talks.unshift(talk);
+    return { status: 201, json: { talk } };
+  }
+
+  if (method === 'GET' && path === '/api/jhas') {
+    userFrom(token);
+    const jhas = db.jhas.filter((item) => !job || item.jobNumber === job).sort((a, b) => b.jhaDate.localeCompare(a.jhaDate));
+    return { status: 200, json: { jhas } };
+  }
+  if (method === 'POST' && path === '/api/jhas') {
+    const user = userFrom(token);
+    need(user.role, 'admin');
+    const parsed = readJhaInput(body);
+    if (!parsed.ok) throw new FieldHttp(400, parsed.error);
+    const jha: Jha = { id: nid(db, 'jha'), ...parsed.value, signedOffBy: parsed.value.signedOffBy || user.name, acknowledgements: [] };
+    db.jhas.unshift(jha);
+    return { status: 201, json: { jha } };
+  }
+  const ackMatch = path.match(/^\/api\/jhas\/([^/]+)\/ack$/);
+  if (ackMatch && method === 'POST') {
+    const user = userFrom(token);
+    const jha = db.jhas.find((item) => item.id === decodeURIComponent(ackMatch[1]));
+    if (!jha) throw new FieldHttp(404, 'JHA not found.');
+    if (user.role !== 'admin' && !db.crew.some((row) => row.jobNumber === jha.jobNumber && row.userId === user.id)) {
+      throw new FieldHttp(403, 'You are not assigned to this job.');
+    }
+    if (!jha.acknowledgements.some((ack) => ack.userId === user.id)) {
+      jha.acknowledgements.push({ userId: user.id, name: user.name, at: new Date().toISOString() });
+    }
+    return { status: 200, json: { jha } };
+  }
+
+  if (method === 'GET' && path === '/api/shipments') {
+    userFrom(token);
+    const shipments = db.shipments.filter((item) => !job || item.jobNumber === job).sort((a, b) => b.shipDate.localeCompare(a.shipDate));
+    return { status: 200, json: { shipments } };
+  }
+  if (method === 'POST' && path === '/api/shipments') {
+    const user = userFrom(token);
+    need(user.role, 'shop', 'admin');
+    const parsed = readShipmentInput(body);
+    if (!parsed.ok) throw new FieldHttp(400, parsed.error);
+    const shipment: Shipment = {
+      id: nid(db, 'load'),
+      ...parsed.value,
+      deliveryNote: '',
+      deliveryPhoto: null,
+      deliveredAt: null,
+      deliveredBy: null,
+      source: 'demo',
+    };
+    db.shipments.unshift(shipment);
+    return { status: 201, json: { shipment } };
+  }
+  const deliverMatch = path.match(/^\/api\/shipments\/([^/]+)\/deliver$/);
+  if (deliverMatch && method === 'POST') {
+    const user = userFrom(token);
+    need(user.role, 'worker', 'foreman', 'admin');
+    const shipment = db.shipments.find((item) => item.id === decodeURIComponent(deliverMatch[1]));
+    if (!shipment) throw new FieldHttp(404, 'Load not found.');
+    const photo = body.photoDataUrl ? String(body.photoDataUrl) : null;
+    if (photo && (!photo.startsWith('data:image/') || photo.length > 500_000)) throw new FieldHttp(400, 'Photo is too large.');
+    shipment.status = 'delivered';
+    shipment.deliveryNote = String(body.note ?? '').trim().slice(0, 500);
+    shipment.deliveryPhoto = photo;
+    shipment.deliveredAt = new Date().toISOString();
+    shipment.deliveredBy = user.name;
+    return { status: 200, json: { shipment } };
+  }
+  const shipMatch = path.match(/^\/api\/shipments\/([^/]+)$/);
+  if (shipMatch && method === 'PUT') {
+    const user = userFrom(token);
+    need(user.role, 'shop', 'admin');
+    const shipment = db.shipments.find((item) => item.id === decodeURIComponent(shipMatch[1]));
+    if (!shipment) throw new FieldHttp(404, 'Load not found.');
+    const parsed = readShipmentInput({ ...body, jobNumber: shipment.jobNumber, jobName: shipment.jobName });
+    if (!parsed.ok) throw new FieldHttp(400, parsed.error);
+    Object.assign(shipment, parsed.value);
+    return { status: 200, json: { shipment } };
+  }
+
+  return null;
+}

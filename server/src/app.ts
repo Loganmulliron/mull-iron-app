@@ -17,18 +17,11 @@ import {
 import { checkPassword, readToken, signToken } from './auth';
 import type { Database, Row } from './db';
 import { closeDb, getDb, migrate } from './db';
+import { mountFieldRoutes } from './fieldRoutes';
+import { HttpError } from './http';
 import { seed } from './seed';
 
-export class HttpError extends Error {
-  status: number;
-  details?: string[];
-
-  constructor(status: number, message: string, details?: string[]) {
-    super(message);
-    this.status = status;
-    this.details = details;
-  }
-}
+export { HttpError };
 
 function snake(key: string): string {
   return key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
@@ -700,6 +693,8 @@ export function buildApp(db: Database) {
     );
     res.json({ week: await loadWeekById(id) });
   });
+
+  mountFieldRoutes(app, db, { requireUser, requireRole });
 
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (error instanceof HttpError) {
