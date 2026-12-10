@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CONTACTS, DEMO_PASSWORD, SEED_USERS, SITES } from '../../content/publicSeed';
+import { SEED_CERTS, SEED_DAILY, SEED_INSPECTIONS, SEED_NEAR } from '../../content/complianceSeed';
 import { SEED_CREW, SEED_JHAS, SEED_SHIPMENTS, SEED_TALKS } from '../../content/fieldOpsSeed';
 import { SEED_NONCONFORMANCES } from '../../content/nonconformanceSeed';
 import { SITE_PLANS } from '../../content/sitePlans';
@@ -18,8 +19,8 @@ async function ensurePlans(db: Database): Promise<void> {
   for (const plan of SITE_PLANS) {
     await db.query(
       `INSERT INTO site_plans
-        (id, name, kind, job_number, example, example_label, address, hospital, notes, steps_json, sort_order, active)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,TRUE)`,
+        (id, name, kind, job_number, example, example_label, address, hospital, notes, steps_json, latitude, longitude, sort_order, active)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,TRUE)`,
       [
         plan.id,
         plan.name,
@@ -31,6 +32,8 @@ async function ensurePlans(db: Database): Promise<void> {
         plan.hospital,
         plan.notes,
         JSON.stringify(plan.steps),
+        plan.latitude ?? null,
+        plan.longitude ?? null,
         plan.sortOrder,
       ],
     );
@@ -77,6 +80,18 @@ async function ensureField(db: Database): Promise<void> {
       );
     }
   }
+  const ops = await db.query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM ops_records`);
+  if (Number(ops[0]?.n ?? 0) === 0) {
+    const rows = [
+      ...SEED_CERTS.map((item) => ({ id: item.id, kind: 'cert', payload: item })),
+      ...SEED_DAILY.map((item) => ({ id: item.id, kind: 'daily', payload: item })),
+      ...SEED_INSPECTIONS.map((item) => ({ id: item.id, kind: 'inspection', payload: item })),
+      ...SEED_NEAR.map((item) => ({ id: item.id, kind: 'near', payload: item })),
+    ];
+    for (const row of rows) {
+      await db.query('INSERT INTO ops_records (id, kind, payload) VALUES ($1,$2,$3)', [row.id, row.kind, JSON.stringify(row.payload)]);
+    }
+  }
   const notes = await db.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM nonconformances');
   if (Number(notes[0]?.n ?? 0) === 0) {
     for (const item of SEED_NONCONFORMANCES) {
@@ -100,8 +115,8 @@ export async function seed(db: Database): Promise<boolean> {
   await db.transaction(async (query) => {
     for (const user of SEED_USERS) {
       await query(
-        `INSERT INTO users (id, email, password_hash, name, role, phone, title, department, active)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE)`,
+        `INSERT INTO users (id, email, password_hash, name, role, phone, title, department, active, safety_coordinator, field_superintendent)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,$9,$10)`,
         [
           user.id,
           user.email,
@@ -111,6 +126,8 @@ export async function seed(db: Database): Promise<boolean> {
           user.phone,
           user.title,
           user.department,
+          user.safetyCoordinator === true,
+          user.fieldSuperintendent === true,
         ],
       );
     }

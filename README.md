@@ -35,6 +35,13 @@ Pages is set to build from GitHub Actions (`.github/workflows/pages.yml`). If th
 - **Toolbox talks.** A foreman or the safety manager (the admin login) picks the job, topic, and date, taps who attended, and saves. **Add employee to this job** searches the directory, or adds a new name and trade, and puts that person on the crew for the attendance list. History stays on that job. The demo crew is already filled in.
 - **JHAs.** The safety manager writes the job, date, tasks, hazards, controls, PPE, tie-off plan, competent person, and sign-off. Crew assigned to the job can acknowledge they reviewed it. Each JHA has a `source` of `app` or `import`. Import from an emailed PDF or another safety system is not built; `JhaImporter` in `shared/fieldOps.ts` is the place that would plug in.
 - **Shipping.** Shop (or admin) records a load: number, pieces, truck, driver, ship date, and status (Scheduled, Loaded, In transit). Field users confirm delivery. Each load has a `source` of `demo` or `import`. A future `ShipmentAdapter.pull` in `shared/fieldOps.ts` is where Tekla PowerFab, FabSuite, or StruMIS would sync. Nothing calls those systems now.
+- **Certifications.** CPR / First Aid / AED, OSHA 10, OSHA 30, rigger, signal person, fall protection, welder, aerial lift, forklift, and other. Each card has issue and expiry dates and an optional photo. A worker sees only their own. The safety coordinator (Avery, and anyone an admin assigns) sees the expiring report at 30, 60, and 90 days, grouped by person, and can mark a renewal scheduled. `GET /api/reports/expiring-certs` returns that report plus a `notifySafetyCoordinator` stub (`sent: false`). Nothing is emailed.
+- **Daily report.** A foreman picks the job and day, enters crew hours (or copies yesterday's crew), work completed, delays and weather, deliveries, visitors, notes, and photos. History stays on the job.
+- **Equipment inspections.** Harness, lanyard / SRL, aerial or scissor lift, rigging, and welder. Each item is pass or fail, with notes and an optional photo. A fail shows "Tagged out - do not use" on that job until a foreman or the safety coordinator clears it.
+- **Near misses.** Anyone signed in can file a job, what happened, what could have happened, an optional photo, and an anonymous flag. The list is visible to the safety coordinator and admin, next to nonconformances.
+- **Wind.** Each job with coordinates shows today's Open-Meteo forecast (no API key): temperature, sustained wind, and gusts. Caution is 20 mph and stop is 30 mph, using the higher of sustained and gust. Amber and red flags say to follow the site wind policy and the competent person. If the phone is offline the forecast is left blank.
+- **All jobs weather.** The field superintendent (Morgan Blake in the demo; Avery can open it because admins can) sees every active job: high and low, precipitation chance, the day's max sustained wind and gusts with the hour they occur, the same wind flags, and a short heads-up when erection is likely to stop. `GET /api/reports/morning-weather` returns that digest. `notifyFieldSuperintendent` is a stub for an Expo push and an optional email. The default schedule is 5:30 AM `America/New_York`. An admin can change the time and the wind limits under `PUT /api/settings/operations`. Nothing is sent.
+- **Daily compliance stub.** `GET /api/reports/daily-compliance?date=YYYY-MM-DD` lists each foreman and whether that day has a toolbox talk and a daily report, plus open JHA acknowledgements. It does not send reminders.
 
 The brand blue is `#2A3E8E`, sampled from the Mull Iron letterhead. Safety red stays on 911 and the Safety button.
 
@@ -44,12 +51,13 @@ Password for every sample account: `demo1234`
 
 | Role | Name | Email |
 | --- | --- | --- |
-| Admin (safety manager) | Avery Chen | avery.chen@example.com |
+| Admin (safety coordinator) | Avery Chen | avery.chen@example.com |
 | Foreman | Dana Okonkwo | dana.okonkwo@example.com |
+| Field superintendent | Morgan Blake | morgan.blake@example.com |
 | Worker | Marcus Hale | marcus.hale@example.com |
 | Shop | Parker Singh | parker.singh@example.com |
 
-Priya Shah (`priya.shah@example.com`) and Luis Romero (`luis.romero@example.com`) are also worker logins with the same password, so they show up on the crew list. Parker is the shop login: Safety opens on the Shop plan.
+Priya Shah (`priya.shah@example.com`) and Luis Romero (`luis.romero@example.com`) are also worker logins with the same password, so they show up on the crew list. Parker is the shop login: Safety opens on the Shop plan. Morgan is the field superintendent demo login. Avery can open the expiring-cert report and All jobs weather because admins hold those permissions. An admin assigns Safety Coordinator and Field Superintendent on the Certifications screen.
 
 Dana's current week is a draft. The week of Nov 30, 2026 is submitted and waiting on Avery. The week of Nov 23, 2026 is already approved, which is what the CSV export uses when "Approved only" is on.
 

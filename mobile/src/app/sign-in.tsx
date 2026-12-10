@@ -8,7 +8,7 @@ import { isDemoMode } from '@/lib/demoApi';
 import { DEMO_LOGINS, DEMO_PASSWORD } from '@/lib/guide';
 import { theme, type as font } from '@/lib/theme';
 
-const NEXT = ['/timesheets', '/nonconformances', '/toolbox', '/jha', '/shipping', '/jobs'] as const;
+const NEXT = ['/timesheets', '/nonconformances', '/toolbox', '/jha', '/shipping', '/jobs', '/certifications', '/daily', '/inspections', '/near-miss', '/weather'] as const;
 
 function safeNext(value: string | string[] | undefined): (typeof NEXT)[number] | '/' {
   const next = Array.isArray(value) ? value[0] : value;

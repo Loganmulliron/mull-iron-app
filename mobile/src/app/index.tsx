@@ -8,26 +8,63 @@ import { useAuth } from '@/lib/auth';
 import { isDemoMode } from '@/lib/demoApi';
 import { theme, type as font } from '@/lib/theme';
 
-const SIGNED = ['/timesheets', '/nonconformances', '/toolbox', '/jha', '/shipping', '/jobs'] as const;
+const SIGNED = [
+  '/timesheets',
+  '/nonconformances',
+  '/toolbox',
+  '/jha',
+  '/shipping',
+  '/jobs',
+  '/certifications',
+  '/daily',
+  '/inspections',
+  '/near-miss',
+  '/weather',
+] as const;
 type ToolHref = (typeof SIGNED)[number] | '/contacts';
 
-const MODULES: {
+type Tile = {
   title: string;
   body: string;
   href?: ToolHref;
   testID?: string;
   icon: ComponentProps<typeof Ionicons>['name'];
   soon?: boolean;
-}[] = [
-  { title: 'Timesheets', body: 'Hours by job and day', href: '/timesheets', testID: 'tile-timesheets', icon: 'time-outline' },
-  { title: 'Nonconformances', body: 'Log a problem on a job', href: '/nonconformances', testID: 'tile-nonconformances', icon: 'alert-circle-outline' },
-  { title: 'Toolbox talks', body: 'Record who was there', href: '/toolbox', testID: 'tile-toolbox', icon: 'people-outline' },
-  { title: 'JHAs', body: 'Hazards, controls, and sign-off', href: '/jha', testID: 'tile-jha', icon: 'document-text-outline' },
-  { title: 'Shipping', body: 'Loads and deliveries', href: '/shipping', testID: 'tile-shipping', icon: 'cube-outline' },
-  { title: 'Jobs', body: 'Crew, talks, JHAs, loads', href: '/jobs', testID: 'tile-jobs', icon: 'briefcase-outline' },
-  { title: 'Contacts', body: 'Call, text, or email', href: '/contacts', testID: 'tile-contacts', icon: 'call-outline' },
-  { title: 'Announcements', body: 'Coming soon', icon: 'megaphone-outline', soon: true },
-  { title: 'Documents', body: 'Coming soon', icon: 'folder-outline', soon: true },
+};
+
+const GROUPS: { title: string; items: Tile[] }[] = [
+  {
+    title: 'Safety',
+    items: [
+      { title: 'Certifications', body: 'Cards, expirations, renewals', href: '/certifications', testID: 'tile-certifications', icon: 'card-outline' },
+      { title: 'Inspections', body: 'Harness, lift, rigging, welder', href: '/inspections', testID: 'tile-inspections', icon: 'checkmark-circle-outline' },
+      { title: 'Near misses', body: 'What happened, what could have', href: '/near-miss', testID: 'tile-near-miss', icon: 'warning-outline' },
+    ],
+  },
+  {
+    title: 'Field',
+    items: [
+      { title: 'Timesheets', body: 'Hours by job and day', href: '/timesheets', testID: 'tile-timesheets', icon: 'time-outline' },
+      { title: 'Daily report', body: 'Crew, work, delays, photos', href: '/daily', testID: 'tile-daily', icon: 'clipboard-outline' },
+      { title: 'Toolbox talks', body: 'Record who was there', href: '/toolbox', testID: 'tile-toolbox', icon: 'people-outline' },
+      { title: 'JHAs', body: 'Hazards, controls, and sign-off', href: '/jha', testID: 'tile-jha', icon: 'document-text-outline' },
+      { title: 'Nonconformances', body: 'Log a problem on a job', href: '/nonconformances', testID: 'tile-nonconformances', icon: 'alert-circle-outline' },
+      { title: 'Jobs', body: 'Crew, wind, tagged-out gear', href: '/jobs', testID: 'tile-jobs', icon: 'briefcase-outline' },
+      { title: 'All jobs weather', body: 'Morning digest for the superintendent', href: '/weather', testID: 'tile-weather', icon: 'cloud-outline' },
+    ],
+  },
+  {
+    title: 'Shop',
+    items: [{ title: 'Shipping', body: 'Loads and deliveries', href: '/shipping', testID: 'tile-shipping', icon: 'cube-outline' }],
+  },
+  {
+    title: 'More',
+    items: [
+      { title: 'Contacts', body: 'Call, text, or email', href: '/contacts', testID: 'tile-contacts', icon: 'call-outline' },
+      { title: 'Announcements', body: 'Coming soon', icon: 'megaphone-outline', soon: true },
+      { title: 'Documents', body: 'Coming soon', icon: 'folder-outline', soon: true },
+    ],
+  },
 ];
 
 export default function HomeScreen() {
@@ -45,9 +82,8 @@ export default function HomeScreen() {
     router.push(href);
   }
 
-  const tiles = (
-    <View style={{ gap: 10 }}>
-      {MODULES.map((item) => (
+  function tile(item: Tile) {
+    return (
         <Pressable
           key={item.title}
           testID={item.testID}
@@ -78,6 +114,16 @@ export default function HomeScreen() {
           </View>
           {item.soon ? null : <Icon name="chevron-forward" color={theme.muted} size={18} />}
         </Pressable>
+    );
+  }
+
+  const tiles = (
+    <View style={{ gap: 16 }}>
+      {GROUPS.map((group) => (
+        <View key={group.title} style={{ gap: 10 }}>
+          <Text style={{ fontSize: 13, fontWeight: '800', letterSpacing: 0.6, color: theme.muted }}>{group.title.toUpperCase()}</Text>
+          {group.items.map(tile)}
+        </View>
       ))}
     </View>
   );

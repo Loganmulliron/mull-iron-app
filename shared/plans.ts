@@ -20,6 +20,8 @@ export type SitePlan = {
   notes: string;
   sortOrder: number;
   steps: PlanStep[];
+  latitude?: number;
+  longitude?: number;
 };
 
 export type PlanInput = {

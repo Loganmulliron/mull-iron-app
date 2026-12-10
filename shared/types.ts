@@ -10,6 +10,10 @@ export type User = {
   phone: string;
   title: string;
   department: string;
+  /** Assigned by an admin. Avery holds this in the demo. */
+  safetyCoordinator?: boolean;
+  /** Assigned by an admin. Morgan Blake holds this in the demo. */
+  fieldSuperintendent?: boolean;
 };
 
 export type HoursLine = {

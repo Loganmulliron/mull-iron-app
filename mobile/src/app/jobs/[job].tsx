@@ -7,7 +7,10 @@ import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { usePlans } from '@/lib/plans';
 import { theme } from '@/lib/theme';
+import type { Inspection } from '../../../../shared/compliance';
 import type { Jha, Shipment, ToolboxTalk } from '../../../../shared/fieldOps';
+import { loadForecast } from '@/lib/weather';
+import type { JobForecast } from '../../../../shared/weather';
 
 type Person = { id: string; name: string; role: string };
 
@@ -24,6 +27,9 @@ export default function JobScreen() {
   const [talks, setTalks] = useState<ToolboxTalk[]>([]);
   const [jhas, setJhas] = useState<Jha[]>([]);
   const [loads, setLoads] = useState<Shipment[]>([]);
+  const [tagged, setTagged] = useState<Inspection[]>([]);
+  const [forecast, setForecast] = useState<JobForecast | null>(null);
+  const [weatherNote, setWeatherNote] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -31,11 +37,12 @@ export default function JobScreen() {
     let cancelled = false;
     (async () => {
       try {
-        const [crew, history, hazard, shipping] = await Promise.all([
+        const [crew, history, hazard, shipping, inspections] = await Promise.all([
           api<{ assignments: { userId: string }[]; people: Person[] }>(`/api/crew-assignments?job=${jobNumber}`, { token }),
           api<{ talks: ToolboxTalk[] }>(`/api/toolbox?job=${jobNumber}`, { token }),
           api<{ jhas: Jha[] }>(`/api/jhas?job=${jobNumber}`, { token }),
           api<{ shipments: Shipment[] }>(`/api/shipments?job=${jobNumber}`, { token }),
+          api<{ inspections: Inspection[] }>(`/api/inspections?job=${jobNumber}&tagged=1`, { token }),
         ]);
         if (cancelled) return;
         const ids = crew.assignments.map((row) => row.userId);
@@ -45,6 +52,7 @@ export default function JobScreen() {
         setTalks(history.talks);
         setJhas(hazard.jhas);
         setLoads(shipping.shipments);
+        setTagged(inspections.inspections);
       } catch (err) {
         if (!cancelled) setError(errorText(err));
       }
@@ -53,6 +61,19 @@ export default function JobScreen() {
       cancelled = true;
     };
   }, [token, jobNumber]);
+
+  useEffect(() => {
+    if (!plan?.latitude || !plan.longitude || !jobNumber) return;
+    let cancelled = false;
+    void loadForecast({ jobNumber, jobName: plan.name, latitude: plan.latitude, longitude: plan.longitude }).then((row) => {
+      if (cancelled) return;
+      setForecast(row);
+      setWeatherNote(row ? '' : 'Weather is offline.');
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [plan?.latitude, plan?.longitude, plan?.name, jobNumber]);
 
   async function saveCrew(next: string[]) {
     if (!token || !jobNumber) return;
@@ -88,6 +109,29 @@ export default function JobScreen() {
       <TopBar title={plan?.name ?? `Job ${jobNumber}`} subtitle={`Job ${jobNumber}`} />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 40 }}>
         <ErrorText text={error} />
+        <Section title="Wind">
+          {forecast ? (
+            <View testID="job-wind" style={{ gap: 4 }}>
+              <Text>Now {forecast.tempF ?? '—'}° · high {forecast.highF ?? '—'}° / low {forecast.lowF ?? '—'}°</Text>
+              <Text>Sustained {forecast.sustainedMph ?? '—'} mph{forecast.sustainedAt ? ` at ${forecast.sustainedAt}` : ''}</Text>
+              <Text>Gusts {forecast.gustMph ?? '—'} mph{forecast.gustAt ? ` at ${forecast.gustAt}` : ''}</Text>
+              <Text style={{ fontWeight: '800', color: forecast.level === 'stop' ? theme.red : forecast.level === 'caution' ? '#8A5A00' : theme.green }}>
+                {forecast.level === 'stop' ? 'Stop' : forecast.level === 'caution' ? 'Caution' : 'OK'}
+              </Text>
+              {forecast.headsUp ? <Text>{forecast.headsUp}</Text> : <Text style={{ color: theme.muted }}>Follow the site wind policy and the competent person.</Text>}
+            </View>
+          ) : (
+            <Text style={{ color: theme.muted }}>{weatherNote || 'No forecast for this site.'}</Text>
+          )}
+        </Section>
+        <Section title="Tagged out">
+          {tagged.map((item) => (
+            <Text key={item.id} testID={`job-tagged-${item.id}`} style={{ color: theme.red, fontWeight: '800' }}>
+              {item.equipmentLabel} — Tagged out - do not use
+            </Text>
+          ))}
+          {!tagged.length ? <Text style={{ color: theme.muted }}>Nothing tagged out.</Text> : null}
+        </Section>
         <Section title="Crew">
           {people.map((person) => (
             <Text key={person.id} style={{ fontSize: 16 }}>{person.name} · {person.role}</Text>

@@ -48,6 +48,8 @@ export type JobSite = EmergencyInfo & {
   name: string;
   jobNumber: string;
   active: boolean;
+  latitude?: number;
+  longitude?: number;
 };
 
 export type Contact = {

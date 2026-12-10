@@ -18,6 +18,7 @@ import { checkPassword, readToken, signToken } from './auth';
 import type { Database, Row } from './db';
 import { closeDb, getDb, migrate } from './db';
 import { mountFieldRoutes } from './fieldRoutes';
+import { mountReportRoutes } from './reports';
 import { HttpError } from './http';
 import { seed } from './seed';
 
@@ -47,6 +48,8 @@ function mapUser(row: Row): User {
     phone: String(row.phone ?? ''),
     title: String(row.title ?? ''),
     department: String(row.department ?? ''),
+    safetyCoordinator: row.safety_coordinator === true || row.safety_coordinator === 1,
+    fieldSuperintendent: row.field_superintendent === true || row.field_superintendent === 1,
   };
 }
 
@@ -81,6 +84,8 @@ function mapPlan(row: Row): SitePlan {
     address: String(row.address ?? ''),
     hospital: String(row.hospital ?? ''),
     notes: String(row.notes ?? ''),
+    latitude: row.latitude == null ? undefined : Number(row.latitude),
+    longitude: row.longitude == null ? undefined : Number(row.longitude),
     sortOrder: Number(row.sort_order ?? 0),
     steps,
   };
@@ -761,6 +766,7 @@ export function buildApp(db: Database) {
   });
 
   mountFieldRoutes(app, db, { requireUser, requireRole });
+  mountReportRoutes(app, db, { requireUser, requireRole });
 
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (error instanceof HttpError) {

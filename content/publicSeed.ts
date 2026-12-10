@@ -11,6 +11,8 @@ export type SeedUser = {
   phone: string;
   title: string;
   department: string;
+  safetyCoordinator?: boolean;
+  fieldSuperintendent?: boolean;
 };
 
 /** Demo people. Emails are @example.com. None of these are real employees. */
@@ -23,6 +25,7 @@ export const SEED_USERS: SeedUser[] = [
     phone: '(216) 555-0101',
     title: 'Safety Manager',
     department: 'Safety',
+    safetyCoordinator: true,
   },
   {
     id: 'user-dana',
@@ -69,6 +72,16 @@ export const SEED_USERS: SeedUser[] = [
     title: 'Shop',
     department: 'Shop',
   },
+  {
+    id: 'user-morgan',
+    email: 'morgan.blake@example.com',
+    name: 'Morgan Blake',
+    role: 'foreman',
+    phone: '(216) 555-0114',
+    title: 'Field Superintendent',
+    department: 'Field',
+    fieldSuperintendent: true,
+  },
 ];
 
 export const DEMO_LOGINS = {
@@ -76,6 +89,7 @@ export const DEMO_LOGINS = {
   foreman: SEED_USERS[1],
   worker: SEED_USERS[2],
   shop: SEED_USERS[5],
+  superintendent: SEED_USERS[6],
 };
 
 export const SITES: JobSite[] = [
@@ -84,6 +98,8 @@ export const SITES: JobSite[] = [
     name: 'Progressive Field steel (example)',
     jobNumber: '2401',
     active: true,
+    latitude: 41.4962,
+    longitude: -81.6852,
     siteAddress: 'EXAMPLE — 2401 Ontario St, Cleveland, OH 44115',
     gateGps:
       'EXAMPLE — Gate B off Eagle Ave. Demo pin 41.4960, -81.6850. Do not give this pin to 911.',
@@ -108,6 +124,8 @@ export const SITES: JobSite[] = [
     name: 'E. 9th tower (example)',
     jobNumber: '2512',
     active: true,
+    latitude: 41.4995,
+    longitude: -81.6905,
     siteAddress: 'EXAMPLE — 901 E. 9th St, Cleveland, OH 44114',
     gateGps:
       'EXAMPLE — North hoist gate. Demo pin 41.5030, -81.6900. Do not give this pin to 911.',
@@ -155,15 +173,6 @@ export const CONTACTS: Contact[] = [
     department: 'Office',
     phone: '(216) 555-0111',
     email: 'riley.nguyen@example.com',
-    active: true,
-  },
-  {
-    id: 'contact-morgan',
-    name: 'Morgan Blake',
-    title: 'General Superintendent',
-    department: 'Field',
-    phone: '(216) 555-0114',
-    email: 'morgan.blake@example.com',
     active: true,
   },
   {

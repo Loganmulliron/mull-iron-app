@@ -150,12 +150,12 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   const added = handleDemo('/api/crew-assignments/2401', {
     method: 'PUT',
     token: foreman.token,
-    body: { userIds: ['user-dana', 'user-marcus', 'user-priya', 'user-luis', 'contact-morgan'] },
+    body: { userIds: ['user-dana', 'user-marcus', 'user-priya', 'user-luis', 'user-morgan'] },
   });
   assert.equal(added.status, 200);
   const crew = handleDemo('/api/crew-assignments?job=2401', { token: foreman.token });
   const crewPeople = (crew.json as { assignments: { userId: string }[] }).assignments;
-  assert.ok(crewPeople.some((row) => row.userId === 'contact-morgan'));
+  assert.ok(crewPeople.some((row) => row.userId === 'user-morgan'));
   const workerAdd = handleDemo('/api/directory-people', {
     method: 'POST',
     token: worker.token,

@@ -4,6 +4,7 @@ import { SITE_PLANS } from '../../../content/sitePlans';
 import { SEED_WEEKS } from '../../../content/timesheetSeed';
 import { readPlanInput, type SitePlan } from '../../../shared/plans';
 import { FieldHttp, freshField, routeField } from './fieldDemo';
+import { hydrateFlags, permissionFlags, routeReport } from './reportDemo';
 import type { Contact, JobSite } from '../../../content/types';
 import {
   canTransition,
@@ -188,6 +189,7 @@ function nextId(db: DemoDb, prefix: string): string {
 }
 
 function publicUser(user: (typeof SEED_USERS)[number]): User {
+  const extra = permissionFlags[user.id] ?? {};
   return {
     id: user.id,
     email: user.email,
@@ -196,6 +198,8 @@ function publicUser(user: (typeof SEED_USERS)[number]): User {
     phone: user.phone,
     title: user.title,
     department: user.department,
+    safetyCoordinator: extra.safetyCoordinator ?? user.safetyCoordinator === true,
+    fieldSuperintendent: extra.fieldSuperintendent ?? user.fieldSuperintendent === true,
   };
 }
 
@@ -643,7 +647,7 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
   }
 
   try {
-    const extra = routeField(db, method, url, body, options.token);
+    const extra = routeField(db, method, url, body, options.token) ?? routeReport(db, method, url, body, options.token);
     if (extra) return { status: extra.status, json: extra.json };
   } catch (error) {
     if (error instanceof FieldHttp) throw new DemoHttp(error.status, error.message);
@@ -657,6 +661,7 @@ export function handleDemo(path: string, options: DemoOptions = {}): DemoResult 
   const url = new URL(path, 'https://demo.invalid');
   const method = (options.method ?? 'GET').toUpperCase();
   const db = load();
+  hydrateFlags(db);
   try {
     const result = dispatch(db, method, url, options);
     save(db);

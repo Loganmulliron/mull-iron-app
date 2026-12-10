@@ -25,7 +25,9 @@ CREATE TABLE IF NOT EXISTS users (
   phone TEXT NOT NULL DEFAULT '',
   title TEXT NOT NULL DEFAULT '',
   department TEXT NOT NULL DEFAULT '',
-  active BOOLEAN NOT NULL DEFAULT TRUE
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  safety_coordinator BOOLEAN NOT NULL DEFAULT FALSE,
+  field_superintendent BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 CREATE TABLE IF NOT EXISTS job_sites (
@@ -102,6 +104,8 @@ CREATE TABLE IF NOT EXISTS site_plans (
   hospital TEXT NOT NULL DEFAULT '',
   notes TEXT NOT NULL DEFAULT '',
   steps_json TEXT NOT NULL,
+  latitude DOUBLE PRECISION,
+  longitude DOUBLE PRECISION,
   sort_order INTEGER NOT NULL DEFAULT 0,
   active BOOLEAN NOT NULL DEFAULT TRUE
 );
@@ -116,6 +120,12 @@ CREATE TABLE IF NOT EXISTS nonconformances (
   reported_by_id TEXT,
   reported_at TEXT NOT NULL,
   notify_pm TEXT NOT NULL DEFAULT 'later'
+);
+
+CREATE TABLE IF NOT EXISTS ops_records (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  payload TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -270,6 +280,10 @@ export async function migrate(db: Database): Promise<void> {
   await db.exec(`
     ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
     ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('worker', 'foreman', 'admin', 'shop'));
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS safety_coordinator BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS field_superintendent BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE site_plans ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+    ALTER TABLE site_plans ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
   `);
 }
 
