@@ -24,6 +24,7 @@ type Person = {
   title: string;
   safetyCoordinator: boolean;
   fieldSuperintendent: boolean;
+  projectManager: boolean;
 };
 
 export default function CertificationsScreen() {
@@ -117,13 +118,13 @@ function Book({ token, userId, coordinator, admin }: { token: string; userId: st
     }
   }
 
-  async function toggle(person: Person, key: 'safetyCoordinator' | 'fieldSuperintendent') {
+  async function toggle(person: Person, key: 'safetyCoordinator' | 'fieldSuperintendent' | 'projectManager') {
     const next = { ...person, [key]: !person[key] };
     try {
       await api(`/api/people/${person.id}/permissions`, {
         method: 'PUT',
         token,
-        body: { safetyCoordinator: next.safetyCoordinator, fieldSuperintendent: next.fieldSuperintendent },
+        body: { safetyCoordinator: next.safetyCoordinator, fieldSuperintendent: next.fieldSuperintendent, projectManager: next.projectManager },
       });
       setPeople((current) => current.map((item) => (item.id === person.id ? next : item)));
     } catch (err) {
@@ -227,6 +228,9 @@ function Book({ token, userId, coordinator, admin }: { token: string; userId: st
                 </Pressable>
                 <Pressable testID={`perm-field-${person.id}`} onPress={() => void toggle(person, 'fieldSuperintendent')}>
                   <Text>{person.fieldSuperintendent ? 'Field superintendent: on' : 'Field superintendent: off'}</Text>
+                </Pressable>
+                <Pressable testID={`perm-pm-${person.id}`} onPress={() => void toggle(person, 'projectManager')}>
+                  <Text>{person.projectManager ? 'Project manager: on' : 'Project manager: off'}</Text>
                 </Pressable>
               </View>
             ))}

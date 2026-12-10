@@ -1,14 +1,20 @@
 import { EMERGENCY_FIELDS } from '../../../content/injuryGuide';
-import { CONTACTS, DEMO_PASSWORD, SEED_USERS, SITES } from '../../../content/publicSeed';
+import { JOB_BUDGETS } from '../../../content/jobBudgetSeed';
+import { CONTACTS, DEMO_PASSWORD, DEMO_PIN, SEED_USERS, SITES } from '../../../content/publicSeed';
 import { SITE_PLANS } from '../../../content/sitePlans';
 import { SEED_WEEKS } from '../../../content/timesheetSeed';
 import { readPlanInput, type SitePlan } from '../../../shared/plans';
 import { FieldHttp, freshField, routeField } from './fieldDemo';
+import { answerDemoQuestion } from '../../../shared/assistantAnswer';
+import { byPerson, byWeek, countableLines, jobSnapshot, pacePerWeek, type JobBudget } from '../../../shared/jobHours';
+import { VIEW_ROLES, canEditHoursBudget, canSeeJobHours, canUseAssistant, defaultView, holds, seesEveryJob, seesHourSplit, type ViewRole } from '../../../shared/roles';
 import { hydrateFlags, permissionFlags, routeReport } from './reportDemo';
+import { getActiveView } from './viewRole';
 import type { Contact, JobSite } from '../../../content/types';
 import {
   canTransition,
   filterExportRows,
+  localISODate,
   mondayOf,
   summarize,
   toCsv,
@@ -29,7 +35,9 @@ import type {
  * Native builds do not set that flag, so they keep calling the real server.
  */
 
-const STORAGE_KEY = 'mull-iron-demo-v3';
+const STORAGE_KEY = 'mull-iron-demo-v4';
+const pinTries = new Map<string, number>();
+const pinOverrides = new Map<string, string>();
 
 export function isDemoMode(): boolean {
   return process.env.EXPO_PUBLIC_DEMO === '1';
@@ -48,7 +56,8 @@ type DemoWeek = {
 };
 
 type DemoDb = {
-  version: 3;
+  version: 4;
+  budgets?: JobBudget[];
   seq: number;
   sites: JobSite[];
   contacts: Contact[];
@@ -154,7 +163,8 @@ function freshDb(): DemoDb {
     }),
   }));
   return {
-    version: 3,
+    version: 4,
+    budgets: clone(JOB_BUDGETS),
     seq,
     sites: clone(SITES),
     contacts: clone(CONTACTS),
@@ -169,7 +179,7 @@ function load(): DemoDb {
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as DemoDb;
-      if (parsed?.version === 3 && Array.isArray(parsed.weeks) && Array.isArray(parsed.sites) && Array.isArray(parsed.plans) && Array.isArray(parsed.talks)) {
+      if (parsed?.version === 4 && Array.isArray(parsed.weeks) && Array.isArray(parsed.sites) && Array.isArray(parsed.plans) && Array.isArray(parsed.talks)) {
         return parsed;
       }
     } catch {
@@ -200,6 +210,7 @@ function publicUser(user: (typeof SEED_USERS)[number]): User {
     department: user.department,
     safetyCoordinator: extra.safetyCoordinator ?? user.safetyCoordinator === true,
     fieldSuperintendent: extra.fieldSuperintendent ?? user.fieldSuperintendent === true,
+    projectManager: extra.projectManager ?? user.projectManager === true,
   };
 }
 
@@ -406,9 +417,146 @@ function exportCsv(db: DemoDb, url: URL): DemoResult {
   return { status: 200, text: toCsv(filtered) };
 }
 
+function activeView(user: User): ViewRole {
+  const raw = getActiveView();
+  if (!raw) return defaultView(user);
+  if (!holds(user, raw as ViewRole)) throw new DemoHttp(403, 'You do not hold that role.');
+  return raw as ViewRole;
+}
+
+function budgetList(db: DemoDb): JobBudget[] {
+  if (!Array.isArray(db.budgets)) db.budgets = JSON.parse(JSON.stringify(JOB_BUDGETS)) as JobBudget[];
+  return db.budgets;
+}
+
+function hourLines(db: DemoDb) {
+  return countableLines(db.weeks.map((week) => ({ status: week.status, foremanId: week.foremanId, lines: week.lines })));
+}
+
+function visibleBudgets(user: User, view: ViewRole, db: DemoDb): JobBudget[] {
+  const budgets = budgetList(db);
+  if (!canSeeJobHours(view)) return [];
+  if (seesEveryJob(view)) return budgets;
+  if (view === 'projectManager') return budgets.filter((budget) => budget.pmUserId === user.id);
+  const own = new Set<string>();
+  for (const row of db.crew) if (row.userId === user.id) own.add(row.jobNumber);
+  for (const line of hourLines(db)) if (line.foremanId === user.id) own.add(line.jobNumber);
+  return budgets.filter((budget) => own.has(budget.jobNumber));
+}
+
+function presentJob(budget: ReturnType<typeof jobSnapshot>, view: ViewRole) {
+  const base = {
+    jobNumber: budget.jobNumber,
+    jobName: budget.jobName,
+    allotted: budget.allotted,
+    used: budget.used,
+    remaining: budget.remaining,
+    percent: budget.percent,
+    level: budget.level,
+    rangeUsed: budget.rangeUsed,
+    canEdit: canEditHoursBudget(view),
+  };
+  if (!seesHourSplit(view)) return base;
+  return { ...base, fieldHours: budget.fieldHours, shopHours: budget.shopHours };
+}
+
+function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: Record<string, unknown>, token?: string | null): DemoResult {
+  const user = requireUser(token);
+  const view = activeView(user);
+  if (method === 'POST' && path === '/api/assistant') {
+    if (!canUseAssistant(view)) throw new DemoHttp(403, 'You do not have access to Ask Mull Iron.');
+    const question = String(body.question ?? '').trim();
+    if (question.length < 2) throw new DemoHttp(400, 'Ask a question.');
+    const result = answerDemoQuestion(question, user.id);
+    return json(200, { ...result, demo: true, note: 'Demo answers — full AI assistant turns on at launch' });
+  }
+  if (method === 'GET' && path === '/api/assistant/log') {
+    if (user.role !== 'admin' || view !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
+    return json(200, { questions: [] });
+  }
+  if (!canSeeJobHours(view)) throw new DemoHttp(403, 'You do not have access to job hours.');
+  const from = url.searchParams.get('from') || undefined;
+  const to = url.searchParams.get('to') || undefined;
+  const lines = hourLines(db);
+  if (method === 'GET' && path === '/api/job-hours') {
+    const jobs = visibleBudgets(user, view, db).map((budget) => presentJob(jobSnapshot(budget, lines, from, to), view));
+    return json(200, { jobs, view });
+  }
+  const detail = path.match(/^\/api\/job-hours\/([^/]+)$/);
+  if (detail && method === 'GET') {
+    const job = decodeURIComponent(detail[1]);
+    const budget = visibleBudgets(user, view, db).find((item) => item.jobNumber === job);
+    if (!budget) throw new DemoHttp(404, 'That job is not on your list.');
+    const end = to || localISODate(new Date());
+    const snap = jobSnapshot(budget, lines, from, end);
+    return json(200, {
+      job: presentJob(snap, view),
+      people: byPerson(lines, job, from, end),
+      weeks: byWeek(lines, job, from, end),
+      pacePerWeek: pacePerWeek(snap.allotted, lines, job, end),
+    });
+  }
+  if (detail && method === 'PUT') {
+    if (!canEditHoursBudget(view)) throw new DemoHttp(403, 'You do not have access to that.');
+    const job = decodeURIComponent(detail[1]);
+    const budget = visibleBudgets(user, view, db).find((item) => item.jobNumber === job);
+    if (!budget) throw new DemoHttp(404, 'That job is not on your list.');
+    if (view === 'projectManager' && budget.pmUserId !== user.id) throw new DemoHttp(403, 'You do not have access to that.');
+    const fieldHours = Number(body.fieldHours);
+    const shopHours = Number(body.shopHours);
+    if (!Number.isFinite(fieldHours) || !Number.isFinite(shopHours) || fieldHours < 0 || shopHours < 0) {
+      throw new DemoHttp(400, 'Enter field and shop hours.');
+    }
+    budget.fieldHours = fieldHours;
+    budget.shopHours = shopHours;
+    return json(200, { ok: true });
+  }
+  throw new DemoHttp(404, 'Not found.');
+}
+
 function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): DemoResult {
   const path = url.pathname;
   const body = (options.body ?? {}) as Record<string, unknown>;
+
+  if (method === 'POST' && path === '/api/auth/role-directory') {
+    if (String(body.code ?? '') !== '1717') throw new DemoHttp(401, 'That access code is not right.');
+    const people = SEED_USERS.map((person) => publicUser(person));
+    return json(200, {
+      roles: VIEW_ROLES.map((role) => ({
+        id: role.id,
+        label: role.label,
+        hint: role.hint,
+        people: people.filter((person) => holds(person, role.id)).map((person) => ({ id: person.id, name: person.name })),
+      })),
+    });
+  }
+
+  if (method === 'POST' && path === '/api/auth/pin') {
+    const userId = String(body.userId ?? '');
+    const pin = String(body.pin ?? '');
+    const view = String(body.view ?? '') as ViewRole;
+    if ((pinTries.get(userId) ?? 0) >= 5) throw new DemoHttp(429, 'Too many tries. Sign in with email to reset your PIN.');
+    const user = SEED_USERS.find((item) => item.id === userId);
+    if (!user) throw new DemoHttp(401, 'That PIN is not right.');
+    const person = publicUser(user);
+    if (!holds(person, view)) throw new DemoHttp(403, 'That person does not hold this role.');
+    const expected = pinOverrides.get(userId) ?? DEMO_PIN;
+    if (pin !== expected) {
+      pinTries.set(userId, (pinTries.get(userId) ?? 0) + 1);
+      throw new DemoHttp(401, 'That PIN is not right.');
+    }
+    pinTries.delete(userId);
+    return json(200, { token: `demo.${user.id}`, user: person, view });
+  }
+
+  if (method === 'POST' && path === '/api/me/pin') {
+    const user = requireUser(options.token);
+    const pin = String(body.pin ?? '');
+    if (!/^\d{4}$/.test(pin)) throw new DemoHttp(400, 'Use a 4-digit PIN.');
+    pinOverrides.set(user.id, pin);
+    pinTries.delete(user.id);
+    return json(200, { ok: true });
+  }
 
   if (method === 'POST' && path === '/api/auth/login') {
     const email = String(body.email ?? '').trim().toLowerCase();
@@ -644,6 +792,10 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     };
     db.weeks[index] = next;
     return json(200, { week: toWeek(next) });
+  }
+
+  if (path.startsWith('/api/job-hours') || path === '/api/assistant' || path === '/api/assistant/log') {
+    return routeOffice(db, method, path, url, body, options.token);
   }
 
   try {

@@ -50,9 +50,9 @@ export const SEED_CERTS: Certification[] = [
 
 export const SEED_DAILY: DailyReport[] = [
   {
-    id: 'daily-2401-1209',
-    jobNumber: '2401',
-    jobName: 'Progressive Field steel (example)',
+    id: 'daily-260149-1209',
+    jobNumber: '260149',
+    jobName: 'North yard steel (example)',
     reportDate: '2026-12-09',
     foremanId: 'user-dana',
     foremanName: 'Dana Okonkwo',
@@ -62,7 +62,7 @@ export const SEED_DAILY: DailyReport[] = [
     ],
     workCompleted: 'EXAMPLE — Set beams on level 2, lines C to D.',
     delays: 'EXAMPLE — Crane held 40 minutes for a delivery.',
-    deliveries: 'EXAMPLE — Load 2401-12 not on site yet.',
+    deliveries: 'EXAMPLE — Load 260149-12 not on site yet.',
     visitors: '',
     notes: '',
     photos: [],
@@ -72,8 +72,8 @@ export const SEED_DAILY: DailyReport[] = [
 export const SEED_INSPECTIONS: Inspection[] = [
   {
     id: 'insp-harness-1',
-    jobNumber: '2401',
-    jobName: 'Progressive Field steel (example)',
+    jobNumber: '260149',
+    jobName: 'North yard steel (example)',
     kind: 'harness',
     equipmentLabel: 'Harness H-14',
     inspectedOn: '2026-12-10',
@@ -96,9 +96,9 @@ export const SEED_INSPECTIONS: Inspection[] = [
 
 export const SEED_NEAR: NearMiss[] = [
   {
-    id: 'nm-2401-1',
-    jobNumber: '2401',
-    jobName: 'Progressive Field steel (example)',
+    id: 'nm-260149-1',
+    jobNumber: '260149',
+    jobName: 'North yard steel (example)',
     whatHappened: 'EXAMPLE — A shackle pin was found almost backed out on a choker.',
     whatCouldHave: 'EXAMPLE — The load could have slipped during the pick.',
     photoDataUrl: null,

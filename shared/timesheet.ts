@@ -157,7 +157,7 @@ export function validateWeek(lines: HoursLine[], weekStartInput: string): string
 }
 
 export function canTransition(from: WeekStatus, to: WeekStatus, role: Role): boolean {
-  if (role === 'worker' || role === 'shop') return false;
+  if (role === 'worker' || role === 'shop' || role === 'pm') return false;
   if (from === 'draft' && to === 'submitted') return role === 'foreman' || role === 'admin';
   if (from === 'rejected' && (to === 'draft' || to === 'submitted')) {
     return role === 'foreman' || role === 'admin';

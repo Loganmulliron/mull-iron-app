@@ -1,10 +1,11 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 import { EMERGENCY_FIELDS } from '../../content/injuryGuide';
 import type { Contact, JobSite } from '../../content/types';
 import type { ExportRow, HoursLine, TimesheetLine, TimesheetWeek, User, WeekStatus } from '../../shared/types';
 import { readPlanInput, type PlanStep, type SitePlan } from '../../shared/plans';
+import { holds, VIEW_ROLES, type ViewRole } from '../../shared/roles';
 import {
   canTransition,
   exportFilename,
@@ -17,7 +18,9 @@ import {
 import { checkPassword, readToken, signToken } from './auth';
 import type { Database, Row } from './db';
 import { closeDb, getDb, migrate } from './db';
+import { mountAssistant } from './assistant';
 import { mountFieldRoutes } from './fieldRoutes';
+import { mountHoursRoutes } from './hoursRoutes';
 import { mountReportRoutes } from './reports';
 import { HttpError } from './http';
 import { seed } from './seed';
@@ -50,6 +53,7 @@ function mapUser(row: Row): User {
     department: String(row.department ?? ''),
     safetyCoordinator: row.safety_coordinator === true || row.safety_coordinator === 1,
     fieldSuperintendent: row.field_superintendent === true || row.field_superintendent === 1,
+    projectManager: row.project_manager === true || row.project_manager === 1 || row.role === 'pm',
   };
 }
 
@@ -287,6 +291,70 @@ export function buildApp(db: Database) {
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
       [code],
     );
+    res.json({ ok: true });
+  });
+
+  const pinAttempts = new Map<string, number>();
+
+  function pinDigest(salt: string, pin: string): string {
+    return createHash('sha256').update(`${salt}:${pin}`).digest('hex');
+  }
+
+  app.post('/api/auth/role-directory', async (req, res) => {
+    const expected = await accessCode();
+    if (!expected) throw new HttpError(503, 'Company access is not configured.');
+    const given = String(req.body?.code ?? '').trim();
+    if (!codesMatch(given, expected)) throw new HttpError(401, 'That access code is not right.');
+    const rows = await db.query(
+      `SELECT id, name, role, safety_coordinator, field_superintendent, project_manager FROM users WHERE active = TRUE ORDER BY name`,
+    );
+    const people = rows.map((row) => ({
+      id: String(row.id),
+      name: String(row.name),
+      role: String(row.role) as User['role'],
+      safetyCoordinator: row.safety_coordinator === true || row.safety_coordinator === 1,
+      fieldSuperintendent: row.field_superintendent === true || row.field_superintendent === 1,
+      projectManager: row.project_manager === true || row.project_manager === 1 || row.role === 'pm',
+    }));
+    res.json({
+      roles: VIEW_ROLES.map((role) => ({
+        id: role.id,
+        label: role.label,
+        hint: role.hint,
+        people: people.filter((person) => holds(person, role.id)).map((person) => ({ id: person.id, name: person.name })),
+      })),
+    });
+  });
+
+  app.post('/api/auth/pin', async (req, res) => {
+    const userId = String(req.body?.userId ?? '');
+    const pin = String(req.body?.pin ?? '');
+    const view = String(req.body?.view ?? '') as ViewRole;
+    if ((pinAttempts.get(userId) ?? 0) >= 5) throw new HttpError(429, 'Too many tries. Sign in with email to reset your PIN.');
+    const rows = await db.query('SELECT * FROM users WHERE id = $1 AND active = TRUE', [userId]);
+    const row = rows[0];
+    if (!row) throw new HttpError(401, 'That PIN is not right.');
+    const user = mapUser(row);
+    if (!holds(user, view)) throw new HttpError(403, 'That person does not hold this role.');
+    const salt = String(row.pin_salt ?? '');
+    const hash = String(row.pin_hash ?? '');
+    const digest = pinDigest(salt, pin);
+    const same = salt && hash.length === digest.length && timingSafeEqual(Buffer.from(hash), Buffer.from(digest));
+    if (!same) {
+      pinAttempts.set(userId, (pinAttempts.get(userId) ?? 0) + 1);
+      throw new HttpError(401, 'That PIN is not right.');
+    }
+    pinAttempts.delete(userId);
+    res.json({ token: signToken(user), user, view });
+  });
+
+  app.post('/api/me/pin', async (req, res) => {
+    const user = await requireUser(req);
+    const pin = String(req.body?.pin ?? '');
+    if (!/^\d{4}$/.test(pin)) throw new HttpError(400, 'Use a 4-digit PIN.');
+    const salt = randomUUID();
+    await db.query('UPDATE users SET pin_salt = $1, pin_hash = $2 WHERE id = $3', [salt, pinDigest(salt, pin), user.id]);
+    pinAttempts.delete(user.id);
     res.json({ ok: true });
   });
 
@@ -767,6 +835,8 @@ export function buildApp(db: Database) {
 
   mountFieldRoutes(app, db, { requireUser, requireRole });
   mountReportRoutes(app, db, { requireUser, requireRole });
+  mountHoursRoutes(app, db, { requireUser });
+  mountAssistant(app, db, { requireUser });
 
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (error instanceof HttpError) {

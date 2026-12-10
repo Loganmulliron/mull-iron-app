@@ -15,7 +15,7 @@ import {
 function line(overrides: Partial<HoursLine> = {}): HoursLine {
   return {
     workerName: 'Marcus Hale',
-    jobNumber: '2401',
+    jobNumber: '260149',
     workDate: '2026-12-07',
     regularHours: 8,
     overtimeHours: 0,
@@ -46,8 +46,8 @@ test('validateWeek accepts a normal crew day and rejects bad hours', () => {
   assert.deepEqual(
     validateWeek(
       [
-        line({ jobNumber: '2401', regularHours: 10 }),
-        line({ jobNumber: '2512', regularHours: 10, workDate: '2026-12-07' }),
+        line({ jobNumber: '260149', regularHours: 10 }),
+        line({ jobNumber: '260152', regularHours: 10, workDate: '2026-12-07' }),
       ],
       '2026-12-07',
     ),
@@ -56,8 +56,8 @@ test('validateWeek accepts a normal crew day and rejects bad hours', () => {
   assert.match(
     validateWeek(
       [
-        line({ jobNumber: '2401', regularHours: 16 }),
-        line({ jobNumber: '2512', regularHours: 10 }),
+        line({ jobNumber: '260149', regularHours: 16 }),
+        line({ jobNumber: '260152', regularHours: 10 }),
       ],
       '2026-12-07',
     ).join(' '),
@@ -82,7 +82,7 @@ test('status changes follow role', () => {
 test('summarize rounds hours and groups them', () => {
   const summary = summarize([
     line({ regularHours: 0.1, overtimeHours: 0.2 }),
-    line({ workerName: 'Priya Shah', jobNumber: '2512', regularHours: 0.2, overtimeHours: 0 }),
+    line({ workerName: 'Priya Shah', jobNumber: '260152', regularHours: 0.2, overtimeHours: 0 }),
   ]);
   assert.equal(summary.regular, 0.3);
   assert.equal(summary.overtime, 0.2);
@@ -97,8 +97,8 @@ test('csv export filters and escapes', () => {
       work_date: '2026-11-23',
       foreman: 'Dana Okonkwo',
       worker: 'Marcus Hale',
-      job_number: '2401',
-      job_name: 'Progressive Field steel (example)',
+      job_number: '260149',
+      job_name: 'North yard steel (example)',
       cost_code: '05120',
       regular_hours: 8,
       overtime_hours: 0,
@@ -110,8 +110,8 @@ test('csv export filters and escapes', () => {
       work_date: '2026-11-30',
       foreman: 'Dana Okonkwo',
       worker: 'Luis Romero',
-      job_number: '2401',
-      job_name: 'Progressive Field steel (example)',
+      job_number: '260149',
+      job_name: 'North yard steel (example)',
       cost_code: '',
       regular_hours: 8,
       overtime_hours: 2,
@@ -123,8 +123,8 @@ test('csv export filters and escapes', () => {
       work_date: '2026-11-24',
       foreman: 'Dana Okonkwo',
       worker: 'Priya Shah',
-      job_number: '2512',
-      job_name: 'E. 9th tower (example)',
+      job_number: '260152',
+      job_name: 'East tower (example)',
       cost_code: '',
       regular_hours: 8,
       overtime_hours: 0,
@@ -135,7 +135,7 @@ test('csv export filters and escapes', () => {
 
   const approved = filterExportRows(rows, { approvedOnly: true });
   assert.equal(approved.length, 2);
-  const oneJob = filterExportRows(rows, { jobNumber: '2512', approvedOnly: false });
+  const oneJob = filterExportRows(rows, { jobNumber: '260152', approvedOnly: false });
   assert.equal(oneJob.length, 1);
   const week = filterExportRows(rows, { weekStart: '2026-11-25', approvedOnly: true });
   assert.equal(week.length, 2);

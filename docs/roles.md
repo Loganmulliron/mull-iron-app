@@ -1,0 +1,19 @@
+# Who sees what
+
+Roles are assigned by an admin. Choosing a role tile only lists people who already hold that role. The API checks the role on every request, including the view sent as `x-view-as`. One person can hold more than one role and uses **Switch role**. The line **Viewing as** shows the active one.
+
+Demo PIN for every sample person: `1111`. Password: `demo1234`.
+
+| Role | Demo person | Sees |
+| --- | --- | --- |
+| Field | Marcus Hale | Safety, own timesheets, toolbox sign-off, JHA acknowledge, near miss, nonconformance, own certs, contacts. No job hours, budgets, or other people's data. |
+| Shop | Parker Singh | The field list, plus shipping loads. |
+| Foreman | Dana Okonkwo | Field items, the crew's timesheets, toolbox talks, daily reports, inspections, and job hours for Dana's jobs (used and remaining). No field/shop split editor. |
+| Field Superintendent | Morgan Blake | Every active job: hours allotted, used, and remaining, a date range, All jobs weather, daily compliance, tagged-out equipment, near misses, and Ask Mull Iron. |
+| Project Manager | Jordan Reyes | Assigned jobs (260149 and 260152): hours vs budget, custom range, edit hours allotted, nonconformances, shipping, daily reports, JHAs, and Ask Mull Iron. |
+| Safety Coordinator | Avery Chen | Expiring certs, near misses, inspections, JHAs, toolbox records, and Ask Mull Iron. |
+| Office / Admin | Avery Chen | Everything, plus assigning roles. |
+
+Job 260155 is active and has no project manager, so it shows on the field superintendent and admin lists and not on Jordan's.
+
+Ask Mull Iron is read-only. In the browser demo it answers from sample data. On the server, `POST /api/assistant` calls the model in `ASSISTANT_MODEL` with `ASSISTANT_API_KEY` and only offers tools that role may use.

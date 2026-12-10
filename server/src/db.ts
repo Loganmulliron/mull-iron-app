@@ -21,13 +21,16 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   name TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('worker', 'foreman', 'admin', 'shop')),
+  role TEXT NOT NULL CHECK (role IN ('worker', 'foreman', 'admin', 'shop', 'pm')),
+  pin_salt TEXT NOT NULL DEFAULT '',
+  pin_hash TEXT NOT NULL DEFAULT '',
   phone TEXT NOT NULL DEFAULT '',
   title TEXT NOT NULL DEFAULT '',
   department TEXT NOT NULL DEFAULT '',
   active BOOLEAN NOT NULL DEFAULT TRUE,
   safety_coordinator BOOLEAN NOT NULL DEFAULT FALSE,
-  field_superintendent BOOLEAN NOT NULL DEFAULT FALSE
+  field_superintendent BOOLEAN NOT NULL DEFAULT FALSE,
+  project_manager BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 CREATE TABLE IF NOT EXISTS job_sites (
@@ -131,6 +134,21 @@ CREATE TABLE IF NOT EXISTS ops_records (
 CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS job_budgets (
+  job_number TEXT PRIMARY KEY,
+  job_name TEXT NOT NULL,
+  field_hours DOUBLE PRECISION NOT NULL,
+  shop_hours DOUBLE PRECISION NOT NULL,
+  pm_user_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS assistant_log (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  question TEXT NOT NULL,
+  created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS directory_people (
@@ -279,9 +297,12 @@ export async function migrate(db: Database): Promise<void> {
   await db.exec(SCHEMA);
   await db.exec(`
     ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
-    ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('worker', 'foreman', 'admin', 'shop'));
+    ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('worker', 'foreman', 'admin', 'shop', 'pm'));
     ALTER TABLE users ADD COLUMN IF NOT EXISTS safety_coordinator BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS field_superintendent BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS project_manager BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS pin_salt TEXT NOT NULL DEFAULT '';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS pin_hash TEXT NOT NULL DEFAULT '';
     ALTER TABLE site_plans ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
     ALTER TABLE site_plans ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
   `);

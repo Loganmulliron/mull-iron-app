@@ -1,5 +1,6 @@
-import { randomUUID } from 'node:crypto';
-import { CONTACTS, DEMO_PASSWORD, SEED_USERS, SITES } from '../../content/publicSeed';
+import { createHash, randomUUID } from 'node:crypto';
+import { JOB_BUDGETS } from '../../content/jobBudgetSeed';
+import { CONTACTS, DEMO_PASSWORD, DEMO_PIN, SEED_USERS, SITES } from '../../content/publicSeed';
 import { SEED_CERTS, SEED_DAILY, SEED_INSPECTIONS, SEED_NEAR } from '../../content/complianceSeed';
 import { SEED_CREW, SEED_JHAS, SEED_SHIPMENTS, SEED_TALKS } from '../../content/fieldOpsSeed';
 import { SEED_NONCONFORMANCES } from '../../content/nonconformanceSeed';
@@ -105,9 +106,21 @@ async function ensureField(db: Database): Promise<void> {
   }
 }
 
+async function ensureBudgets(db: Database): Promise<void> {
+  const existing = await db.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM job_budgets');
+  if (Number(existing[0]?.n ?? 0) > 0) return;
+  for (const budget of JOB_BUDGETS) {
+    await db.query(
+      `INSERT INTO job_budgets (job_number, job_name, field_hours, shop_hours, pm_user_id) VALUES ($1,$2,$3,$4,$5)`,
+      [budget.jobNumber, budget.jobName, budget.fieldHours, budget.shopHours, budget.pmUserId],
+    );
+  }
+}
+
 export async function seed(db: Database): Promise<boolean> {
   await ensurePlans(db);
   await ensureField(db);
+  await ensureBudgets(db);
   const existing = await db.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM users');
   if (Number(existing[0]?.n ?? 0) > 0) return false;
 
@@ -115,8 +128,8 @@ export async function seed(db: Database): Promise<boolean> {
   await db.transaction(async (query) => {
     for (const user of SEED_USERS) {
       await query(
-        `INSERT INTO users (id, email, password_hash, name, role, phone, title, department, active, safety_coordinator, field_superintendent)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,$9,$10)`,
+        `INSERT INTO users (id, email, password_hash, name, role, phone, title, department, active, safety_coordinator, field_superintendent, project_manager, pin_salt, pin_hash)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,$9,$10,$11,$12,$13)`,
         [
           user.id,
           user.email,
@@ -128,6 +141,9 @@ export async function seed(db: Database): Promise<boolean> {
           user.department,
           user.safetyCoordinator === true,
           user.fieldSuperintendent === true,
+          user.projectManager === true || user.role === 'pm',
+          'demo-pin',
+          createHash('sha256').update(`demo-pin:${DEMO_PIN}`).digest('hex'),
         ],
       );
     }

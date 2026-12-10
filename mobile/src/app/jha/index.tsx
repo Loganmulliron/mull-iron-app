@@ -12,7 +12,7 @@ import type { Jha } from '../../../../shared/fieldOps';
 export default function JhaScreen() {
   const { ready, user, token } = useAuth();
   const router = useRouter();
-  const [jobNumber, setJobNumber] = useState('2401');
+  const [jobNumber, setJobNumber] = useState('260149');
   const [jobName, setJobName] = useState('');
   const [jhas, setJhas] = useState<Jha[]>([]);
   const [open, setOpen] = useState(false);

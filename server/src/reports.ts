@@ -105,7 +105,7 @@ export function mountReportRoutes(app: Express, db: Database, auth: Auth) {
   app.get('/api/people', async (req, res) => {
     await auth.requireUser(req);
     const people = await db.query(
-      `SELECT id, name, role, title, safety_coordinator, field_superintendent FROM users WHERE active = TRUE ORDER BY name`,
+      `SELECT id, name, role, title, safety_coordinator, field_superintendent, project_manager FROM users WHERE active = TRUE ORDER BY name`,
     );
     res.json({
       people: people.map((row) => ({
@@ -115,6 +115,7 @@ export function mountReportRoutes(app: Express, db: Database, auth: Auth) {
         title: String(row.title ?? ''),
         safetyCoordinator: row.safety_coordinator === true || row.safety_coordinator === 1,
         fieldSuperintendent: row.field_superintendent === true || row.field_superintendent === 1,
+        projectManager: row.project_manager === true || row.project_manager === 1 || row.role === 'pm',
       })),
     });
   });
@@ -125,12 +126,13 @@ export function mountReportRoutes(app: Express, db: Database, auth: Auth) {
     const id = String(req.params.id);
     const safety = req.body?.safetyCoordinator === true;
     const field = req.body?.fieldSuperintendent === true;
+    const manager = req.body?.projectManager === true;
     const updated = await db.query(
-      `UPDATE users SET safety_coordinator = $1, field_superintendent = $2 WHERE id = $3 RETURNING id`,
-      [safety, field, id],
+      `UPDATE users SET safety_coordinator = $1, field_superintendent = $2, project_manager = $3 WHERE id = $4 RETURNING id`,
+      [safety, field, manager, id],
     );
     if (!updated[0]) throw new HttpError(404, 'Person not found.');
-    res.json({ ok: true, permissions: { safetyCoordinator: safety, fieldSuperintendent: field } });
+    res.json({ ok: true, permissions: { safetyCoordinator: safety, fieldSuperintendent: field, projectManager: manager } });
   });
 
   app.get('/api/daily-reports', async (req, res) => {

@@ -1,4 +1,4 @@
-export type Role = 'worker' | 'foreman' | 'admin' | 'shop';
+export type Role = 'worker' | 'foreman' | 'admin' | 'shop' | 'pm';
 
 export type WeekStatus = 'draft' | 'submitted' | 'approved' | 'rejected';
 
@@ -14,6 +14,8 @@ export type User = {
   safetyCoordinator?: boolean;
   /** Assigned by an admin. Morgan Blake holds this in the demo. */
   fieldSuperintendent?: boolean;
+  /** Assigned by an admin. Jordan Reyes holds this in the demo. */
+  projectManager?: boolean;
 };
 
 export type HoursLine = {

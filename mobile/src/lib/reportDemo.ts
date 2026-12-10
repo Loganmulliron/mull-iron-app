@@ -20,14 +20,14 @@ import {
 import type { FieldState } from './fieldDemo';
 import { FieldHttp } from './fieldDemo';
 
-export const permissionFlags: Record<string, { safetyCoordinator?: boolean; fieldSuperintendent?: boolean }> = {};
+export const permissionFlags: Record<string, { safetyCoordinator?: boolean; fieldSuperintendent?: boolean; projectManager?: boolean }> = {};
 
 type Store = FieldState & {
   certs?: Certification[];
   dailyReports?: DailyReport[];
   inspections?: Inspection[];
   nearMisses?: NearMiss[];
-  permissions?: Record<string, { safetyCoordinator?: boolean; fieldSuperintendent?: boolean }>;
+  permissions?: Record<string, { safetyCoordinator?: boolean; fieldSuperintendent?: boolean; projectManager?: boolean }>;
   windCaution?: number;
   windStop?: number;
   digestTime?: string;
@@ -53,6 +53,7 @@ function userFrom(token: string | null | undefined) {
     ...base,
     safetyCoordinator: extra.safetyCoordinator ?? base.safetyCoordinator === true,
     fieldSuperintendent: extra.fieldSuperintendent ?? base.fieldSuperintendent === true,
+    projectManager: extra.projectManager ?? base.projectManager === true,
   };
 }
 
@@ -125,6 +126,7 @@ export function routeReport(db: Store, method: string, url: URL, body: Record<st
         title: person.title,
         safetyCoordinator: extra.safetyCoordinator ?? person.safetyCoordinator === true,
         fieldSuperintendent: extra.fieldSuperintendent ?? person.fieldSuperintendent === true,
+        projectManager: extra.projectManager ?? person.projectManager === true,
       };
     });
     return { status: 200, json: { people } };
@@ -139,6 +141,7 @@ export function routeReport(db: Store, method: string, url: URL, body: Record<st
     db.permissions[id] = {
       safetyCoordinator: body.safetyCoordinator === true,
       fieldSuperintendent: body.fieldSuperintendent === true,
+      projectManager: body.projectManager === true,
     };
     permissionFlags[id] = db.permissions[id];
     return { status: 200, json: { ok: true, permissions: db.permissions[id] } };

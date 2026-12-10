@@ -1,4 +1,5 @@
 import type { HoursLine } from '../shared/types';
+import { HOURS_HISTORY } from './hoursHistory';
 
 export type SeedLine = HoursLine & { workerId: string };
 
@@ -53,8 +54,8 @@ export const SEED_WEEKS: SeedWeek[] = [
         (workDate) => ({
           workerId: 'user-marcus',
           workerName: 'Marcus Hale',
-          jobNumber: '2401',
-          jobName: 'Progressive Field steel (example)',
+          jobNumber: '260149',
+          jobName: 'North yard steel (example)',
           costCode: '05120',
           workDate,
           regularHours: 8,
@@ -65,8 +66,8 @@ export const SEED_WEEKS: SeedWeek[] = [
       {
         workerId: 'user-priya',
         workerName: 'Priya Shah',
-        jobNumber: '2512',
-        jobName: 'E. 9th tower (example)',
+        jobNumber: '260152',
+        jobName: 'East tower (example)',
         costCode: '05500',
         workDate: '2026-11-25',
         regularHours: 8,
@@ -88,8 +89,8 @@ export const SEED_WEEKS: SeedWeek[] = [
       ...['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03'].map((workDate) => ({
         workerId: 'user-luis',
         workerName: 'Luis Romero',
-        jobNumber: '2401',
-        jobName: 'Progressive Field steel (example)',
+        jobNumber: '260149',
+        jobName: 'North yard steel (example)',
         costCode: '05120',
         workDate,
         regularHours: 8,
@@ -99,8 +100,8 @@ export const SEED_WEEKS: SeedWeek[] = [
       {
         workerId: 'user-dana',
         workerName: 'Dana Okonkwo',
-        jobNumber: '2401',
-        jobName: 'Progressive Field steel (example)',
+        jobNumber: '260149',
+        jobName: 'North yard steel (example)',
         costCode: '',
         workDate: '2026-11-30',
         regularHours: 8,
@@ -122,8 +123,8 @@ export const SEED_WEEKS: SeedWeek[] = [
       {
         workerId: 'user-marcus',
         workerName: 'Marcus Hale',
-        jobNumber: '2401',
-        jobName: 'Progressive Field steel (example)',
+        jobNumber: '260149',
+        jobName: 'North yard steel (example)',
         costCode: '05120',
         workDate: '2026-12-07',
         regularHours: 8,
@@ -133,8 +134,8 @@ export const SEED_WEEKS: SeedWeek[] = [
       {
         workerId: 'user-marcus',
         workerName: 'Marcus Hale',
-        jobNumber: '2401',
-        jobName: 'Progressive Field steel (example)',
+        jobNumber: '260149',
+        jobName: 'North yard steel (example)',
         costCode: '05120',
         workDate: '2026-12-08',
         regularHours: 8,
@@ -144,8 +145,8 @@ export const SEED_WEEKS: SeedWeek[] = [
       {
         workerId: 'user-dana',
         workerName: 'Dana Okonkwo',
-        jobNumber: '2401',
-        jobName: 'Progressive Field steel (example)',
+        jobNumber: '260149',
+        jobName: 'North yard steel (example)',
         costCode: '',
         workDate: '2026-12-07',
         regularHours: 8,
@@ -155,8 +156,8 @@ export const SEED_WEEKS: SeedWeek[] = [
       {
         workerId: 'user-priya',
         workerName: 'Priya Shah',
-        jobNumber: '2512',
-        jobName: 'E. 9th tower (example)',
+        jobNumber: '260152',
+        jobName: 'East tower (example)',
         costCode: '05500',
         workDate: '2026-12-08',
         regularHours: 8,
@@ -165,4 +166,5 @@ export const SEED_WEEKS: SeedWeek[] = [
       },
     ],
   },
+  ...HOURS_HISTORY,
 ];

@@ -3,6 +3,7 @@ import { AppState, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BrandMark, Button, ErrorText, Icon, TextField } from '@/components/ui';
 import { useAccess, DEMO_ACCESS_CODE } from '@/lib/access';
+import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { biometricsAvailable, promptBiometrics } from '@/lib/biometrics';
 import { isDemoMode } from '@/lib/demoApi';
@@ -16,7 +17,7 @@ const GROUPS = ['Life-threatening', 'Serious injury', 'Medical and weather', 'Mi
 
 export function AppGate({ children }: { children: React.ReactNode }) {
   const { ready, companyOk } = useAccess();
-  const { ready: authReady, user, signOut } = useAuth();
+  const { ready: authReady, user, token, fresh, signOut, lockAgain } = useAuth();
   const [pinReady, setPinReady] = useState(false);
   const [pinSet, setPinSet] = useState(false);
   const [locked, setLocked] = useState(true);
@@ -26,6 +27,7 @@ export function AppGate({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
+    setPinReady(false);
     (async () => {
       const [stored, bio] = await Promise.all([hasPin(), biometricsEnabled()]);
       if (cancelled) return;
@@ -44,6 +46,7 @@ export function AppGate({ children }: { children: React.ReactNode }) {
       if (state === 'active' && backgroundAt.current && Date.now() - backgroundAt.current >= LOCK_AFTER_MS) {
         setLocked(true);
         setEmergency(false);
+        lockAgain();
       }
     });
     return () => sub.remove();
@@ -56,6 +59,7 @@ export function AppGate({ children }: { children: React.ReactNode }) {
   if (user && !pinSet) {
     return (
       <PinSetupScreen
+        token={token}
         onDone={async (useBio) => {
           setPinSet(true);
           setBioOn(useBio);
@@ -64,7 +68,7 @@ export function AppGate({ children }: { children: React.ReactNode }) {
       />
     );
   }
-  if (user && pinSet && locked) {
+  if (user && pinSet && locked && !fresh) {
     if (emergency) return <EmergencyGuide onBack={() => setEmergency(false)} />;
     return (
       <LockScreen
@@ -181,7 +185,7 @@ function PinPad({ value, onChange }: { value: string; onChange: (next: string) =
   );
 }
 
-function PinSetupScreen({ onDone }: { onDone: (useBio: boolean) => void }) {
+function PinSetupScreen({ token, onDone }: { token: string | null; onDone: (useBio: boolean) => void }) {
   const [first, setFirst] = useState('');
   const [second, setSecond] = useState('');
   const [confirming, setConfirming] = useState(false);
@@ -203,6 +207,9 @@ function PinSetupScreen({ onDone }: { onDone: (useBio: boolean) => void }) {
       finished.current = true;
       void (async () => {
         await savePin(second);
+        if (token) {
+          await api('/api/me/pin', { method: 'POST', token, body: { pin: second } }).catch(() => undefined);
+        }
         const available = await biometricsAvailable();
         if (available) setOfferBio(true);
         else onDone(false);

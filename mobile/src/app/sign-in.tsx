@@ -5,10 +5,10 @@ import { BrandLockup, Button, ErrorText, TextField, TopBar } from '@/components/
 import { errorText, getApiUrl } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { isDemoMode } from '@/lib/demoApi';
-import { DEMO_LOGINS, DEMO_PASSWORD } from '@/lib/guide';
+import { DEMO_LOGINS, DEMO_PASSWORD, DEMO_PIN } from '@/lib/guide';
 import { theme, type as font } from '@/lib/theme';
 
-const NEXT = ['/timesheets', '/nonconformances', '/toolbox', '/jha', '/shipping', '/jobs', '/certifications', '/daily', '/inspections', '/near-miss', '/weather'] as const;
+const NEXT = ['/timesheets', '/nonconformances', '/toolbox', '/jha', '/shipping', '/jobs', '/certifications', '/daily', '/inspections', '/near-miss', '/weather', '/hours', '/assistant'] as const;
 
 function safeNext(value: string | string[] | undefined): (typeof NEXT)[number] | '/' {
   const next = Array.isArray(value) ? value[0] : value;
@@ -57,7 +57,7 @@ export default function SignInScreen() {
               const account = DEMO_LOGINS[role];
               return (
                 <Text key={role} style={{ fontSize: font.label, fontWeight: '800', color: theme.ink }}>
-                  {account.role}: {account.name} · {account.email}
+                  {account.title}: {account.name} · {account.email}
                 </Text>
               );
             })}
@@ -77,7 +77,7 @@ export default function SignInScreen() {
           );
         })}
         <Text style={{ fontSize: font.label, fontWeight: '800', color: theme.ink }}>
-          Password for every demo account: {DEMO_PASSWORD}
+          Password for every demo account: {DEMO_PASSWORD}. Demo PIN: {DEMO_PIN}.
         </Text>
         <TextField label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" testID="sign-in-email" />
         <TextField label="Password" value={password} onChangeText={setPassword} secureTextEntry testID="sign-in-password" />

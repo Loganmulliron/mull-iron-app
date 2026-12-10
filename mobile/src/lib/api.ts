@@ -1,6 +1,7 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { handleDemo, isDemoMode } from '@/lib/demoApi';
+import { getActiveView } from '@/lib/viewRole';
 
 export class ApiError extends Error {
   status: number;
@@ -41,6 +42,7 @@ async function request(path: string, options: Options = {}): Promise<Response> {
         Accept: 'application/json',
         ...(options.body ? { 'Content-Type': 'application/json' } : {}),
         ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+        ...(getActiveView() ? { 'x-view-as': getActiveView() as string } : {}),
       },
       body: options.body ? JSON.stringify(options.body) : undefined,
       signal: controller.signal,

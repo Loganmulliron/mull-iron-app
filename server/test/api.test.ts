@@ -82,7 +82,7 @@ test('timesheet API: draft, submit, review, export', { timeout: 90_000 }, async 
           {
             workerName: 'Marcus Hale',
             workerId: 'user-marcus',
-            jobNumber: '2401',
+            jobNumber: '260149',
             workDate: '2026-12-09',
             regularHours: 30,
             overtimeHours: 0,
@@ -102,8 +102,8 @@ test('timesheet API: draft, submit, review, export', { timeout: 90_000 }, async 
           {
             workerName: 'Dana Okonkwo',
             workerId: foreman.user.id,
-            jobNumber: '2401',
-            jobName: 'Progressive Field steel (example)',
+            jobNumber: '260149',
+            jobName: 'North yard steel (example)',
             workDate: '2026-12-09',
             regularHours: 8,
             overtimeHours: 0,
@@ -203,7 +203,7 @@ test('timesheet API: draft, submit, review, export', { timeout: 90_000 }, async 
     const plans = await call('/api/plans');
     assert.equal(plans.status, 200);
     assert.equal(plans.data.plans.filter((plan: { kind: string }) => plan.kind === 'job').length, 3);
-    const field = plans.data.plans.find((plan: { id: string }) => plan.id === 'plan-2401');
+    const field = plans.data.plans.find((plan: { id: string }) => plan.id === 'plan-260149');
     const nine = field.steps.findIndex((step: { type: string }) => step.type === '911');
     const gc = field.steps.findIndex((step: { type: string; party?: string }) => step.party === 'gc');
     assert.ok(nine >= 0 && gc > nine);
@@ -217,7 +217,7 @@ test('timesheet API: draft, submit, review, export', { timeout: 90_000 }, async 
     });
     assert.equal(shopBlocked.status, 403);
 
-    const badOrder = await call('/api/plans/plan-2401', {
+    const badOrder = await call('/api/plans/plan-260149', {
       method: 'PUT',
       token: admin.token,
       body: {

@@ -13,6 +13,7 @@ export type SeedUser = {
   department: string;
   safetyCoordinator?: boolean;
   fieldSuperintendent?: boolean;
+  projectManager?: boolean;
 };
 
 /** Demo people. Emails are @example.com. None of these are real employees. */
@@ -82,30 +83,44 @@ export const SEED_USERS: SeedUser[] = [
     department: 'Field',
     fieldSuperintendent: true,
   },
+  {
+    id: 'user-jordan',
+    email: 'jordan.reyes@example.com',
+    name: 'Jordan Reyes',
+    role: 'pm',
+    phone: '(216) 555-0118',
+    title: 'Project Manager',
+    department: 'Office',
+    projectManager: true,
+  },
 ];
+
+export const DEMO_PIN = '1111';
 
 export const DEMO_LOGINS = {
   admin: SEED_USERS[0],
+  safety: SEED_USERS[0],
   foreman: SEED_USERS[1],
   worker: SEED_USERS[2],
   shop: SEED_USERS[5],
   superintendent: SEED_USERS[6],
+  pm: SEED_USERS[7],
 };
 
 export const SITES: JobSite[] = [
   {
-    id: 'site-2401',
-    name: 'Progressive Field steel (example)',
-    jobNumber: '2401',
+    id: 'site-260149',
+    name: 'North yard steel (example)',
+    jobNumber: '260149',
     active: true,
     latitude: 41.4962,
     longitude: -81.6852,
-    siteAddress: 'EXAMPLE — 2401 Ontario St, Cleveland, OH 44115',
+    siteAddress: 'EXAMPLE — 100 North Yard Road',
     gateGps:
       'EXAMPLE — Gate B off Eagle Ave. Demo pin 41.4960, -81.6850. Do not give this pin to 911.',
     hospital:
-      'EXAMPLE — MetroHealth Medical Center, 2500 MetroHealth Dr, Cleveland, OH 44109, (216) 555-0190',
-    trauma: 'EXAMPLE — MetroHealth trauma, same campus, (216) 555-0191',
+      'EXAMPLE — City Hospital, 500 Care Avenue, (216) 555-0190',
+    trauma: 'EXAMPLE — City Hospital trauma, same campus, (216) 555-0191',
     aed: 'EXAMPLE — Gang box at column line C-4, ground floor',
     kit: "EXAMPLE — Foreman's truck and the job shanty",
     eyewash: 'EXAMPLE — Connex by the laydown gate',
@@ -120,18 +135,18 @@ export const SITES: JobSite[] = [
       'EXAMPLE — Boom lift and rescue kit in the gang box. Named rescuers: Dana Okonkwo, (216) 555-0102, and Luis Romero, (216) 555-0105. Match the written fall rescue plan before use.',
   },
   {
-    id: 'site-2512',
-    name: 'E. 9th tower (example)',
-    jobNumber: '2512',
+    id: 'site-260152',
+    name: 'East tower (example)',
+    jobNumber: '260152',
     active: true,
     latitude: 41.4995,
     longitude: -81.6905,
-    siteAddress: 'EXAMPLE — 901 E. 9th St, Cleveland, OH 44114',
+    siteAddress: 'EXAMPLE — 200 East Tower Way',
     gateGps:
       'EXAMPLE — North hoist gate. Demo pin 41.5030, -81.6900. Do not give this pin to 911.',
     hospital:
-      'EXAMPLE — UH Cleveland Medical Center, 11100 Euclid Ave, Cleveland, OH 44106, (216) 555-0188',
-    trauma: 'EXAMPLE — UH Cleveland trauma, same campus, (216) 555-0189',
+      'EXAMPLE — City Hospital east, 500 Care Avenue, (216) 555-0188',
+    trauma: 'EXAMPLE — City Hospital east trauma, same campus, (216) 555-0189',
     aed: 'EXAMPLE — Hoist lobby, level 1, red cabinet',
     kit: 'EXAMPLE — Connex A, laydown on Rockwell',
     eyewash: 'EXAMPLE — Wash station at the fab tent',

@@ -54,10 +54,21 @@ Password for every sample account: `demo1234`
 | Admin (safety coordinator) | Avery Chen | avery.chen@example.com |
 | Foreman | Dana Okonkwo | dana.okonkwo@example.com |
 | Field superintendent | Morgan Blake | morgan.blake@example.com |
+| Project manager | Jordan Reyes | jordan.reyes@example.com |
 | Worker | Marcus Hale | marcus.hale@example.com |
 | Shop | Parker Singh | parker.singh@example.com |
 
-Priya Shah (`priya.shah@example.com`) and Luis Romero (`luis.romero@example.com`) are also worker logins with the same password, so they show up on the crew list. Parker is the shop login: Safety opens on the Shop plan. Morgan is the field superintendent demo login. Avery can open the expiring-cert report and All jobs weather because admins hold those permissions. An admin assigns Safety Coordinator and Field Superintendent on the Certifications screen.
+Priya Shah (`priya.shah@example.com`) and Luis Romero (`luis.romero@example.com`) are also worker logins with the same password, so they show up on the crew list. Parker is the shop login. Morgan is the field superintendent. Jordan Reyes is the project manager for jobs 260149 and 260152. Avery is the admin and the safety coordinator. After the company code, the start screen lists roles. The demo PIN for every sample person is **1111**. Who sees what is in [docs/roles.md](docs/roles.md).
+
+## Ask Mull Iron
+
+Field superintendent, project manager, safety coordinator, and admin get an Ask bar. `POST /api/assistant` sends the question to an OpenAI-compatible chat API with read-only tools (job hours, daily compliance, expiring certs, weather, nonconformances, near misses, shipping, inspections). The server only offers tools that role may call. Set `ASSISTANT_API_KEY`, optional `ASSISTANT_MODEL` (default `gpt-4o-mini`), and optional `ASSISTANT_BASE_URL` (default `https://api.openai.com/v1`). The key stays on the server. Questions are stored for an admin at `GET /api/assistant/log`.
+
+The browser demo has no key. It answers the sample questions from the demo data and shows "Demo answers — full AI assistant turns on at launch".
+
+## Job hours
+
+Each active job has field erection hours and shop fab hours. Used hours come from submitted and approved timesheets. The bar is amber at 80% and red at 100% or more. A date range (this week, last week, this month, or custom) breaks the hours down by person and by week, with a budget pace line. Project managers and admins edit the allotted hours. Foremen see used and remaining on their own jobs. The field superintendent sees every active job.
 
 Dana's current week is a draft. The week of Nov 30, 2026 is submitted and waiting on Avery. The week of Nov 23, 2026 is already approved, which is what the CSV export uses when "Approved only" is on.
 

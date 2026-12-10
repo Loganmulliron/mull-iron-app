@@ -1,0 +1,232 @@
+import { randomUUID } from 'node:crypto';
+import type { Express, Request } from 'express';
+import { SITE_PLANS } from '../../content/sitePlans';
+import { expiringCerts, groupByPerson, isSafetyCoordinator, type Certification } from '../../shared/compliance';
+import { canUseAssistant, holds, type ViewRole } from '../../shared/roles';
+import { meteoUrl, parseForecast } from '../../shared/weather';
+import type { User } from '../../shared/types';
+import type { Database } from './db';
+import { HttpError } from './http';
+import { loadHoursContext, viewFrom, visibleBudgets } from './hoursRoutes';
+import { jobSnapshot } from '../../shared/jobHours';
+
+type Auth = { requireUser(req: Request): Promise<User> };
+
+type Tool = {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  allow: (user: User, view: ViewRole) => boolean;
+  run: (user: User, view: ViewRole, args: Record<string, unknown>) => Promise<unknown>;
+};
+
+function today(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+async function readJson(db: Database, kind: string): Promise<unknown[]> {
+  const rows = await db.query('SELECT payload FROM ops_records WHERE kind = $1', [kind]);
+  return rows.map((row) => JSON.parse(String(row.payload)));
+}
+
+export function assistantTools(db: Database): Tool[] {
+  return [
+    {
+      name: 'job_hours',
+      description: 'Hours allotted, used, and remaining for jobs this person can see. Optional from/to dates (YYYY-MM-DD) limit the used-in-range figure. Read only.',
+      parameters: { type: 'object', properties: { jobNumber: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' } } },
+      allow: (_user, view) => view === 'admin' || view === 'fieldSuperintendent' || view === 'projectManager' || view === 'foreman',
+      async run(user, view, args) {
+        const ctx = await loadHoursContext(db);
+        let jobs = visibleBudgets(user, view, ctx);
+        const jobNumber = String(args.jobNumber ?? '');
+        if (jobNumber) jobs = jobs.filter((job) => job.jobNumber === jobNumber);
+        const from = args.from ? String(args.from) : undefined;
+        const to = args.to ? String(args.to) : undefined;
+        return jobs.map((budget) => jobSnapshot(budget, ctx.lines, from, to));
+      },
+    },
+    {
+      name: 'daily_compliance',
+      description: 'Which foremen are missing a submitted timesheet, toolbox talk, or daily report on a date.',
+      parameters: { type: 'object', properties: { date: { type: 'string' } } },
+      allow: (_user, view) => view === 'admin' || view === 'fieldSuperintendent',
+      async run(_user, _view, args) {
+        const date = String(args.date ?? today());
+        const foremen = await db.query(`SELECT id, name FROM users WHERE role = 'foreman' AND active = TRUE`);
+        const lines = await db.query(
+          `SELECT w.foreman_id, w.status, l.work_date FROM timesheet_weeks w JOIN timesheet_lines l ON l.week_id = w.id WHERE l.work_date = $1`,
+          [date],
+        );
+        const talks = await db.query(`SELECT created_by_id FROM toolbox_talks WHERE talk_date = $1`, [date]);
+        const dailies = (await readJson(db, 'daily')) as { foremanId: string; reportDate: string }[];
+        return foremen.map((foreman) => ({
+          name: String(foreman.name),
+          timesheet: lines.some((row) => String(row.foreman_id) === String(foreman.id) && (row.status === 'submitted' || row.status === 'approved')),
+          toolboxTalk: talks.some((row) => String(row.created_by_id) === String(foreman.id)),
+          dailyReport: dailies.some((row) => row.foremanId === String(foreman.id) && row.reportDate === date),
+        }));
+      },
+    },
+    {
+      name: 'expiring_certs',
+      description: 'Certifications expiring within N days, grouped by person.',
+      parameters: { type: 'object', properties: { days: { type: 'number' } } },
+      allow: (user, view) => view === 'admin' || view === 'safetyCoordinator' || isSafetyCoordinator(user),
+      async run(_user, view, args) {
+        if (view !== 'admin' && view !== 'safetyCoordinator') return { error: 'Not permitted for this view.' };
+        const days = Number(args.days ?? 60);
+        const certs = expiringCerts((await readJson(db, 'cert')) as Certification[], today(), days);
+        return { days, groups: groupByPerson(certs) };
+      },
+    },
+    {
+      name: 'weather',
+      description: 'Today and tomorrow wind from Open-Meteo for every active job. Caution 20 mph, stop 30 mph.',
+      parameters: { type: 'object', properties: {} },
+      allow: (_user, view) => view === 'admin' || view === 'fieldSuperintendent',
+      async run() {
+        const jobs = SITE_PLANS.filter((plan) => plan.kind === 'job' && plan.latitude != null);
+        const forecasts = [];
+        for (const plan of jobs) {
+          const response = await fetch(meteoUrl(plan.latitude as number, plan.longitude as number).replace('forecast_days=1', 'forecast_days=2'));
+          if (!response.ok) continue;
+          const body = await response.json();
+          const todayCast = parseForecast(
+            { jobNumber: plan.jobNumber, jobName: plan.name, latitude: plan.latitude as number, longitude: plan.longitude as number },
+            body,
+          );
+          forecasts.push({ jobNumber: plan.jobNumber, jobName: plan.name, level: todayCast.level, sustainedMph: todayCast.sustainedMph, gustMph: todayCast.gustMph, headsUp: todayCast.headsUp });
+        }
+        return { forecasts };
+      },
+    },
+    {
+      name: 'nonconformances',
+      description: 'Open nonconformances. Project managers only receive their jobs.',
+      parameters: { type: 'object', properties: {} },
+      allow: (_user, view) => view === 'admin' || view === 'projectManager' || view === 'fieldSuperintendent',
+      async run(user, view) {
+        const rows = await db.query('SELECT job_number, job_name, description, reported_by, reported_at FROM nonconformances');
+        const ctx = await loadHoursContext(db);
+        const allowed = new Set(visibleBudgets(user, view === 'fieldSuperintendent' ? 'fieldSuperintendent' : view, ctx).map((job) => job.jobNumber));
+        return rows
+          .filter((row) => view === 'admin' || view === 'fieldSuperintendent' || allowed.has(String(row.job_number)))
+          .map((row) => ({ jobNumber: row.job_number, description: row.description, reportedBy: row.reported_by }));
+      },
+    },
+    {
+      name: 'near_misses',
+      description: 'Near-miss reports.',
+      parameters: { type: 'object', properties: {} },
+      allow: (_user, view) => view === 'admin' || view === 'safetyCoordinator' || view === 'fieldSuperintendent',
+      async run() {
+        return await readJson(db, 'near');
+      },
+    },
+    {
+      name: 'shipping',
+      description: 'Loads and deliveries.',
+      parameters: { type: 'object', properties: {} },
+      allow: (_user, view) => view === 'admin' || view === 'projectManager',
+      async run(user, view) {
+        const rows = await db.query('SELECT job_number, load_number, pieces, status FROM shipments');
+        if (view === 'admin') return rows;
+        const ctx = await loadHoursContext(db);
+        const allowed = new Set(visibleBudgets(user, view, ctx).map((job) => job.jobNumber));
+        return rows.filter((row) => allowed.has(String(row.job_number)));
+      },
+    },
+    {
+      name: 'inspections',
+      description: 'Equipment inspections, including pieces tagged out.',
+      parameters: { type: 'object', properties: { taggedOnly: { type: 'boolean' } } },
+      allow: (_user, view) => view === 'admin' || view === 'safetyCoordinator' || view === 'fieldSuperintendent',
+      async run(_user, _view, args) {
+        const rows = (await readJson(db, 'inspection')) as { taggedOut: boolean; clearedAt: string | null }[];
+        return args.taggedOnly ? rows.filter((row) => row.taggedOut && !row.clearedAt) : rows;
+      },
+    },
+  ];
+}
+
+type ChatMessage = { role: string; content: string | null; tool_calls?: { id: string; function: { name: string; arguments: string } }[]; tool_call_id?: string };
+
+async function complete(baseUrl: string, apiKey: string, model: string, messages: ChatMessage[], tools: Tool[]) {
+  const response = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model,
+      messages,
+      tools: tools.map((tool) => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.parameters } })),
+    }),
+  });
+  if (!response.ok) throw new HttpError(502, 'The assistant provider did not answer.');
+  return (await response.json()) as { choices?: { message?: ChatMessage }[] };
+}
+
+export function mountAssistant(app: Express, db: Database, auth: Auth) {
+  app.post('/api/assistant', async (req, res) => {
+    const user = await auth.requireUser(req);
+    const view = viewFrom(req, user);
+    if (!canUseAssistant(view) || !holds(user, view)) throw new HttpError(403, 'You do not have access to Ask Mull Iron.');
+    const question = String(req.body?.question ?? '').trim();
+    if (question.length < 2) throw new HttpError(400, 'Ask a question.');
+    await db.query('INSERT INTO assistant_log (id, user_id, question, created_at) VALUES ($1,$2,$3,$4)', [
+      randomUUID(),
+      user.id,
+      question.slice(0, 500),
+      new Date().toISOString(),
+    ]);
+    const apiKey = String(process.env.ASSISTANT_API_KEY ?? '').trim();
+    if (!apiKey) throw new HttpError(503, 'Ask Mull Iron is not configured. Set ASSISTANT_API_KEY on the server.');
+    const model = String(process.env.ASSISTANT_MODEL ?? 'gpt-4o-mini');
+    const baseUrl = String(process.env.ASSISTANT_BASE_URL ?? 'https://api.openai.com/v1');
+    const tools = assistantTools(db).filter((tool) => tool.allow(user, view));
+    const messages: ChatMessage[] = [
+      {
+        role: 'system',
+        content:
+          'You are Ask Mull Iron, a read-only field assistant. Call tools for every number. Cite the figures you receive. Do not invent hours, names, or wind speeds. Mention the screen that holds the detail. If a tool is missing, say this role cannot see that.',
+      },
+      { role: 'user', content: question },
+    ];
+    const links: { label: string; href: string }[] = [];
+    for (let step = 0; step < 4; step += 1) {
+      const payload = await complete(baseUrl, apiKey, model, messages, tools);
+      const message = payload.choices?.[0]?.message;
+      if (!message) throw new HttpError(502, 'The assistant provider did not answer.');
+      messages.push(message);
+      const calls = message.tool_calls ?? [];
+      if (!calls.length) {
+        res.json({ answer: message.content ?? '', links, demo: false });
+        return;
+      }
+      for (const call of calls) {
+        const tool = tools.find((item) => item.name === call.function.name);
+        let body: unknown = { error: 'That tool is not available for this role.' };
+        if (tool) {
+          let args: Record<string, unknown> = {};
+          try {
+            args = JSON.parse(call.function.arguments || '{}') as Record<string, unknown>;
+          } catch {
+            args = {};
+          }
+          body = await tool.run(user, view, args);
+          if (tool.name === 'job_hours' && args.jobNumber) links.push({ label: `Job ${args.jobNumber}`, href: `/hours/${args.jobNumber}` });
+        }
+        messages.push({ role: 'tool', content: JSON.stringify(body), tool_call_id: call.id });
+      }
+    }
+    throw new HttpError(502, 'The assistant stopped before an answer.');
+  });
+
+  app.get('/api/assistant/log', async (req, res) => {
+    const user = await auth.requireUser(req);
+    if (user.role !== 'admin') throw new HttpError(403, 'You do not have access to that.');
+    const rows = await db.query('SELECT id, user_id, question, created_at FROM assistant_log ORDER BY created_at DESC LIMIT 100');
+    res.json({ questions: rows });
+  });
+}

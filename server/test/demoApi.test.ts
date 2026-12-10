@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DEMO_LOGINS, DEMO_PASSWORD } from '../../content/publicSeed';
 import { handleDemo, resetDemoStore } from '../../mobile/src/lib/demoApi';
+import { setActiveView } from '../../mobile/src/lib/viewRole';
 
 test('browser demo store covers sign-in, timesheets, contacts, and export', () => {
   resetDemoStore();
@@ -54,7 +55,7 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
         {
           workerName: 'Marcus Hale',
           workerId: 'user-marcus',
-          jobNumber: '2401',
+          jobNumber: '260149',
           workDate: '2026-12-09',
           regularHours: 30,
           overtimeHours: 0,
@@ -78,7 +79,7 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   const csv = handleDemo('/api/timesheets/export.csv?week=2026-11-23&approvedOnly=1', { token: admin.token });
   assert.equal(csv.status, 200);
   assert.match(csv.text ?? '', /Marcus Hale/);
-  assert.match(csv.text ?? '', /2401/);
+  assert.match(csv.text ?? '', /260149/);
 
   const workerExport = handleDemo('/api/timesheets/export.csv', { token: worker.token });
   assert.equal(workerExport.status, 403);
@@ -128,7 +129,7 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   assert.equal(plans.status, 200);
   const list = (plans.json as { plans: { id: string; kind: string; steps: { type: string; party?: string }[] }[] }).plans;
   assert.equal(list.filter((plan) => plan.kind === 'job').length, 3);
-  const field = list.find((plan) => plan.id === 'plan-2401');
+  const field = list.find((plan) => plan.id === 'plan-260149');
   assert.ok(field);
   const nine = field.steps.findIndex((step) => step.type === '911');
   const gc = field.steps.findIndex((step) => step.party === 'gc');
@@ -136,24 +137,24 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
 
   const shop = login('parker.singh@example.com');
   assert.equal(shop.user.role, 'shop');
-  const blocked = handleDemo('/api/plans/plan-2401', {
+  const blocked = handleDemo('/api/plans/plan-260149', {
     method: 'PUT',
     token: shop.token,
     body: field,
   });
   assert.equal(blocked.status, 403);
 
-  const talks = handleDemo('/api/toolbox?job=2401', { token: foreman.token });
+  const talks = handleDemo('/api/toolbox?job=260149', { token: foreman.token });
   assert.equal(talks.status, 200);
   assert.ok((talks.json as { talks: unknown[] }).talks.length >= 1);
 
-  const added = handleDemo('/api/crew-assignments/2401', {
+  const added = handleDemo('/api/crew-assignments/260149', {
     method: 'PUT',
     token: foreman.token,
     body: { userIds: ['user-dana', 'user-marcus', 'user-priya', 'user-luis', 'user-morgan'] },
   });
   assert.equal(added.status, 200);
-  const crew = handleDemo('/api/crew-assignments?job=2401', { token: foreman.token });
+  const crew = handleDemo('/api/crew-assignments?job=260149', { token: foreman.token });
   const crewPeople = (crew.json as { assignments: { userId: string }[] }).assignments;
   assert.ok(crewPeople.some((row) => row.userId === 'user-morgan'));
   const workerAdd = handleDemo('/api/directory-people', {
@@ -172,17 +173,17 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   const savedTalk = handleDemo('/api/toolbox', {
     method: 'POST',
     token: foreman.token,
-    body: { jobNumber: '2401', jobName: 'Progressive Field steel (example)', topic: 'Housekeeping', talkDate: '2026-12-09', attendeeIds: ['user-marcus', 'user-dana'] },
+    body: { jobNumber: '260149', jobName: 'North yard steel (example)', topic: 'Housekeeping', talkDate: '2026-12-09', attendeeIds: ['user-marcus', 'user-dana'] },
   });
   assert.equal(savedTalk.status, 201);
 
-  const acked = handleDemo('/api/jhas/jha-2401-example/ack', { method: 'POST', token: worker.token });
+  const acked = handleDemo('/api/jhas/jha-260149-example/ack', { method: 'POST', token: worker.token });
   assert.equal(acked.status, 200);
 
   const load = handleDemo('/api/shipments', {
     method: 'POST',
     token: shop.token,
-    body: { jobNumber: '2401', loadNumber: '2401-99', pieces: 'X1', shipDate: '2026-12-10', status: 'scheduled' },
+    body: { jobNumber: '260149', loadNumber: '260149-99', pieces: 'X1', shipDate: '2026-12-10', status: 'scheduled' },
   });
   assert.equal(load.status, 201);
   const delivered = handleDemo(`/api/shipments/${(load.json as { shipment: { id: string } }).shipment.id}/deliver`, {
@@ -192,4 +193,23 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   });
   assert.equal(delivered.status, 200);
   assert.equal((delivered.json as { shipment: { status: string } }).shipment.status, 'delivered');
+
+  const hidden = handleDemo('/api/job-hours', { token: worker.token });
+  assert.equal(hidden.status, 403);
+  const notAdmin = handleDemo('/api/auth/pin', {
+    method: 'POST',
+    body: { userId: 'user-marcus', pin: '1111', view: 'admin' },
+  });
+  assert.equal(notAdmin.status, 403);
+  setActiveView('fieldSuperintendent');
+  const every = handleDemo('/api/job-hours', { token: 'demo.user-morgan' });
+  assert.equal(every.status, 200);
+  assert.equal((every.json as { jobs: unknown[] }).jobs.length, 3);
+  setActiveView('projectManager');
+  const managed = handleDemo('/api/job-hours', { token: 'demo.user-jordan' });
+  assert.equal((managed.json as { jobs: { jobNumber: string }[] }).jobs.length, 2);
+  setActiveView('foreman');
+  const crewJobs = handleDemo('/api/job-hours', { token: foreman.token });
+  assert.equal((crewJobs.json as { jobs: { jobNumber: string }[] }).jobs.some((job) => job.jobNumber === '260155'), false);
+  setActiveView(null);
 });

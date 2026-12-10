@@ -43,6 +43,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
       await api('/api/access/verify', { method: 'POST', body: { code: trimmed } });
     }
     await writeSecret(COMPANY_KEY, '1');
+    await writeSecret('mull_company_code', trimmed);
     setCompanyOk(true);
   }
 

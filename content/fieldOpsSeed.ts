@@ -1,22 +1,21 @@
 import type { CrewAssignment, Jha, Shipment, ToolboxTalk } from '../shared/fieldOps';
 
 export const SEED_CREW: CrewAssignment[] = [
-  { jobNumber: '2401', userId: 'user-dana' },
-  { jobNumber: '2401', userId: 'user-marcus' },
-  { jobNumber: '2401', userId: 'user-priya' },
-  { jobNumber: '2401', userId: 'user-luis' },
-  { jobNumber: '2512', userId: 'user-dana' },
-  { jobNumber: '2512', userId: 'user-priya' },
-  { jobNumber: '2512', userId: 'user-marcus' },
-  { jobNumber: '2604', userId: 'user-dana' },
-  { jobNumber: '2604', userId: 'user-luis' },
+  { jobNumber: '260149', userId: 'user-dana' },
+  { jobNumber: '260149', userId: 'user-marcus' },
+  { jobNumber: '260149', userId: 'user-priya' },
+  { jobNumber: '260149', userId: 'user-luis' },
+  { jobNumber: '260152', userId: 'user-dana' },
+  { jobNumber: '260152', userId: 'user-priya' },
+  { jobNumber: '260152', userId: 'user-marcus' },
+  { jobNumber: '260155', userId: 'user-luis' },
 ];
 
 export const SEED_TALKS: ToolboxTalk[] = [
   {
-    id: 'talk-2401-example',
-    jobNumber: '2401',
-    jobName: 'Progressive Field steel (example)',
+    id: 'talk-260149-example',
+    jobNumber: '260149',
+    jobName: 'North yard steel (example)',
     topic: 'Fall protection at the leading edge',
     talkDate: '2026-12-08',
     createdById: 'user-dana',
@@ -28,9 +27,9 @@ export const SEED_TALKS: ToolboxTalk[] = [
 
 export const SEED_JHAS: Jha[] = [
   {
-    id: 'jha-2401-example',
-    jobNumber: '2401',
-    jobName: 'Progressive Field steel (example)',
+    id: 'jha-260149-example',
+    jobNumber: '260149',
+    jobName: 'North yard steel (example)',
     title: 'Set beams, level 2',
     jhaDate: '2026-12-07',
     tasks: [
@@ -54,10 +53,10 @@ export const SEED_JHAS: Jha[] = [
 
 export const SEED_SHIPMENTS: Shipment[] = [
   {
-    id: 'load-2401-12',
-    jobNumber: '2401',
-    jobName: 'Progressive Field steel (example)',
-    loadNumber: '2401-12',
+    id: 'load-260149-12',
+    jobNumber: '260149',
+    jobName: 'North yard steel (example)',
+    loadNumber: '260149-12',
     pieces: 'B12, B14, C3',
     truck: 'Example truck 4',
     driver: 'Sam Ellis (example)',
@@ -70,10 +69,10 @@ export const SEED_SHIPMENTS: Shipment[] = [
     source: 'demo',
   },
   {
-    id: 'load-2401-13',
-    jobNumber: '2401',
-    jobName: 'Progressive Field steel (example)',
-    loadNumber: '2401-13',
+    id: 'load-260149-13',
+    jobNumber: '260149',
+    jobName: 'North yard steel (example)',
+    loadNumber: '260149-13',
     pieces: 'G1, G2',
     truck: '',
     driver: '',

@@ -21,7 +21,7 @@ test('sample site plans keep 911 above GC calls', () => {
 test('a serious injury never lists a GC call before 911', () => {
   const cpr = SCENARIOS.find((scenario) => scenario.id === 'cpr');
   assert.ok(cpr);
-  const bridge = SITE_PLANS.find((plan) => plan.id === 'plan-2604');
+  const bridge = SITE_PLANS.find((plan) => plan.id === 'plan-260155');
   assert.ok(bridge);
   const medicBeforeAid = bridge.steps.findIndex((step) => step.type === 'person');
   const injuryAt = bridge.steps.findIndex((step) => step.type === 'injury');
