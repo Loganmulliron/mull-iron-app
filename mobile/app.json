@@ -12,7 +12,8 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.mulliron.field",
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSFaceIDUsageDescription": "Unlock Mull Iron with Face ID. Your PIN still works if biometrics are unavailable."
       }
     },
     "android": {
@@ -34,7 +35,8 @@
       "expo-status-bar",
       "expo-secure-store",
       "expo-font",
-      "expo-asset"
+      "expo-asset",
+      "expo-local-authentication"
     ],
     "experiments": {
       "typedRoutes": true

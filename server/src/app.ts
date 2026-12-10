@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 import { EMERGENCY_FIELDS } from '../../content/injuryGuide';
@@ -217,6 +217,72 @@ export function buildApp(db: Database) {
   app.get('/api/health', async (_req, res) => {
     await db.query('SELECT 1 AS ok');
     res.json({ ok: true, service: 'mull-iron', database: db.label });
+  });
+
+  const accessAttempts = new Map<string, { count: number; resetAt: number }>();
+
+  function clientKey(req: Request): string {
+    const forwarded = req.headers['x-forwarded-for'];
+    const raw = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+    return String(raw || req.socket.remoteAddress || 'local').split(',')[0].trim();
+  }
+
+  function tooManyAttempts(key: string): boolean {
+    const now = Date.now();
+    const row = accessAttempts.get(key);
+    if (!row || row.resetAt < now) return false;
+    return row.count >= 8;
+  }
+
+  function noteFailedAttempt(key: string) {
+    const now = Date.now();
+    const row = accessAttempts.get(key);
+    if (!row || row.resetAt < now) {
+      accessAttempts.set(key, { count: 1, resetAt: now + 15 * 60 * 1000 });
+      return;
+    }
+    row.count += 1;
+  }
+
+  function codesMatch(given: string, expected: string): boolean {
+    const left = Buffer.from(given);
+    const right = Buffer.from(expected);
+    if (left.length !== right.length) return false;
+    return timingSafeEqual(left, right);
+  }
+
+  async function accessCode(): Promise<string> {
+    const rows = await db.query<{ value: string }>(`SELECT value FROM app_settings WHERE key = 'access_code'`);
+    const stored = String(rows[0]?.value ?? '').trim();
+    if (stored) return stored;
+    return String(process.env.COMPANY_ACCESS_CODE ?? '').trim();
+  }
+
+  app.post('/api/access/verify', async (req, res) => {
+    const key = clientKey(req);
+    if (tooManyAttempts(key)) throw new HttpError(429, 'Too many tries. Wait 15 minutes and try again.');
+    const expected = await accessCode();
+    if (!expected) throw new HttpError(503, 'Company access is not configured.');
+    const given = String(req.body?.code ?? '').trim();
+    if (!codesMatch(given, expected)) {
+      noteFailedAttempt(key);
+      throw new HttpError(401, 'That access code is not right.');
+    }
+    accessAttempts.delete(key);
+    res.json({ ok: true });
+  });
+
+  app.put('/api/settings/access-code', async (req, res) => {
+    const user = await requireUser(req);
+    requireRole(user, 'admin');
+    const code = String(req.body?.code ?? '').trim();
+    if (code.length < 4 || code.length > 32) throw new HttpError(400, 'Use 4 to 32 characters.');
+    await db.query(
+      `INSERT INTO app_settings (key, value) VALUES ('access_code', $1)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+      [code],
+    );
+    res.json({ ok: true });
   });
 
   app.post('/api/auth/login', async (req, res) => {

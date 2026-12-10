@@ -10,7 +10,7 @@ Public demo (no install, no server):
 
 https://loganmulliron.github.io/mull-iron-app/
 
-Open that link, tap **Sign in**, and the sample accounts are listed on the screen. Password for every one of them: `demo1234`.
+Open that link. The first screen asks for the company access code. In this browser demo the code is **1717** (it is written on that screen). Then tap **Sign in**. Password for every sample account: `demo1234`. After the first sign-in, set a 4-digit PIN. The app asks for that PIN each time it opens, and again after it has been in the background for 5 minutes. Five wrong tries, or Forgot PIN, signs you out. Call 911 and the generic first-aid steps stay available from the lock screen. Job contacts, addresses, and who to notify stay behind the PIN.
 
 | Role | Name | Email |
 | --- | --- | --- |

@@ -52,3 +52,21 @@ export async function clearAuth(): Promise<void> {
   await secretDelete('mull_token');
   await AsyncStorage.removeItem('mull_user');
 }
+
+export async function readSecret(key: string): Promise<string | null> {
+  return secretGet(key);
+}
+
+export async function writeSecret(key: string, value: string): Promise<void> {
+  await secretSet(key, value);
+}
+
+export async function deleteSecret(key: string): Promise<void> {
+  await secretDelete(key);
+}
+
+const CACHE_KEYS = ['mull_sites', 'mull_plans', 'mull_contacts', 'mull_plan_id', 'mull_site_id', 'mull-iron-demo-v3'];
+
+export async function clearOfflineCache(): Promise<void> {
+  await AsyncStorage.multiRemove(CACHE_KEYS);
+}

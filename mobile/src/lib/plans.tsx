@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { SITE_PLANS } from '../../../content/sitePlans';
 import type { PlanInput, SitePlan } from '../../../shared/plans';
+import { useAccess } from '@/lib/access';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { getItem, setItem } from '@/lib/storage';
@@ -25,6 +26,7 @@ function remember(plans: SitePlan[]) {
 }
 
 export function PlansProvider({ children }: { children: React.ReactNode }) {
+  const { companyOk, generation } = useAccess();
   const { ready: authReady, user, token } = useAuth();
   const [plans, setPlans] = useState<SitePlan[]>(SITE_PLANS);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -32,7 +34,7 @@ export function PlansProvider({ children }: { children: React.ReactNode }) {
   const [offline, setOffline] = useState(false);
 
   useEffect(() => {
-    if (!authReady) return;
+    if (!companyOk || !authReady) return;
     let cancelled = false;
     (async () => {
       const [storedId, cached] = await Promise.all([getItem('mull_plan_id'), getItem('mull_plans')]);
@@ -63,7 +65,7 @@ export function PlansProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [authReady, user?.role]);
+  }, [companyOk, authReady, user?.role, generation]);
 
   function choose(id: string) {
     setSelectedId(id);

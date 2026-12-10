@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react';
+import { useAccess } from '@/lib/access';
 import { api, ApiError } from '@/lib/api';
 import { clearAuth, loadAuth, saveAuth } from '@/lib/storage';
 import type { User } from '@/lib/domain';
@@ -14,11 +15,19 @@ type AuthValue = {
 const AuthContext = createContext<AuthValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const { ready: accessReady, companyOk } = useAccess();
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!accessReady) return;
+    if (!companyOk) {
+      setUser(null);
+      setToken(null);
+      setReady(true);
+      return;
+    }
     let cancelled = false;
     (async () => {
       const stored = await loadAuth();
@@ -48,7 +57,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [accessReady, companyOk]);
 
   async function signIn(email: string, password: string) {
     const data = await api<{ token: string; user: User }>('/api/auth/login', {

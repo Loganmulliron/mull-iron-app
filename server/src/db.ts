@@ -118,6 +118,11 @@ CREATE TABLE IF NOT EXISTS nonconformances (
   notify_pm TEXT NOT NULL DEFAULT 'later'
 );
 
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS directory_people (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,

@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react';
+import { useAccess } from '@/lib/access';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { SITES, type JobSite } from '@/lib/guide';
@@ -15,12 +16,14 @@ type SitesValue = {
 const SitesContext = createContext<SitesValue | null>(null);
 
 export function SitesProvider({ children }: { children: React.ReactNode }) {
+  const { companyOk, generation } = useAccess();
   const { token } = useAuth();
   const [sites, setSites] = useState<JobSite[]>(SITES);
   const [selectedId, setSelectedIdState] = useState(SITES[0].id);
   const [offline, setOffline] = useState(false);
 
   useEffect(() => {
+    if (!companyOk) return;
     let cancelled = false;
     (async () => {
       const [storedId, cached] = await Promise.all([getItem('mull_site_id'), getItem('mull_sites')]);
@@ -49,7 +52,7 @@ export function SitesProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [companyOk, generation]);
 
   function setSelectedId(id: string) {
     setSelectedIdState(id);

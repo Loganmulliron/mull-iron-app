@@ -10,6 +10,7 @@ test('timesheet API: draft, submit, review, export', { timeout: 90_000 }, async 
   const dir = await mkdtemp(path.join(tmpdir(), 'mull-'));
   process.env.PGDATA = dir;
   process.env.JWT_SECRET = 'test-secret';
+  process.env.COMPANY_ACCESS_CODE = 'test-gate';
   process.env.NODE_ENV = 'test';
   delete process.env.DATABASE_URL;
 
@@ -237,6 +238,22 @@ test('timesheet API: draft, submit, review, export', { timeout: 90_000 }, async 
     });
     assert.equal(renamed.status, 200);
     assert.match(renamed.data.plan.notes, /muster at the office/);
+
+    const missing = await call('/api/access/verify', { method: 'POST', body: { code: 'nope' } });
+    assert.equal(missing.status, 401);
+    const opened = await call('/api/access/verify', { method: 'POST', body: { code: 'test-gate' } });
+    assert.equal(opened.status, 200);
+    assert.equal(opened.data.ok, true);
+    const changed = await call('/api/settings/access-code', {
+      method: 'PUT',
+      token: admin.token,
+      body: { code: 'new-gate' },
+    });
+    assert.equal(changed.status, 200);
+    const oldCode = await call('/api/access/verify', { method: 'POST', body: { code: 'test-gate' } });
+    assert.equal(oldCode.status, 401);
+    const newCode = await call('/api/access/verify', { method: 'POST', body: { code: 'new-gate' } });
+    assert.equal(newCode.status, 200);
   } finally {
     if (server) await new Promise((resolve) => server?.close(resolve));
     await shutdown();
