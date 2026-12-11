@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AlertBell } from '@/components/AlertBell';
 import { RoleStart } from '@/components/RoleStart';
 import { Button, Icon, Wordmark } from '@/components/ui';
 import { ViewBar } from '@/components/ViewBar';
@@ -94,6 +95,7 @@ function tilesFor(view: ViewRole): { title: string; items: Tile[] }[] {
         SAFETY,
         { title: 'Job hours', body: 'Every job', href: '/hours', testID: 'tile-hours', icon: 'bar-chart-outline' },
         { title: 'People and roles', body: 'Assign roles. A tile never grants one.', href: '/certifications', testID: 'tile-certifications', icon: 'person-outline' },
+        { title: 'Operations', body: 'Hour alerts, wind, digest', href: '/settings', testID: 'tile-settings', icon: 'options-outline' },
         { title: 'Timesheets', body: 'Review the week', href: '/timesheets', testID: 'tile-timesheets', icon: 'time-outline' },
         { title: 'All jobs weather', body: 'Morning digest', href: '/weather', testID: 'tile-weather', icon: 'cloud-outline' },
         { title: 'Daily reports', body: 'Foreman logs', href: '/daily', testID: 'tile-daily', icon: 'clipboard-outline' },
@@ -140,6 +142,7 @@ export default function HomeScreen() {
   const body = (
     <View style={{ gap: 14 }}>
       <ViewBar />
+      <AlertBell />
       {ask}
       <Text style={{ fontWeight: '700', color: theme.ink }}>{user.name}</Text>
       {view === 'fieldSuperintendent' ? <SuperJobs jobs={jobs} onOpen={(job) => router.push({ pathname: '/hours/[job]', params: { job } })} /> : null}

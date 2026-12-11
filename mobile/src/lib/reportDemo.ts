@@ -31,7 +31,18 @@ type Store = FieldState & {
   windCaution?: number;
   windStop?: number;
   digestTime?: string;
+  alertEnabled?: boolean;
+  alertThresholds?: number[];
+  alertCc?: string[];
 };
+
+function alertSettings(db: Store) {
+  return {
+    enabled: db.alertEnabled !== false,
+    thresholds: db.alertThresholds?.length ? db.alertThresholds : [90, 100],
+    cc: db.alertCc ?? [],
+  };
+}
 
 export function hydrateFlags(db: Store) {
   for (const key of Object.keys(permissionFlags)) delete permissionFlags[key];
@@ -282,6 +293,7 @@ export function routeReport(db: Store, method: string, url: URL, body: Record<st
       json: {
         wind: limits(db),
         digest: { time: db.digestTime ?? DEFAULT_DIGEST.time, timezone: DEFAULT_DIGEST.timezone },
+        alerts: alertSettings(db),
       },
     };
   }
@@ -291,7 +303,10 @@ export function routeReport(db: Store, method: string, url: URL, body: Record<st
     if (body.cautionMph != null) db.windCaution = Number(body.cautionMph);
     if (body.stopMph != null) db.windStop = Number(body.stopMph);
     if (body.digestTime) db.digestTime = String(body.digestTime);
-    return { status: 200, json: { wind: limits(db), digest: { time: db.digestTime ?? DEFAULT_DIGEST.time, timezone: DEFAULT_DIGEST.timezone } } };
+    if (body.alertEnabled != null) db.alertEnabled = body.alertEnabled !== false;
+    if (body.alertThresholds != null) db.alertThresholds = String(body.alertThresholds).split(/[^0-9.]+/).map(Number).filter((value) => value > 0);
+    if (body.alertCc != null) db.alertCc = String(body.alertCc).split(/[,;\s]+/).map((item) => item.trim().toLowerCase()).filter((item) => item.includes('@'));
+    return { status: 200, json: { wind: limits(db), digest: { time: db.digestTime ?? DEFAULT_DIGEST.time, timezone: DEFAULT_DIGEST.timezone }, alerts: alertSettings(db) } };
   }
 
   return null;

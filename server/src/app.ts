@@ -19,6 +19,7 @@ import { checkPassword, readToken, signToken } from './auth';
 import type { Database, Row } from './db';
 import { closeDb, getDb, migrate } from './db';
 import { mountAssistant } from './assistant';
+import { mountHourAlertRoutes, runHourAlertCheck } from './hourAlerts';
 import { mountFieldRoutes } from './fieldRoutes';
 import { mountHoursRoutes } from './hoursRoutes';
 import { mountReportRoutes } from './reports';
@@ -695,6 +696,7 @@ export function buildApp(db: Database) {
       return id;
     });
 
+    if (action === 'submit') await runHourAlertCheck(db);
     res.json({ week: await loadWeekById(weekId) });
   });
 
@@ -830,6 +832,7 @@ export function buildApp(db: Database) {
         id,
       ],
     );
+    if (next === 'approved' || next === 'draft') await runHourAlertCheck(db);
     res.json({ week: await loadWeekById(id) });
   });
 
@@ -837,6 +840,7 @@ export function buildApp(db: Database) {
   mountReportRoutes(app, db, { requireUser, requireRole });
   mountHoursRoutes(app, db, { requireUser });
   mountAssistant(app, db, { requireUser });
+  mountHourAlertRoutes(app, db, { requireUser });
 
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (error instanceof HttpError) {

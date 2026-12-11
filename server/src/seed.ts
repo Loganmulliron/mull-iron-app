@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { JOB_BUDGETS } from '../../content/jobBudgetSeed';
+import { hourAlertEmail } from '../../shared/hourAlerts';
 import { CONTACTS, DEMO_PASSWORD, DEMO_PIN, SEED_USERS, SITES } from '../../content/publicSeed';
 import { SEED_CERTS, SEED_DAILY, SEED_INSPECTIONS, SEED_NEAR } from '../../content/complianceSeed';
 import { SEED_CREW, SEED_JHAS, SEED_SHIPMENTS, SEED_TALKS } from '../../content/fieldOpsSeed';
@@ -117,10 +118,37 @@ async function ensureBudgets(db: Database): Promise<void> {
   }
 }
 
+async function ensureHourAlerts(db: Database): Promise<void> {
+  const existing = await db.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM job_hour_alerts');
+  if (Number(existing[0]?.n ?? 0) > 0) return;
+  const sentTo = 'Jordan Reyes, Morgan Blake';
+  const when = '2026-11-28T15:00:00.000Z';
+  for (const threshold of [90, 100]) {
+    await db.query(`INSERT INTO job_hour_alerts (job_number, threshold, sent_at, recipients) VALUES ($1,$2,$3,$4)`, ['260152', threshold, when, sentTo]);
+  }
+  const mail = hourAlertEmail({
+    job: { jobNumber: '260152', jobName: 'East tower (example)', allotted: 70, used: 90, last7: 10, pmUserId: 'user-jordan' },
+    threshold: 100,
+    percent: 128.57,
+    remaining: -20,
+    projected: null,
+    link: 'https://loganmulliron.github.io/mull-iron-app/hours/260152',
+    logoUrl: 'https://loganmulliron.github.io/mull-iron-app/favicon.ico',
+  });
+  for (const userId of ['user-jordan', 'user-morgan']) {
+    await db.query(
+      `INSERT INTO notifications (id, user_id, job_number, threshold, title, body, created_at, subject, html, text_body, sent_to)
+       VALUES ($1,$2,'260152',100,$3,$4,$5,$3,$6,$4,$7)`,
+      [`note-260152-100-${userId}`, userId, mail.subject, mail.text, when, mail.html, sentTo],
+    );
+  }
+}
+
 export async function seed(db: Database): Promise<boolean> {
   await ensurePlans(db);
   await ensureField(db);
   await ensureBudgets(db);
+  await ensureHourAlerts(db);
   const existing = await db.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM users');
   if (Number(existing[0]?.n ?? 0) > 0) return false;
 

@@ -9,6 +9,7 @@ import { answerDemoQuestion } from '../../../shared/assistantAnswer';
 import { byPerson, byWeek, countableLines, jobSnapshot, pacePerWeek, type JobBudget } from '../../../shared/jobHours';
 import { VIEW_ROLES, canEditHoursBudget, canSeeJobHours, canUseAssistant, defaultView, holds, seesEveryJob, seesHourSplit, type ViewRole } from '../../../shared/roles';
 import { hydrateFlags, permissionFlags, routeReport } from './reportDemo';
+import { checkDemoHours, seedHourAlerts, seedNotifications } from './hourAlertDemo';
 import { getActiveView } from './viewRole';
 import type { Contact, JobSite } from '../../../content/types';
 import {
@@ -58,6 +59,11 @@ type DemoWeek = {
 type DemoDb = {
   version: 4;
   budgets?: JobBudget[];
+  hourAlerts?: import('../../../shared/hourAlerts').StoredAlert[];
+  notifications?: import('../../../shared/hourAlerts').AppNotification[];
+  alertEnabled?: boolean;
+  alertThresholds?: number[];
+  alertCc?: string[];
   seq: number;
   sites: JobSite[];
   contacts: Contact[];
@@ -165,6 +171,11 @@ function freshDb(): DemoDb {
   return {
     version: 4,
     budgets: clone(JOB_BUDGETS),
+    hourAlerts: seedHourAlerts(),
+    notifications: seedNotifications(),
+    alertEnabled: true,
+    alertThresholds: [90, 100],
+    alertCc: [],
     seq,
     sites: clone(SITES),
     contacts: clone(CONTACTS),
@@ -377,7 +388,8 @@ function saveWeek(db: DemoDb, user: User, rawWeek: string, body: Record<string, 
   } else {
     db.weeks.push(next);
   }
-  return json(200, { week: toWeek(next) });
+  const alerts = nextStatus === 'submitted' ? checkDemoHours(db) : [];
+  return json(200, { week: toWeek(next), alerts });
 }
 
 function exportCsv(db: DemoDb, url: URL): DemoResult {
@@ -461,6 +473,71 @@ function presentJob(budget: ReturnType<typeof jobSnapshot>, view: ViewRole) {
 }
 
 function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: Record<string, unknown>, token?: string | null): DemoResult {
+  if (method === 'GET' && path === '/api/notifications') {
+    const user = requireUser(token);
+    if (!Array.isArray(db.notifications)) checkDemoHours(db);
+    const notifications = (db.notifications ?? []).filter((item) => item.userId === user.id);
+    return json(200, { notifications });
+  }
+  const readNote = path.match(/^\/api\/notifications\/([^/]+)\/read$/);
+  if (readNote && method === 'POST') {
+    const user = requireUser(token);
+    const note = (db.notifications ?? []).find((item) => item.id === decodeURIComponent(readNote[1]) && item.userId === user.id);
+    if (note) note.readAt = new Date().toISOString();
+    return json(200, { ok: true });
+  }
+  if (method === 'GET' && path === '/api/reports/job-hour-alerts') {
+    const user = requireUser(token);
+    if (user.role !== 'admin' && !user.fieldSuperintendent) throw new DemoHttp(403, 'You do not have access to that.');
+    return json(200, { sent: checkDemoHours(db), stub: true });
+  }
+  if (method === 'POST' && path === '/api/demo/log-hours') {
+    requireUser(token);
+    const jobNumber = String(body.jobNumber ?? '260149');
+    const budget = budgetList(db).find((item) => item.jobNumber === jobNumber);
+    if (!budget) throw new DemoHttp(404, 'That job is not on your list.');
+    const id = `week-demo-burn-${jobNumber}`;
+    if (!db.weeks.some((week) => week.id === id)) {
+      const dates = ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10'];
+      const crew = [
+        { id: 'user-marcus', name: 'Marcus Hale' },
+        { id: 'user-priya', name: 'Priya Shah' },
+        { id: 'user-luis', name: 'Luis Romero' },
+      ];
+      const lines = dates.flatMap((workDate, index) =>
+        crew.slice(0, index === 3 ? 3 : index === 2 ? 2 : 1).map((person) => ({
+          id: nextId(db, 'line'),
+          workerId: person.id,
+          workerName: person.name,
+          jobNumber,
+          jobName: budget.jobName,
+          costCode: '05120',
+          workDate,
+          regularHours: 8,
+          overtimeHours: 0,
+          notes: 'Demo hours to cross 90%',
+        })),
+      );
+      db.weeks.push({
+        id,
+        foremanId: 'user-morgan',
+        weekStart: '2026-12-07',
+        status: 'submitted',
+        reviewNote: '',
+        submittedAt: '2026-12-10T18:00:00.000Z',
+        reviewedAt: null,
+        reviewedBy: null,
+        lines,
+      });
+    }
+    const sent = checkDemoHours(db);
+    const note = (db.notifications ?? []).find((item) => item.jobNumber === jobNumber && item.threshold === 90);
+    return json(200, {
+      sent,
+      message: sent[0] ? `Email sent to ${sent[0].sentTo}` : note ? `Email sent to ${note.sentTo}` : 'No new hour alert.',
+      preview: sent[0] ?? (note ? { subject: note.subject, html: note.html, text: note.text, sentTo: note.sentTo } : null),
+    });
+  }
   const user = requireUser(token);
   const view = activeView(user);
   if (method === 'POST' && path === '/api/assistant') {
@@ -509,7 +586,7 @@ function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: R
     }
     budget.fieldHours = fieldHours;
     budget.shopHours = shopHours;
-    return json(200, { ok: true });
+    return json(200, { ok: true, alerts: checkDemoHours(db) });
   }
   throw new DemoHttp(404, 'Not found.');
 }
@@ -791,16 +868,23 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
       reviewedBy: decision === 'reopen' ? null : user.id,
     };
     db.weeks[index] = next;
-    return json(200, { week: toWeek(next) });
+    const alerts = nextStatus === 'approved' || nextStatus === 'draft' ? checkDemoHours(db) : [];
+    return json(200, { week: toWeek(next), alerts });
   }
 
-  if (path.startsWith('/api/job-hours') || path === '/api/assistant' || path === '/api/assistant/log') {
+  if (path.startsWith('/api/job-hours') || path === '/api/assistant' || path === '/api/assistant/log' || path === '/api/reports/job-hour-alerts' || path === '/api/notifications' || path.startsWith('/api/notifications/') || path === '/api/demo/log-hours') {
     return routeOffice(db, method, path, url, body, options.token);
   }
 
   try {
     const extra = routeField(db, method, url, body, options.token) ?? routeReport(db, method, url, body, options.token);
-    if (extra) return { status: extra.status, json: extra.json };
+    if (extra) {
+      if (method === 'POST' && path === '/api/daily-reports') {
+        const alerts = checkDemoHours(db);
+        return { status: extra.status, json: { ...(extra.json as object), alerts } };
+      }
+      return { status: extra.status, json: extra.json };
+    }
   } catch (error) {
     if (error instanceof FieldHttp) throw new DemoHttp(error.status, error.message);
     throw error;

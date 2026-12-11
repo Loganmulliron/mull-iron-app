@@ -19,6 +19,7 @@ import {
 } from '../../shared/compliance';
 import type { User } from '../../shared/types';
 import { meteoUrl, parseForecast } from '../../shared/weather';
+import { DEFAULT_ALERTS, parseCc, parseThresholds } from '../../shared/hourAlerts';
 import type { Database, Row } from './db';
 import { HttpError } from './http';
 
@@ -42,7 +43,7 @@ function today(): string {
 
 async function windLimits(db: Database) {
   const stored = await db.query<{ key: string; value: string }>(
-    `SELECT key, value FROM app_settings WHERE key IN ('wind_caution', 'wind_stop', 'digest_time')`,
+    `SELECT key, value FROM app_settings WHERE key IN ('wind_caution', 'wind_stop', 'digest_time', 'hour_alerts_enabled', 'hour_alert_thresholds', 'hour_alert_cc')`,
   );
   const map = Object.fromEntries(stored.map((row) => [row.key, row.value]));
   return {
@@ -51,6 +52,11 @@ async function windLimits(db: Database) {
       stopMph: Number(map.wind_stop ?? DEFAULT_WIND.stopMph),
     },
     digest: { time: map.digest_time ?? DEFAULT_DIGEST.time, timezone: DEFAULT_DIGEST.timezone },
+    alerts: {
+      enabled: map.hour_alerts_enabled == null ? DEFAULT_ALERTS.enabled : map.hour_alerts_enabled !== 'false',
+      thresholds: map.hour_alert_thresholds ? parseThresholds(map.hour_alert_thresholds) : DEFAULT_ALERTS.thresholds,
+      cc: map.hour_alert_cc ? parseCc(map.hour_alert_cc) : [],
+    },
   };
 }
 
@@ -164,7 +170,9 @@ export function mountReportRoutes(app: Express, db: Database, auth: Auth) {
     };
     if (!report.jobNumber) throw new HttpError(400, 'Pick a job.');
     await db.query('INSERT INTO ops_records (id, kind, payload) VALUES ($1,$2,$3)', [report.id, 'daily', JSON.stringify(report)]);
-    res.status(201).json({ report });
+    const { runHourAlertCheck } = await import('./hourAlerts');
+    const alerts = await runHourAlertCheck(db);
+    res.status(201).json({ report, alerts });
   });
 
   app.get('/api/inspections', async (req, res) => {
@@ -301,6 +309,9 @@ export function mountReportRoutes(app: Express, db: Database, auth: Auth) {
     if (req.body?.cautionMph != null) pairs.push(['wind_caution', String(req.body.cautionMph)]);
     if (req.body?.stopMph != null) pairs.push(['wind_stop', String(req.body.stopMph)]);
     if (req.body?.digestTime) pairs.push(['digest_time', String(req.body.digestTime)]);
+    if (req.body?.alertEnabled != null) pairs.push(['hour_alerts_enabled', req.body.alertEnabled === false ? 'false' : 'true']);
+    if (req.body?.alertThresholds != null) pairs.push(['hour_alert_thresholds', parseThresholds(req.body.alertThresholds).join(',')]);
+    if (req.body?.alertCc != null) pairs.push(['hour_alert_cc', parseCc(req.body.alertCc).join(',')]);
     for (const [key, value] of pairs) {
       await db.query(
         `INSERT INTO app_settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,

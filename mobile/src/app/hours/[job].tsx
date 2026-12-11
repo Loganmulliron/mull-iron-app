@@ -4,6 +4,7 @@ import { ScrollView, Text, View } from 'react-native';
 import { Button, ErrorText, TextField, TopBar } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { isDemoMode } from '@/lib/demoApi';
 import { theme } from '@/lib/theme';
 import { canEditHoursBudget } from '../../../../shared/roles';
 
@@ -36,6 +37,8 @@ export default function JobHoursScreen() {
   const [fieldHours, setFieldHours] = useState('');
   const [shopHours, setShopHours] = useState('');
   const [error, setError] = useState('');
+  const [mailNote, setMailNote] = useState('');
+  const [preview, setPreview] = useState<{ subject: string; text: string; sentTo: string } | null>(null);
 
   async function load() {
     if (!token || !job) return;
@@ -64,6 +67,23 @@ export default function JobHoursScreen() {
     }
   }
 
+  async function logDemoHours() {
+    if (!token || !job) return;
+    setError('');
+    try {
+      const data = await api<{ message: string; preview: { subject: string; text: string; sentTo: string } | null }>(`/api/demo/log-hours`, {
+        method: 'POST',
+        token,
+        body: { jobNumber: job },
+      });
+      setMailNote(data.message);
+      setPreview(data.preview);
+      await load();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
   const max = Math.max(detail?.pacePerWeek ?? 0, ...(detail?.weeks.map((week) => week.hours) ?? [1]), 1);
 
   return (
@@ -77,6 +97,22 @@ export default function JobHoursScreen() {
               {detail.job.allotted} allotted · {detail.job.used} used · {detail.job.remaining} left · {detail.job.percent}%
             </Text>
             <Text style={{ color: theme.muted }}>{detail.job.rangeUsed} hours in the selected range</Text>
+            {isDemoMode() && detail.job.percent < 90 ? (
+              <Button testID="log-demo-hours" label="Log 56 hours (demo)" onPress={() => void logDemoHours()} />
+            ) : null}
+            {mailNote ? <Text testID="email-sent" style={{ fontWeight: '700' }}>{mailNote}</Text> : null}
+            {preview ? (
+              <View testID="email-preview" style={{ borderWidth: 1, borderColor: theme.line, borderRadius: 14, overflow: 'hidden' }}>
+                <View style={{ backgroundColor: '#2A3E8E', padding: 12 }}>
+                  <Text style={{ color: theme.white, fontWeight: '800' }}>MULL IRON</Text>
+                </View>
+                <View style={{ padding: 12, gap: 6, backgroundColor: theme.white }}>
+                  <Text style={{ fontWeight: '800' }}>{preview.subject}</Text>
+                  <Text>Email sent to {preview.sentTo}</Text>
+                  <Text>{preview.text}</Text>
+                </View>
+              </View>
+            ) : null}
             <Text style={{ fontWeight: '800' }}>By person</Text>
             {detail.people.map((person) => (
               <Text key={person.name}>

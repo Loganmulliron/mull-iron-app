@@ -144,6 +144,29 @@ CREATE TABLE IF NOT EXISTS job_budgets (
   pm_user_id TEXT
 );
 
+CREATE TABLE IF NOT EXISTS job_hour_alerts (
+  job_number TEXT NOT NULL,
+  threshold DOUBLE PRECISION NOT NULL,
+  sent_at TEXT NOT NULL,
+  recipients TEXT NOT NULL,
+  PRIMARY KEY (job_number, threshold)
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  job_number TEXT NOT NULL,
+  threshold DOUBLE PRECISION NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  read_at TEXT,
+  subject TEXT NOT NULL DEFAULT '',
+  html TEXT NOT NULL DEFAULT '',
+  text_body TEXT NOT NULL DEFAULT '',
+  sent_to TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS assistant_log (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,

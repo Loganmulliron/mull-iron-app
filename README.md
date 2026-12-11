@@ -68,7 +68,7 @@ The browser demo has no key. It answers the sample questions from the demo data 
 
 ## Job hours
 
-Each active job has field erection hours and shop fab hours. Used hours come from submitted and approved timesheets. The bar is amber at 80% and red at 100% or more. A date range (this week, last week, this month, or custom) breaks the hours down by person and by week, with a budget pace line. Project managers and admins edit the allotted hours. Foremen see used and remaining on their own jobs. The field superintendent sees every active job.
+Each active job has field erection hours and shop fab hours. Used hours come from submitted and approved timesheets. The bar is amber at 80% and red at 100% or more. Crossing 90% and 100% emails the project manager and the field superintendent once each. The rules and email setup are in [docs/hour-alerts.md](docs/hour-alerts.md). A date range (this week, last week, this month, or custom) breaks the hours down by person and by week, with a budget pace line. Project managers and admins edit the allotted hours. Foremen see used and remaining on their own jobs. The field superintendent sees every active job.
 
 Dana's current week is a draft. The week of Nov 30, 2026 is submitted and waiting on Avery. The week of Nov 23, 2026 is already approved, which is what the CSV export uses when "Approved only" is on.
 

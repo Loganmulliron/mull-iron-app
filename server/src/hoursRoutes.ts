@@ -13,6 +13,7 @@ import {
 import { localISODate } from '../../shared/timesheet';
 import type { User } from '../../shared/types';
 import type { Database } from './db';
+import { runHourAlertCheck } from './hourAlerts';
 import { HttpError } from './http';
 
 type Auth = { requireUser(req: Request): Promise<User> };
@@ -147,6 +148,7 @@ export function mountHoursRoutes(app: Express, db: Database, auth: Auth) {
       throw new HttpError(400, 'Enter field and shop hours.');
     }
     await db.query(`UPDATE job_budgets SET field_hours = $1, shop_hours = $2 WHERE job_number = $3`, [fieldHours, shopHours, job]);
-    res.json({ ok: true });
+    const alerts = await runHourAlertCheck(db);
+    res.json({ ok: true, alerts });
   });
 }
