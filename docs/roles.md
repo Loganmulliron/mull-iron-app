@@ -19,3 +19,5 @@ Job 260155 is active and has no project manager, so it shows on the field superi
 Ask Mull Iron is read-only. In the browser demo it answers from sample data. On the server, `POST /api/assistant` calls the model in `ASSISTANT_MODEL` with `ASSISTANT_API_KEY` and only offers tools that role may use.
 
 Hour alerts go to the assigned project manager and the field superintendent. Field, shop, and foreman do not receive them. See [hour-alerts.md](hour-alerts.md).
+
+Ask Mull Iron can email a PDF or Excel report only to the signed-in person's own address. A project manager's file includes only their jobs. The field superintendent can export every job, daily compliance, and weather. The safety coordinator can export expiring certifications. Field, shop, and foreman cannot export those reports. See [report-exports.md](report-exports.md).

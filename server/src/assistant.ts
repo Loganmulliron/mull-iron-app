@@ -7,6 +7,7 @@ import { meteoUrl, parseForecast } from '../../shared/weather';
 import type { User } from '../../shared/types';
 import type { Database } from './db';
 import { HttpError } from './http';
+import { exportReport } from './exportReport';
 import { loadHoursContext, viewFrom, visibleBudgets } from './hoursRoutes';
 import { jobSnapshot } from '../../shared/jobHours';
 
@@ -148,6 +149,26 @@ export function assistantTools(db: Database): Tool[] {
         return args.taggedOnly ? rows.filter((row) => row.taggedOut && !row.clearedAt) : rows;
       },
     },
+    {
+      name: 'email_report',
+      description: 'Build a PDF or Excel report and email it only to the signed-in user. Do not pass an email address. kind is job-hours, all-hours, daily-compliance, expiring-certs, or weather. format is pdf or xlsx.',
+      parameters: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string' },
+          format: { type: 'string' },
+          jobNumber: { type: 'string' },
+          from: { type: 'string' },
+          to: { type: 'string' },
+          days: { type: 'number' },
+        },
+      },
+      allow: (_user, view) => canUseAssistant(view),
+      async run(user, view, args) {
+        const { base64: _base64, ...rest } = await exportReport(db, user, view, args);
+        return rest;
+      },
+    },
   ];
 }
 
@@ -189,11 +210,12 @@ export function mountAssistant(app: Express, db: Database, auth: Auth) {
       {
         role: 'system',
         content:
-          'You are Ask Mull Iron, a read-only field assistant. Call tools for every number. Cite the figures you receive. Do not invent hours, names, or wind speeds. Mention the screen that holds the detail. If a tool is missing, say this role cannot see that.',
+          'You are Ask Mull Iron, a read-only field assistant. Call tools for every number. Cite the figures you receive. Do not invent hours, names, or wind speeds. Mention the screen that holds the detail. If a tool is missing, say this role cannot see that. If they ask for a PDF or Excel by email, call email_report. It always sends to the signed-in user and ignores any other address.',
       },
       { role: 'user', content: question },
     ];
     const links: { label: string; href: string }[] = [];
+    let emailed: { sentTo: string; filename: string; subject: string; text: string } | null = null;
     for (let step = 0; step < 4; step += 1) {
       const payload = await complete(baseUrl, apiKey, model, messages, tools);
       const message = payload.choices?.[0]?.message;
@@ -201,7 +223,7 @@ export function mountAssistant(app: Express, db: Database, auth: Auth) {
       messages.push(message);
       const calls = message.tool_calls ?? [];
       if (!calls.length) {
-        res.json({ answer: message.content ?? '', links, demo: false });
+        res.json({ answer: message.content ?? '', links, demo: false, emailed });
         return;
       }
       for (const call of calls) {
@@ -216,11 +238,22 @@ export function mountAssistant(app: Express, db: Database, auth: Auth) {
           }
           body = await tool.run(user, view, args);
           if (tool.name === 'job_hours' && args.jobNumber) links.push({ label: `Job ${args.jobNumber}`, href: `/hours/${args.jobNumber}` });
+          if (tool.name === 'email_report' && body && typeof body === 'object' && 'sentTo' in body) {
+            const sent = body as { sentTo: string; filename: string; subject: string; text: string };
+            emailed = sent;
+          }
         }
         messages.push({ role: 'tool', content: JSON.stringify(body), tool_call_id: call.id });
       }
     }
     throw new HttpError(502, 'The assistant stopped before an answer.');
+  });
+
+  app.post('/api/assistant/export', async (req, res) => {
+    const user = await auth.requireUser(req);
+    const view = viewFrom(req, user);
+    if (!canUseAssistant(view) || !holds(user, view)) throw new HttpError(403, 'You do not have access to Ask Mull Iron.');
+    res.json(await exportReport(db, user, view, (req.body ?? {}) as Record<string, unknown>));
   });
 
   app.get('/api/assistant/log', async (req, res) => {

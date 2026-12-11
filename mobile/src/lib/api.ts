@@ -56,7 +56,7 @@ async function request(path: string, options: Options = {}): Promise<Response> {
 
 export async function api<T>(path: string, options: Options = {}): Promise<T> {
   if (isDemoMode()) {
-    const result = handleDemo(path, options);
+    const result = await Promise.resolve(handleDemo(path, options));
     const data = (result.json ?? {}) as { error?: string; errors?: string[] };
     if (result.status >= 400 || result.json == null) {
       throw new ApiError(result.status, data.error || `Request failed (${result.status}).`, data.errors);
@@ -81,7 +81,7 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
 
 export async function apiText(path: string, token: string): Promise<string> {
   if (isDemoMode()) {
-    const result = handleDemo(path, { token });
+    const result = await Promise.resolve(handleDemo(path, { token }));
     if (result.status >= 400 || result.text == null) {
       const data = (result.json ?? {}) as { error?: string };
       throw new ApiError(result.status, data.error || 'Export failed.');

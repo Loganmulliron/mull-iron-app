@@ -5,12 +5,13 @@ import { SEED_USERS } from '../content/publicSeed';
 import { SEED_WEEKS } from '../content/timesheetSeed';
 import { certLabel, daysUntil } from './compliance';
 import { byPerson, countableLines, jobSnapshot, usedHours } from './jobHours';
-import { holds } from './roles';
+import { holds, type ViewRole } from './roles';
+import { reportQueryFromQuestion, type ReportQuery } from './reports';
 import { localISODate, mondayOf, shiftWeek } from './timesheet';
 
 export type AssistantLink = { label: string; href: string };
 
-export type AssistantAnswer = { answer: string; links: AssistantLink[] };
+export type AssistantAnswer = { answer: string; links: AssistantLink[]; report: ReportQuery | null };
 
 function addDays(iso: string, days: number): string {
   const [year, month, day] = iso.split('-').map(Number);
@@ -20,8 +21,9 @@ function addDays(iso: string, days: number): string {
 }
 
 /** Demo intent matcher. The hosted assistant uses the model instead. */
-export function answerDemoQuestion(question: string, userId: string, today = localISODate(new Date())): AssistantAnswer {
+export function answerDemoQuestion(question: string, userId: string, today = localISODate(new Date()), view?: ViewRole): AssistantAnswer {
   const user = SEED_USERS.find((item) => item.id === userId);
+  const report = reportQueryFromQuestion(question, today);
   const text = question.toLowerCase();
   const lines = countableLines(SEED_WEEKS);
   const job = text.match(/26\d{4}/)?.[0];
@@ -36,16 +38,24 @@ export function answerDemoQuestion(question: string, userId: string, today = loc
     return {
       answer: `${hours} hours were turned in on job ${job} last week (${start} to ${end}): ${who}. Draft weeks are not included.`,
       links: [{ label: `Job ${job} hours`, href: `/hours/${job}` }],
+      report,
     };
   }
 
   if (job && /hour/.test(text)) {
     const budget = JOB_BUDGETS.find((item) => item.jobNumber === job);
-    if (!budget) return { answer: `Job ${job} is not an active job in this demo.`, links: [] };
+    if (!budget) return { answer: `Job ${job} is not an active job in this demo.`, links: [], report: null };
+    if (view === 'projectManager' && budget.pmUserId !== userId) {
+      return { answer: `Job ${job} is not assigned to you.`, links: [], report: null };
+    }
+    if (view === 'safetyCoordinator') {
+      return { answer: 'Job hours are not on the safety coordinator view.', links: [], report: null };
+    }
     const snap = jobSnapshot(budget, lines);
     return {
       answer: `Job ${job} ${budget.jobName} has ${snap.used} hours used to date. ${snap.allotted} are allotted (${budget.fieldHours} field, ${budget.shopHours} shop), ${snap.remaining} remaining, ${snap.percent}% used. Counted from submitted and approved timesheets.`,
       links: [{ label: `Job ${job} hours`, href: `/hours/${job}` }],
+      report,
     };
   }
 
@@ -59,6 +69,7 @@ export function answerDemoQuestion(question: string, userId: string, today = loc
     return {
       answer: `For ${yesterday}, ${names} did not have a submitted or approved timesheet. Drafts do not count as turned in.`,
       links: [{ label: 'All jobs', href: '/hours' }],
+      report,
     };
   }
 
@@ -69,6 +80,7 @@ export function answerDemoQuestion(question: string, userId: string, today = loc
     return {
       answer: `CPR / First Aid / AED within ${windowDays} days: ${list}.`,
       links: [{ label: 'Expiring certifications', href: '/certifications' }],
+      report,
     };
   }
 
@@ -76,6 +88,7 @@ export function answerDemoQuestion(question: string, userId: string, today = loc
     return {
       answer: 'Wind flags use the same 20 mph caution and 30 mph stop limits as All jobs weather. Open that screen for tomorrow’s Open-Meteo gusts. This demo answer does not invent a wind speed.',
       links: [{ label: 'All jobs weather', href: '/weather' }],
+      report,
     };
   }
 
@@ -85,15 +98,17 @@ export function answerDemoQuestion(question: string, userId: string, today = loc
     return {
       answer: `Open nonconformances on your jobs: ${list}. Notifying the project manager is still marked coming later.`,
       links: [{ label: 'Nonconformances', href: '/nonconformances' }],
+      report: null,
     };
   }
 
   if (user && !holds(user, 'admin') && !holds(user, 'fieldSuperintendent') && !holds(user, 'projectManager') && !holds(user, 'safetyCoordinator')) {
-    return { answer: 'Ask Mull Iron is for the field superintendent, project manager, safety coordinator, and admin.', links: [] };
+    return { answer: 'Ask Mull Iron is for the field superintendent, project manager, safety coordinator, and admin.', links: [], report: null };
   }
 
   return {
     answer: 'Try a job number, last week, missing timesheets, CPR expirations, wind, or open nonconformances. Demo answers read the sample data only.',
     links: [{ label: 'Job hours', href: '/hours' }],
+    report,
   };
 }

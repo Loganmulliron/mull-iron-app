@@ -6,6 +6,9 @@ import { SEED_WEEKS } from '../../../content/timesheetSeed';
 import { readPlanInput, type SitePlan } from '../../../shared/plans';
 import { FieldHttp, freshField, routeField } from './fieldDemo';
 import { answerDemoQuestion } from '../../../shared/assistantAnswer';
+import { demoReport } from '../../../shared/demoReport';
+import { deliveryAddress, reportMessage, type ReportQuery } from '../../../shared/reports';
+import { renderReport } from '../../../server/src/reportFiles';
 import { byPerson, byWeek, countableLines, jobSnapshot, pacePerWeek, type JobBudget } from '../../../shared/jobHours';
 import { VIEW_ROLES, canEditHoursBudget, canSeeJobHours, canUseAssistant, defaultView, holds, seesEveryJob, seesHourSplit, type ViewRole } from '../../../shared/roles';
 import { hydrateFlags, permissionFlags, routeReport } from './reportDemo';
@@ -472,7 +475,7 @@ function presentJob(budget: ReturnType<typeof jobSnapshot>, view: ViewRole) {
   return { ...base, fieldHours: budget.fieldHours, shopHours: budget.shopHours };
 }
 
-function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: Record<string, unknown>, token?: string | null): DemoResult {
+function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: Record<string, unknown>, token?: string | null): DemoResult | Promise<DemoResult> {
   if (method === 'GET' && path === '/api/notifications') {
     const user = requireUser(token);
     if (!Array.isArray(db.notifications)) checkDemoHours(db);
@@ -540,11 +543,43 @@ function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: R
   }
   const user = requireUser(token);
   const view = activeView(user);
+  if (method === 'POST' && path === '/api/assistant/export') {
+    if (!canUseAssistant(view)) throw new DemoHttp(403, 'You do not have access to Ask Mull Iron.');
+    const query: ReportQuery = {
+      kind: String(body.kind ?? '') as ReportQuery['kind'],
+      format: body.format === 'xlsx' ? 'xlsx' : 'pdf',
+      jobNumber: body.jobNumber ? String(body.jobNumber) : undefined,
+      from: body.from ? String(body.from) : undefined,
+      to: body.to ? String(body.to) : undefined,
+      days: body.days != null ? Number(body.days) : 60,
+    };
+    return (async () => {
+      const built = demoReport(query, user.id, view);
+      if (!built.ok) throw new DemoHttp(403, built.error);
+      const file = renderReport(built.document, query.format ?? 'pdf');
+      const sentTo = deliveryAddress(user.email);
+      const mail = reportMessage(built.document, file.filename, sentTo);
+      let binary = '';
+      const chunk = 0x8000;
+      for (let index = 0; index < file.bytes.length; index += chunk) {
+        binary += String.fromCharCode(...file.bytes.subarray(index, index + chunk));
+      }
+      return json(200, {
+        sentTo,
+        filename: file.filename,
+        contentType: file.contentType,
+        subject: mail.subject,
+        text: mail.text,
+        message: `Email sent to ${sentTo} with ${file.filename}`,
+        base64: btoa(binary),
+      });
+    })();
+  }
   if (method === 'POST' && path === '/api/assistant') {
     if (!canUseAssistant(view)) throw new DemoHttp(403, 'You do not have access to Ask Mull Iron.');
     const question = String(body.question ?? '').trim();
     if (question.length < 2) throw new DemoHttp(400, 'Ask a question.');
-    const result = answerDemoQuestion(question, user.id);
+    const result = answerDemoQuestion(question, user.id, localISODate(new Date()), view);
     return json(200, { ...result, demo: true, note: 'Demo answers — full AI assistant turns on at launch' });
   }
   if (method === 'GET' && path === '/api/assistant/log') {
@@ -591,7 +626,7 @@ function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: R
   throw new DemoHttp(404, 'Not found.');
 }
 
-function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): DemoResult {
+function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): DemoResult | Promise<DemoResult> {
   const path = url.pathname;
   const body = (options.body ?? {}) as Record<string, unknown>;
 
@@ -872,7 +907,7 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     return json(200, { week: toWeek(next), alerts });
   }
 
-  if (path.startsWith('/api/job-hours') || path === '/api/assistant' || path === '/api/assistant/log' || path === '/api/reports/job-hour-alerts' || path === '/api/notifications' || path.startsWith('/api/notifications/') || path === '/api/demo/log-hours') {
+  if (path.startsWith('/api/job-hours') || path === '/api/assistant' || path === '/api/assistant/export' || path === '/api/assistant/log' || path === '/api/reports/job-hour-alerts' || path === '/api/notifications' || path.startsWith('/api/notifications/') || path === '/api/demo/log-hours') {
     return routeOffice(db, method, path, url, body, options.token);
   }
 
@@ -893,25 +928,43 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
   throw new DemoHttp(404, 'Not found.');
 }
 
-export function handleDemo(path: string, options: DemoOptions = {}): DemoResult {
+function asDemoError(error: unknown): DemoResult | null {
+  if (error instanceof DemoHttp) {
+    return {
+      status: error.status,
+      json: {
+        error: error.message,
+        ...(error.details?.length ? { errors: error.details } : {}),
+      },
+    };
+  }
+  return null;
+}
+
+export function handleDemo(path: string, options: DemoOptions = {}): DemoResult | Promise<DemoResult> {
   const url = new URL(path, 'https://demo.invalid');
   const method = (options.method ?? 'GET').toUpperCase();
   const db = load();
   hydrateFlags(db);
   try {
     const result = dispatch(db, method, url, options);
+    if (result instanceof Promise) {
+      return result
+        .then((value) => {
+          save(db);
+          return value;
+        })
+        .catch((error: unknown) => {
+          const mapped = asDemoError(error);
+          if (mapped) return mapped;
+          throw error;
+        });
+    }
     save(db);
     return result;
   } catch (error) {
-    if (error instanceof DemoHttp) {
-      return {
-        status: error.status,
-        json: {
-          error: error.message,
-          ...(error.details?.length ? { errors: error.details } : {}),
-        },
-      };
-    }
+    const mapped = asDemoError(error);
+    if (mapped) return mapped;
     throw error;
   }
 }

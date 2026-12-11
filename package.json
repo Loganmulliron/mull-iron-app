@@ -6,5 +6,9 @@
     "start": "npm --prefix mobile start",
     "test": "npm --prefix server test",
     "typecheck": "npm --prefix server run typecheck && npm --prefix mobile run typecheck"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4",
+    "pdf-lib": "^1.17.1"
   }
 }

@@ -64,7 +64,7 @@ Priya Shah (`priya.shah@example.com`) and Luis Romero (`luis.romero@example.com`
 
 Field superintendent, project manager, safety coordinator, and admin get an Ask bar. `POST /api/assistant` sends the question to an OpenAI-compatible chat API with read-only tools (job hours, daily compliance, expiring certs, weather, nonconformances, near misses, shipping, inspections). The server only offers tools that role may call. Set `ASSISTANT_API_KEY`, optional `ASSISTANT_MODEL` (default `gpt-4o-mini`), and optional `ASSISTANT_BASE_URL` (default `https://api.openai.com/v1`). The key stays on the server. Questions are stored for an admin at `GET /api/assistant/log`.
 
-The browser demo has no key. It answers the sample questions from the demo data and shows "Demo answers — full AI assistant turns on at launch".
+The browser demo has no key. It answers the sample questions from the demo data and shows "Demo answers — full AI assistant turns on at launch". Eligible answers can be emailed to the signed-in person as a PDF or Excel file. See [docs/report-exports.md](docs/report-exports.md).
 
 ## Job hours
 

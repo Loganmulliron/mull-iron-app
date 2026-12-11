@@ -1,13 +1,28 @@
 import net from 'node:net';
 import tls from 'node:tls';
 
+export type EmailAttachment = {
+  filename: string;
+  contentType: string;
+  content: Buffer;
+};
+
 export type EmailMessage = {
   to: string[];
   cc: string[];
   subject: string;
   html: string;
   text: string;
+  attachments?: EmailAttachment[];
 };
+
+function files(message: EmailMessage): EmailAttachment[] {
+  return message.attachments ?? [];
+}
+
+function b64(file: EmailAttachment): string {
+  return Buffer.from(file.content).toString('base64');
+}
 
 export interface EmailSender {
   readonly provider: string;
@@ -33,7 +48,8 @@ export function createEmailSender(): EmailSender {
   return {
     provider: 'console',
     async send(message) {
-      console.log(`[email] ${message.subject} to ${message.to.join(', ')} cc ${message.cc.join(', ')}\n${message.text}`);
+      const attached = files(message).map((file) => `${file.filename} (${file.content.length} bytes)`).join(', ');
+      console.log(`[email] ${message.subject} to ${message.to.join(', ')} cc ${message.cc.join(', ')} files ${attached}\n${message.text}`);
     },
   };
 }
@@ -45,7 +61,15 @@ function resendSender(key: string): EmailSender {
       const response = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: fromAddress(), to: message.to, cc: message.cc, subject: message.subject, html: message.html, text: message.text }),
+        body: JSON.stringify({
+          from: fromAddress(),
+          to: message.to,
+          cc: message.cc,
+          subject: message.subject,
+          html: message.html,
+          text: message.text,
+          attachments: files(message).map((file) => ({ filename: file.filename, content: b64(file) })),
+        }),
       });
       if (!response.ok) throw new Error(`Resend returned ${response.status}`);
     },
@@ -67,6 +91,7 @@ function sendGridSender(key: string): EmailSender {
             { type: 'text/plain', value: message.text },
             { type: 'text/html', value: message.html },
           ],
+          attachments: files(message).map((file) => ({ content: b64(file), filename: file.filename, type: file.contentType, disposition: 'attachment' })),
         }),
       });
       if (!response.ok) throw new Error(`SendGrid returned ${response.status}`);
@@ -87,6 +112,12 @@ function graphSender(key: string): EmailSender {
             body: { contentType: 'HTML', content: message.html },
             toRecipients: message.to.map((address) => ({ emailAddress: { address } })),
             ccRecipients: message.cc.map((address) => ({ emailAddress: { address } })),
+            attachments: files(message).map((file) => ({
+              '@odata.type': '#microsoft.graph.fileAttachment',
+              name: file.filename,
+              contentType: file.contentType,
+              contentBytes: b64(file),
+            })),
           },
           saveToSentItems: false,
         }),
@@ -106,24 +137,37 @@ function smtpSender(): EmailSender {
       const pass = String(process.env.SMTP_PASSWORD ?? '');
       if (!host) throw new Error('SMTP_HOST is not set.');
       const secure = port === 465;
-      const boundary = 'mull-iron-mail';
+      const mix = 'mull-mix';
+      const alt = 'mull-alt';
       const body = [
         `From: ${fromAddress()}`,
         `To: ${message.to.join(', ')}`,
         message.cc.length ? `Cc: ${message.cc.join(', ')}` : '',
         `Subject: ${message.subject}`,
         'MIME-Version: 1.0',
-        `Content-Type: multipart/alternative; boundary=${boundary}`,
+        `Content-Type: multipart/mixed; boundary=${mix}`,
         '',
-        `--${boundary}`,
+        `--${mix}`,
+        `Content-Type: multipart/alternative; boundary=${alt}`,
+        '',
+        `--${alt}`,
         'Content-Type: text/plain; charset=UTF-8',
         '',
         message.text,
-        `--${boundary}`,
+        `--${alt}`,
         'Content-Type: text/html; charset=UTF-8',
         '',
         message.html,
-        `--${boundary}--`,
+        `--${alt}--`,
+        ...files(message).flatMap((file) => [
+          `--${mix}`,
+          `Content-Type: ${file.contentType}; name="${file.filename}"`,
+          `Content-Disposition: attachment; filename="${file.filename}"`,
+          'Content-Transfer-Encoding: base64',
+          '',
+          b64(file),
+        ]),
+        `--${mix}--`,
       ]
         .filter((line) => line !== '')
         .join('\r\n');
