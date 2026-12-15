@@ -16,6 +16,7 @@ import { canSeeJha, canSubmitJhaPhoto, readPhotoJha } from '../../../shared/jhaP
 import { defaultView, type ViewRole } from '../../../shared/roles';
 import type { Role } from '../../../shared/types';
 import { getActiveView } from './viewRole';
+import type { WorkMaxEmployee } from '../../../shared/workmax';
 
 export class FieldHttp extends Error {
   status: number;
@@ -35,6 +36,7 @@ export type FieldState = {
   jhas: Jha[];
   shipments: Shipment[];
   extraPeople?: ExtraPerson[];
+  workmaxEmployees?: WorkMaxEmployee[];
 };
 
 export function freshField(): Omit<FieldState, 'seq'> {
@@ -148,7 +150,10 @@ export function routeField(
     need(user.role, 'foreman', 'admin');
     const parsed = readTalkInput(body);
     if (!parsed.ok) throw new FieldHttp(400, parsed.error);
-    const allowed = new Set(db.crew.filter((row) => row.jobNumber === parsed.value.jobNumber).map((row) => row.userId));
+    const allowed = new Set([
+      ...db.crew.filter((row) => row.jobNumber === parsed.value.jobNumber).map((row) => row.userId),
+      ...(db.workmaxEmployees ?? []).map((row) => `wm:${row.workmaxId}`),
+    ]);
     if (!allowed.size) throw new FieldHttp(400, 'No one is assigned to this job yet.');
     const attendeeIds = parsed.value.attendeeIds.filter((id) => allowed.has(id));
     if (!attendeeIds.length) throw new FieldHttp(400, 'Mark people who are assigned to this job.');

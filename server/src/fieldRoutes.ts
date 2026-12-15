@@ -200,7 +200,8 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
     const parsed = readTalkInput(req.body);
     if (!parsed.ok) throw new HttpError(400, parsed.error);
     const assigned = await db.query('SELECT user_id FROM crew_assignments WHERE job_number = $1', [parsed.value.jobNumber]);
-    const allowed = new Set(assigned.map((row) => String(row.user_id)));
+    const workmaxPeople = await db.query('SELECT workmax_id FROM workmax_employees');
+    const allowed = new Set([...assigned.map((row) => String(row.user_id)), ...workmaxPeople.map((row) => `wm:${row.workmax_id}`)]);
     if (!allowed.size) throw new HttpError(400, 'No one is assigned to this job yet.');
     const attendeeIds = parsed.value.attendeeIds.filter((id) => allowed.has(id));
     if (!attendeeIds.length) throw new HttpError(400, 'Mark people who are assigned to this job.');

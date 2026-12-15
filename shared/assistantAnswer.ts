@@ -8,6 +8,7 @@ import { certLabel, daysUntil } from './compliance';
 import { byPerson, countableLines, jobSnapshot, usedHours } from './jobHours';
 import { holds, type ViewRole } from './roles';
 import { reportQueryFromQuestion, type ReportQuery } from './reports';
+import { canSeeInjury, canSeeTm, type WorkMaxInjury, type WorkMaxTimeEntry, type WorkMaxTmTicket } from './workmax';
 import { localISODate, mondayOf, shiftWeek } from './timesheet';
 
 export type AssistantLink = { label: string; href: string };
@@ -22,13 +23,42 @@ function addDays(iso: string, days: number): string {
 }
 
 /** Demo intent matcher. The hosted assistant uses the model instead. */
-export function answerDemoQuestion(question: string, userId: string, today = localISODate(new Date()), view?: ViewRole): AssistantAnswer {
+export function answerDemoQuestion(
+  question: string,
+  userId: string,
+  today = localISODate(new Date()),
+  view?: ViewRole,
+  workmax: { time?: WorkMaxTimeEntry[]; tm?: WorkMaxTmTicket[]; injuries?: WorkMaxInjury[] } = {},
+): AssistantAnswer {
   const user = SEED_USERS.find((item) => item.id === userId);
   const report = reportQueryFromQuestion(question, today);
   const text = question.toLowerCase();
-  const lines = countableLines(SEED_WEEKS);
+  const lines = [
+    ...countableLines(SEED_WEEKS),
+    ...(workmax.time ?? []).map((row) => ({
+      jobNumber: row.jobNumber,
+      workerName: row.employeeName,
+      workDate: row.workDate,
+      regularHours: row.regularHours,
+      overtimeHours: row.overtimeHours,
+      foremanId: '',
+    })),
+  ];
   const job = text.match(/26\d{4}/)?.[0];
   const mine = JOB_BUDGETS.filter((budget) => !user || user.role === 'admin' || user.fieldSuperintendent || budget.pmUserId === userId);
+
+  if (report?.kind === 'tm') {
+    if (view && !canSeeTm(view)) return { answer: 'T&M tickets are for the project manager, field superintendent, and admin.', links: [], report: null };
+    const tickets = (workmax.tm ?? []).filter((row) => !job || row.jobNumber === job);
+    const list = tickets.map((row) => `${row.ticketDate} job ${row.jobNumber}: ${row.description} (${row.hours} hours, ${row.status})`).join('; ') || 'none synced';
+    return { answer: `T&M tickets from WorkMax: ${list}.`, links: [{ label: 'Job hours', href: job ? `/hours/${job}` : '/hours' }], report };
+  }
+
+  if (report?.kind === 'injury') {
+    if (view && !canSeeInjury(view)) return { answer: 'Injury statements are for the safety coordinator, field superintendent, and admin.', links: [], report: null };
+    const list = (workmax.injuries ?? []).map((row) => `${row.occurredOn} job ${row.jobNumber}: ${row.summary}`).join('; ') || 'none synced';
+    return { answer: `Injury statements from WorkMax: ${list}.`, links: [{ label: 'Near misses', href: '/near-miss' }], report };
+  }
 
   if (job && /last week/.test(text)) {
     const start = shiftWeek(mondayOf(today), -1);

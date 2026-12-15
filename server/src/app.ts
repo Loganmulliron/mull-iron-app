@@ -23,6 +23,7 @@ import { mountHourAlertRoutes, runHourAlertCheck } from './hourAlerts';
 import { mountFieldRoutes } from './fieldRoutes';
 import { mountHoursRoutes } from './hoursRoutes';
 import { mountReportRoutes } from './reports';
+import { mountWorkmaxRoutes } from './workmaxRoutes';
 import { HttpError } from './http';
 import { seed } from './seed';
 
@@ -841,6 +842,7 @@ export function buildApp(db: Database) {
   mountHoursRoutes(app, db, { requireUser });
   mountAssistant(app, db, { requireUser });
   mountHourAlertRoutes(app, db, { requireUser });
+  mountWorkmaxRoutes(app, db, { requireUser });
 
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (error instanceof HttpError) {

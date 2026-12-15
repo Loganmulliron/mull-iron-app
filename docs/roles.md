@@ -9,9 +9,9 @@ Demo PIN for every sample person: `1111`. Password: `demo1234`.
 | Field | Marcus Hale | Safety, own timesheets, toolbox sign-off, JHA acknowledge and photo proof for their jobs, near miss, nonconformance, own certs, contacts. No job hours, budgets, or other people's data. |
 | Shop | Parker Singh | The field list, plus shipping loads. |
 | Foreman | Dana Okonkwo | Field items, the crew's timesheets, toolbox talks, daily reports, inspections, and job hours for Dana's jobs (used and remaining). No field/shop split editor. |
-| Field Superintendent | Morgan Blake | Every active job: hours allotted, used, and remaining, a date range, All jobs weather, daily compliance, tagged-out equipment, near misses, and Ask Mull Iron. |
-| Project Manager | Jordan Reyes | Assigned jobs (260149 and 260152): hours vs budget, custom range, edit hours allotted, nonconformances, shipping, daily reports, JHAs, and Ask Mull Iron. |
-| Safety Coordinator | Avery Chen | Expiring certs, near misses, inspections, JHAs, toolbox records, and Ask Mull Iron. |
+| Field Superintendent | Morgan Blake | Every active job: hours allotted, used, and remaining, a date range, All jobs weather, daily compliance, tagged-out equipment, near misses, WorkMax injury statements, T&M tickets, and Ask Mull Iron. |
+| Project Manager | Jordan Reyes | Assigned jobs (260149 and 260152): hours vs budget, custom range, edit hours allotted, nonconformances, shipping, daily reports, JHAs, T&M tickets, and Ask Mull Iron. |
+| Safety Coordinator | Avery Chen | Expiring certs, near misses, WorkMax injury statements, onboarding-incomplete flags, inspections, JHAs, toolbox records, and Ask Mull Iron. |
 | Office / Admin | Avery Chen | Everything, plus assigning roles. |
 
 Job 260155 is active and has no project manager, so it shows on the field superintendent and admin lists and not on Jordan's.
@@ -22,4 +22,6 @@ Hour alerts go to the assigned project manager and the field superintendent. Fie
 
 A photo or screenshot of a finished JHA can be submitted from the JHA screen. It is stored with source `photo` and counts as a completed JHA for that job and date. Field and foreman see proof for their jobs. A project manager sees assigned jobs. The field superintendent, safety coordinator, and admin see every job.
 
-Ask Mull Iron can email a PDF or Excel report only to the signed-in person's own address. A project manager's file includes only their jobs. The field superintendent can export every job, daily compliance, and weather. The safety coordinator can export expiring certifications. Field, shop, and foreman cannot export those reports. See [report-exports.md](report-exports.md).
+WorkMax time entries count toward job hours used, the 90% and 100% alerts, and whether a timesheet is in. T&M tickets on a job are read-only for the project manager, field superintendent, and admin. Injury statements sit next to near misses for the safety coordinator, field superintendent, and admin. Field, shop, and foreman never see them. The onboarding-incomplete flag is for the safety coordinator and admin. Office / Admin opens Integrations to sync or import a CSV. See [workmax-integration.md](workmax-integration.md).
+
+Ask Mull Iron can email a PDF or Excel report only to the signed-in person's own address. T&M and injury-statement exports follow the same role checks. A project manager's file includes only their jobs. The field superintendent can export every job, daily compliance, and weather. The safety coordinator can export expiring certifications. Field, shop, and foreman cannot export those reports. See [report-exports.md](report-exports.md).

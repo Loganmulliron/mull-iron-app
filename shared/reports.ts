@@ -1,7 +1,7 @@
 import type { ViewRole } from './roles';
 import { localISODate, mondayOf, round2, shiftWeek } from './timesheet';
 
-export type ReportKind = 'job-hours' | 'all-hours' | 'daily-compliance' | 'expiring-certs' | 'weather';
+export type ReportKind = 'job-hours' | 'all-hours' | 'daily-compliance' | 'expiring-certs' | 'weather' | 'tm' | 'injury';
 export type ReportFormat = 'pdf' | 'xlsx';
 
 export type ReportQuery = {
@@ -42,6 +42,8 @@ export function exportAllowed(view: ViewRole, kind: ReportKind): boolean {
   if (kind === 'job-hours' || kind === 'all-hours') return view === 'admin' || view === 'fieldSuperintendent' || view === 'projectManager';
   if (kind === 'daily-compliance' || kind === 'weather') return view === 'admin' || view === 'fieldSuperintendent';
   if (kind === 'expiring-certs') return view === 'admin' || view === 'safetyCoordinator';
+  if (kind === 'tm') return view === 'admin' || view === 'fieldSuperintendent' || view === 'projectManager';
+  if (kind === 'injury') return view === 'admin' || view === 'fieldSuperintendent' || view === 'safetyCoordinator';
   return false;
 }
 
@@ -84,6 +86,8 @@ export function reportQueryFromQuestion(question: string, today = localISODate(n
   if (/cert|cpr|expir/.test(text)) kind = 'expiring-certs';
   else if (/wind|weather/.test(text)) kind = 'weather';
   else if (/compliance/.test(text) || (/timesheet|foreman/.test(text) && /didn|missing|turn/.test(text))) kind = 'daily-compliance';
+  else if (/t\s*&\s*m|t and m|time and material/.test(text)) kind = 'tm';
+  else if (/injury statement/.test(text)) kind = 'injury';
   else if (/hour/.test(text) || (wantsMail && /report/.test(text))) kind = jobNumber ? 'job-hours' : 'all-hours';
   if (!kind) return null;
   return { kind, jobNumber, from, to, days, format };
@@ -107,6 +111,8 @@ export function composeReport(query: ReportQuery, input: {
   compliance: { name: string; timesheet: boolean; toolbox: boolean; daily: boolean; jha: boolean }[];
   certs: { person: string; label: string; expires: string; days: number }[];
   weather: { jobNumber: string; jobName: string; line: string }[];
+  tm?: { jobNumber: string; ticketDate: string; description: string; hours: number; status: string }[];
+  injuries?: { jobNumber: string; occurredOn: string; employeeName: string; summary: string }[];
 }): { ok: true; document: ReportDocument } | { ok: false; error: string } {
   if (!exportAllowed(input.view, query.kind)) return { ok: false, error: 'You do not have access to that report.' };
   const rangeLabel = query.from || query.to ? `${query.from ?? 'start'} to ${query.to ?? 'today'}` : 'All submitted and approved hours';
@@ -194,6 +200,36 @@ export function composeReport(query: ReportQuery, input: {
         columns: ['Person', 'Certification', 'Expires', 'Days'],
         rows: input.certs.map((row) => [row.person, row.label, row.expires, row.days]),
         numeric: [false, false, false, true],
+      },
+    };
+  }
+  if (query.kind === 'tm') {
+    const rows = (input.tm ?? []).filter((row) => !query.jobNumber || row.jobNumber === query.jobNumber);
+    return {
+      ok: true,
+      document: {
+        ...base,
+        title: query.jobNumber ? `T&M · job ${query.jobNumber}` : 'T&M tickets',
+        filenameBase: query.jobNumber ? `tm-${query.jobNumber}` : 'tm-tickets',
+        kpis: [{ label: 'Tickets', value: String(rows.length) }, { label: 'Hours', value: String(rows.reduce((sum, row) => sum + row.hours, 0)) }],
+        columns: ['Job', 'Date', 'Description', 'Hours', 'Status'],
+        rows: rows.map((row) => [row.jobNumber, row.ticketDate, row.description, row.hours, row.status]),
+        numeric: [false, false, false, true, false],
+      },
+    };
+  }
+  if (query.kind === 'injury') {
+    const rows = input.injuries ?? [];
+    return {
+      ok: true,
+      document: {
+        ...base,
+        title: 'Injury statements',
+        filenameBase: 'injury-statements',
+        kpis: [{ label: 'Statements', value: String(rows.length) }],
+        columns: ['Job', 'Date', 'Employee', 'Summary'],
+        rows: rows.map((row) => [row.jobNumber, row.occurredOn, row.employeeName, row.summary]),
+        numeric: [false, false, false, false],
       },
     };
   }

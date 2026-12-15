@@ -1,7 +1,7 @@
 import { SITE_PLANS } from '../../content/sitePlans';
 import { certLabel, daysUntil, expiringCerts, type Certification } from '../../shared/compliance';
 import { byPerson, jobSnapshot } from '../../shared/jobHours';
-import { composeReport, deliveryAddress, reportMessage, type HoursJob, type ReportQuery } from '../../shared/reports';
+import { composeReport, deliveryAddress, exportAllowed, reportMessage, type HoursJob, type ReportQuery } from '../../shared/reports';
 import type { ViewRole } from '../../shared/roles';
 import { localISODate } from '../../shared/timesheet';
 import { meteoUrl, parseForecast } from '../../shared/weather';
@@ -47,9 +47,12 @@ export async function exportReport(db: Database, user: User, view: ViewRole, bod
   const dailyRows = dailies.map((row) => JSON.parse(String(row.payload)) as { foremanId: string; reportDate: string });
   const jhaRows = await db.query(`SELECT job_number, jha_date FROM jhas`);
   const crewRows = await db.query(`SELECT job_number, user_id FROM crew_assignments`);
+  const workmaxDay = await db.query(`SELECT job_number FROM workmax_time WHERE work_date = $1`, [date]);
   const compliance = foremen.map((foreman) => ({
     name: String(foreman.name),
-    timesheet: dayLines.some((row) => String(row.foreman_id) === String(foreman.id) && (row.status === 'submitted' || row.status === 'approved')),
+    timesheet:
+      dayLines.some((row) => String(row.foreman_id) === String(foreman.id) && (row.status === 'submitted' || row.status === 'approved')) ||
+      workmaxDay.some((row) => crewRows.some((crew) => String(crew.user_id) === String(foreman.id) && String(crew.job_number) === String(row.job_number))),
     toolbox: talks.some((row) => String(row.created_by_id) === String(foreman.id)),
     daily: dailyRows.some((row) => row.foremanId === String(foreman.id) && row.reportDate === date),
     jha: jhaRows.some((row) => String(row.jha_date) === date && crewRows.some((crew) => String(crew.user_id) === String(foreman.id) && String(crew.job_number) === String(row.job_number))),
@@ -77,6 +80,8 @@ export async function exportReport(db: Database, user: User, view: ViewRole, bod
       }
     }
   }
+  const tmRows = query.kind === 'tm' ? await db.query(`SELECT * FROM workmax_tm`) : [];
+  const injuryRows = query.kind === 'injury' ? await db.query(`SELECT * FROM workmax_injuries`) : [];
   const composed = composeReport(query, {
     view,
     userId: user.id,
@@ -88,6 +93,19 @@ export async function exportReport(db: Database, user: User, view: ViewRole, bod
     compliance,
     certs,
     weather,
+    tm: tmRows.map((row) => ({
+      jobNumber: String(row.job_number),
+      ticketDate: String(row.ticket_date),
+      description: String(row.description),
+      hours: Number(row.hours),
+      status: String(row.status),
+    })),
+    injuries: injuryRows.map((row) => ({
+      jobNumber: String(row.job_number),
+      occurredOn: String(row.occurred_on),
+      employeeName: String(row.employee_name),
+      summary: String(row.summary),
+    })),
   });
   if (!composed.ok) throw new HttpError(403, composed.error);
   const file = renderReport(composed.document, format);

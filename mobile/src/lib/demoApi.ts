@@ -9,6 +9,7 @@ import { answerDemoQuestion } from '../../../shared/assistantAnswer';
 import { demoReport } from '../../../shared/demoReport';
 import { deliveryAddress, reportMessage, type ReportQuery } from '../../../shared/reports';
 import { renderReport } from '../../../server/src/reportFiles';
+import { canSeeInjury, canSeeOnboarding, canSeeTm, DemoWorkMaxAdapter, mergeById, parseWorkMaxCsv } from '../../../shared/workmax';
 import { byPerson, byWeek, countableLines, jobSnapshot, pacePerWeek, type JobBudget } from '../../../shared/jobHours';
 import { VIEW_ROLES, canEditHoursBudget, canSeeJobHours, canUseAssistant, defaultView, holds, seesEveryJob, seesHourSplit, type ViewRole } from '../../../shared/roles';
 import { hydrateFlags, permissionFlags, routeReport } from './reportDemo';
@@ -67,6 +68,11 @@ type DemoDb = {
   alertEnabled?: boolean;
   alertThresholds?: number[];
   alertCc?: string[];
+  workmaxTime?: import('../../../shared/workmax').WorkMaxTimeEntry[];
+  workmaxTm?: import('../../../shared/workmax').WorkMaxTmTicket[];
+  workmaxInjuries?: import('../../../shared/workmax').WorkMaxInjury[];
+  workmaxEmployees?: import('../../../shared/workmax').WorkMaxEmployee[];
+  workmaxSyncedAt?: string | null;
   seq: number;
   sites: JobSite[];
   contacts: Contact[];
@@ -445,7 +451,16 @@ function budgetList(db: DemoDb): JobBudget[] {
 }
 
 function hourLines(db: DemoDb) {
-  return countableLines(db.weeks.map((week) => ({ status: week.status, foremanId: week.foremanId, lines: week.lines })));
+  const timesheets = countableLines(db.weeks.map((week) => ({ status: week.status, foremanId: week.foremanId, lines: week.lines })));
+  const synced = (db.workmaxTime ?? []).map((row) => ({
+    jobNumber: row.jobNumber,
+    workerName: row.employeeName,
+    workDate: row.workDate,
+    regularHours: row.regularHours,
+    overtimeHours: row.overtimeHours,
+    foremanId: '',
+  }));
+  return [...timesheets, ...synced];
 }
 
 function visibleBudgets(user: User, view: ViewRole, db: DemoDb): JobBudget[] {
@@ -554,7 +569,7 @@ function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: R
       days: body.days != null ? Number(body.days) : 60,
     };
     return (async () => {
-      const built = demoReport(query, user.id, view);
+      const built = demoReport(query, user.id, view, [], { time: db.workmaxTime, tm: db.workmaxTm, injuries: db.workmaxInjuries });
       if (!built.ok) throw new DemoHttp(403, built.error);
       const file = renderReport(built.document, query.format ?? 'pdf');
       const sentTo = deliveryAddress(user.email);
@@ -579,7 +594,11 @@ function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: R
     if (!canUseAssistant(view)) throw new DemoHttp(403, 'You do not have access to Ask Mull Iron.');
     const question = String(body.question ?? '').trim();
     if (question.length < 2) throw new DemoHttp(400, 'Ask a question.');
-    const result = answerDemoQuestion(question, user.id, localISODate(new Date()), view);
+    const result = answerDemoQuestion(question, user.id, localISODate(new Date()), view, {
+      time: db.workmaxTime,
+      tm: db.workmaxTm,
+      injuries: db.workmaxInjuries,
+    });
     return json(200, { ...result, demo: true, note: 'Demo answers — full AI assistant turns on at launch' });
   }
   if (method === 'GET' && path === '/api/assistant/log') {
@@ -626,9 +645,81 @@ function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: R
   throw new DemoHttp(404, 'Not found.');
 }
 
+function ensureWorkmax(db: DemoDb) {
+  db.workmaxTime = db.workmaxTime ?? [];
+  db.workmaxTm = db.workmaxTm ?? [];
+  db.workmaxInjuries = db.workmaxInjuries ?? [];
+  db.workmaxEmployees = db.workmaxEmployees ?? [];
+}
+
+function applyPull(db: DemoDb, pull: Awaited<ReturnType<DemoWorkMaxAdapter['pull']>>) {
+  ensureWorkmax(db);
+  db.workmaxTime = mergeById(db.workmaxTime ?? [], pull.timeEntries);
+  db.workmaxTm = mergeById(db.workmaxTm ?? [], pull.tmTickets);
+  db.workmaxInjuries = mergeById(db.workmaxInjuries ?? [], pull.injuries);
+  db.workmaxEmployees = mergeById(db.workmaxEmployees ?? [], pull.employees);
+  db.workmaxSyncedAt = new Date().toISOString();
+}
+
+function routeWorkmax(db: DemoDb, method: string, path: string, url: URL, body: Record<string, unknown>, token?: string | null): DemoResult {
+  const user = requireUser(token);
+  const view = activeView(user);
+  ensureWorkmax(db);
+  if (method === 'GET' && path === '/api/integrations/workmax/status') {
+    if (user.role !== 'admin' || view !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
+    return json(200, {
+      connected: false,
+      adapter: 'demo',
+      lastSync: db.workmaxSyncedAt ?? null,
+      counts: { time: db.workmaxTime?.length ?? 0, tm: db.workmaxTm?.length ?? 0, injuries: db.workmaxInjuries?.length ?? 0, employees: db.workmaxEmployees?.length ?? 0 },
+    });
+  }
+  if (method === 'POST' && path === '/api/integrations/workmax/sync') {
+    if (user.role !== 'admin' || view !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
+    return json(200, { pending: true });
+  }
+  if (method === 'POST' && path === '/api/integrations/workmax/import') {
+    if (user.role !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
+    const kind = String(body.kind ?? 'time') as 'time' | 'tm' | 'injury' | 'employee';
+    applyPull(db, parseWorkMaxCsv(kind, String(body.csv ?? '')));
+    return json(200, { ok: true, lastSync: db.workmaxSyncedAt });
+  }
+  if (method === 'GET' && path === '/api/integrations/workmax/tm') {
+    if (!canSeeTm(view)) throw new DemoHttp(403, 'You do not have access to that.');
+    const job = url.searchParams.get('job') ?? '';
+    return json(200, { tickets: (db.workmaxTm ?? []).filter((row) => !job || row.jobNumber === job) });
+  }
+  if (method === 'GET' && path === '/api/integrations/workmax/injuries') {
+    if (!canSeeInjury(view)) throw new DemoHttp(403, 'You do not have access to that.');
+    return json(200, { injuries: db.workmaxInjuries ?? [] });
+  }
+  if (method === 'GET' && path === '/api/integrations/workmax/employees') {
+    const show = canSeeOnboarding(view);
+    return json(200, {
+      employees: (db.workmaxEmployees ?? []).map((row) => ({
+        ...row,
+        email: show ? row.email : '',
+        onboardingStatus: show ? row.onboardingStatus : null,
+      })),
+    });
+  }
+  throw new DemoHttp(404, 'Not found.');
+}
+
 function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): DemoResult | Promise<DemoResult> {
   const path = url.pathname;
   const body = (options.body ?? {}) as Record<string, unknown>;
+  if (path.startsWith('/api/integrations/workmax')) {
+    if (method === 'POST' && path === '/api/integrations/workmax/sync') {
+      const user = requireUser(options.token);
+      if (user.role !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
+      return (async () => {
+        applyPull(db, await new DemoWorkMaxAdapter().pull());
+        return json(200, { lastSync: db.workmaxSyncedAt, source: 'workmax' });
+      })();
+    }
+    return routeWorkmax(db, method, path, url, body, options.token);
+  }
 
   if (method === 'POST' && path === '/api/auth/role-directory') {
     if (String(body.code ?? '') !== '1717') throw new DemoHttp(401, 'That access code is not right.');

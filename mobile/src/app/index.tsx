@@ -96,6 +96,7 @@ function tilesFor(view: ViewRole): { title: string; items: Tile[] }[] {
         { title: 'Job hours', body: 'Every job', href: '/hours', testID: 'tile-hours', icon: 'bar-chart-outline' },
         { title: 'People and roles', body: 'Assign roles. A tile never grants one.', href: '/certifications', testID: 'tile-certifications', icon: 'person-outline' },
         { title: 'Operations', body: 'Hour alerts, wind, digest', href: '/settings', testID: 'tile-settings', icon: 'options-outline' },
+        { title: 'Integrations', body: 'WorkMax sync', href: '/integrations', testID: 'tile-integrations', icon: 'swap-horizontal-outline' },
         { title: 'Timesheets', body: 'Review the week', href: '/timesheets', testID: 'tile-timesheets', icon: 'time-outline' },
         { title: 'All jobs weather', body: 'Morning digest', href: '/weather', testID: 'tile-weather', icon: 'cloud-outline' },
         { title: 'Daily reports', body: 'Foreman logs', href: '/daily', testID: 'tile-daily', icon: 'clipboard-outline' },

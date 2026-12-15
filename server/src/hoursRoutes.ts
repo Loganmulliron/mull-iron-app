@@ -48,12 +48,23 @@ export async function loadHoursContext(db: Database): Promise<HoursContext> {
     });
     grouped.set(key, list);
   }
+  const workmax = await db.query(`SELECT employee_name, job_number, work_date, regular_hours, overtime_hours FROM workmax_time`);
   const countable = countableLines(
     [...grouped.entries()].map(([key, groupLines]) => {
       const [foremanId, status] = key.split('|');
       return { foremanId, status, lines: groupLines };
     }),
   );
+  for (const row of workmax) {
+    countable.push({
+      jobNumber: String(row.job_number),
+      workerName: String(row.employee_name),
+      workDate: String(row.work_date),
+      regularHours: Number(row.regular_hours),
+      overtimeHours: Number(row.overtime_hours),
+      foremanId: '',
+    });
+  }
   return {
     budgets: budgets.map((row) => ({
       jobNumber: String(row.job_number),

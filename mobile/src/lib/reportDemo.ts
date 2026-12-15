@@ -265,7 +265,9 @@ export function routeReport(db: Store, method: string, url: URL, body: Record<st
       foremanId: foreman.id,
       foremanName: foreman.name,
       date,
-      timesheet: false,
+      timesheet: ((db as Store & { workmaxTime?: { jobNumber: string; workDate: string }[] }).workmaxTime ?? []).some(
+        (row) => row.workDate === date && (db.crew ?? []).some((crew) => crew.userId === foreman.id && crew.jobNumber === row.jobNumber),
+      ),
       toolboxTalk: (db.talks ?? []).some((talk) => talk.talkDate === date && talk.createdById === foreman.id),
       dailyReport: bag(db, 'dailyReports', SEED_DAILY).some((report) => report.reportDate === date && report.foremanId === foreman.id),
       jha: (db.jhas ?? []).some((jha) => jha.jhaDate === date && (db.crew ?? []).some((row) => row.userId === foreman.id && row.jobNumber === jha.jobNumber)),

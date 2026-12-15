@@ -259,6 +259,12 @@ export function mountReportRoutes(app: Express, db: Database, auth: Auth) {
     const dailies = (await rows(db, 'daily')).map((row) => read<DailyReport>(row));
     const jhas = await db.query('SELECT job_number, jha_date, source, acknowledgements_json FROM jhas');
     const crew = await db.query('SELECT job_number, user_id FROM crew_assignments');
+    const workmax = await db.query(`SELECT job_number, work_date FROM workmax_time`);
+    const submitted = await db.query(
+      `SELECT w.foreman_id FROM timesheet_weeks w JOIN timesheet_lines l ON l.week_id = w.id
+       WHERE l.work_date = $1 AND w.status IN ('submitted', 'approved')`,
+      [date],
+    );
     const result = foremen.map((foreman) => {
       const jobs = crew.filter((row) => String(row.user_id) === String(foreman.id)).map((row) => String(row.job_number));
       return {
@@ -267,6 +273,7 @@ export function mountReportRoutes(app: Express, db: Database, auth: Auth) {
         date,
         toolboxTalk: talks.some((row) => String(row.created_by_id) === String(foreman.id) && String(row.talk_date) === date),
         dailyReport: dailies.some((report) => report.foremanId === String(foreman.id) && report.reportDate === date),
+        timesheet: submitted.some((row) => String(row.foreman_id) === String(foreman.id)) || workmax.some((row) => String(row.work_date) === date && jobs.includes(String(row.job_number))),
         jha: jhas.some((row) => String(row.jha_date) === date && jobs.includes(String(row.job_number))),
         openJhaAcks: jhas.filter((row) => {
           const acks = JSON.parse(String(row.acknowledgements_json ?? '[]')) as unknown[];

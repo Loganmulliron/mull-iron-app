@@ -48,9 +48,16 @@ export default function ToolboxScreen() {
         if (cancelled) return;
         const ids = crew.assignments.map((row) => row.userId);
         const idSet = new Set(ids);
-        setDirectory(crew.people);
+        const synced = await api<{ employees: { workmaxId: string; name: string; onboardingStatus: 'complete' | 'incomplete' | null }[] }>(
+          '/api/integrations/workmax/employees',
+          { token },
+        ).catch(() => ({ employees: [] }));
+        const fromWorkmax = synced.employees
+          .filter((person) => !crew.people.some((known) => known.name === person.name))
+          .map((person) => ({ id: `wm:${person.workmaxId}`, name: person.name, trade: person.onboardingStatus === 'incomplete' ? 'Onboarding incomplete' : 'WorkMax' }));
+        setDirectory([...crew.people, ...fromWorkmax]);
         setAssignedIds(ids);
-        setPeople(crew.people.filter((person) => idSet.has(person.id)));
+        setPeople([...crew.people.filter((person) => idSet.has(person.id)), ...fromWorkmax]);
         setTalks(history.talks);
         setPicked([]);
         setAdding(false);

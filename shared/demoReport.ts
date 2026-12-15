@@ -6,13 +6,30 @@ import { SEED_WEEKS } from '../content/timesheetSeed';
 import { certLabel, daysUntil } from './compliance';
 import { byPerson, countableLines, jobSnapshot, usedHours } from './jobHours';
 import { composeReport, type HoursJob, type ReportQuery } from './reports';
+import type { WorkMaxInjury, WorkMaxTimeEntry, WorkMaxTmTicket } from './workmax';
 import type { ViewRole } from './roles';
 import { localISODate } from './timesheet';
 
-export function demoReport(query: ReportQuery, userId: string, view: ViewRole, weather: { jobNumber: string; jobName: string; line: string }[] = []) {
+export function demoReport(
+  query: ReportQuery,
+  userId: string,
+  view: ViewRole,
+  weather: { jobNumber: string; jobName: string; line: string }[] = [],
+  workmax: { time?: WorkMaxTimeEntry[]; tm?: WorkMaxTmTicket[]; injuries?: WorkMaxInjury[] } = {},
+) {
   const user = SEED_USERS.find((item) => item.id === userId);
   const today = localISODate(new Date());
-  const lines = countableLines(SEED_WEEKS);
+  const lines = [
+    ...countableLines(SEED_WEEKS),
+    ...(workmax.time ?? []).map((row) => ({
+      jobNumber: row.jobNumber,
+      workerName: row.employeeName,
+      workDate: row.workDate,
+      regularHours: row.regularHours,
+      overtimeHours: row.overtimeHours,
+      foremanId: '',
+    })),
+  ];
   const jobs: HoursJob[] = JOB_BUDGETS.map((budget) => {
     const snap = jobSnapshot(budget, lines, query.from, query.to);
     return { ...snap, pmUserId: budget.pmUserId };
@@ -47,6 +64,8 @@ export function demoReport(query: ReportQuery, userId: string, view: ViewRole, w
     compliance,
     certs,
     weather: weather.length ? weather : jobs.map((job) => ({ jobNumber: job.jobNumber, jobName: job.jobName, line: 'Live speeds are on All jobs weather. Caution 20 mph, stop 30 mph.' })),
+    tm: workmax.tm ?? [],
+    injuries: workmax.injuries ?? [],
   });
 }
 

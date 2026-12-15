@@ -167,6 +167,50 @@ CREATE TABLE IF NOT EXISTS notifications (
   sent_to TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS workmax_time (
+  workmax_id TEXT PRIMARY KEY,
+  employee_name TEXT NOT NULL,
+  job_number TEXT NOT NULL,
+  cost_code TEXT NOT NULL DEFAULT '',
+  work_date TEXT NOT NULL,
+  regular_hours DOUBLE PRECISION NOT NULL,
+  overtime_hours DOUBLE PRECISION NOT NULL,
+  source TEXT NOT NULL DEFAULT 'workmax'
+);
+
+CREATE TABLE IF NOT EXISTS workmax_tm (
+  workmax_id TEXT PRIMARY KEY,
+  job_number TEXT NOT NULL,
+  ticket_date TEXT NOT NULL,
+  description TEXT NOT NULL,
+  hours DOUBLE PRECISION NOT NULL,
+  status TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'workmax'
+);
+
+CREATE TABLE IF NOT EXISTS workmax_injuries (
+  workmax_id TEXT PRIMARY KEY,
+  job_number TEXT NOT NULL,
+  occurred_on TEXT NOT NULL,
+  employee_name TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'workmax'
+);
+
+CREATE TABLE IF NOT EXISTS workmax_employees (
+  workmax_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL DEFAULT '',
+  onboarding_status TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'workmax'
+);
+
+CREATE TABLE IF NOT EXISTS workmax_sync (
+  id TEXT PRIMARY KEY,
+  synced_at TEXT NOT NULL,
+  counts_json TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS assistant_log (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,

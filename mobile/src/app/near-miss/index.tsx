@@ -8,10 +8,11 @@ import { pickPhoto } from '@/lib/photo';
 import { usePlans } from '@/lib/plans';
 import { theme } from '@/lib/theme';
 import { isSafetyCoordinator, type NearMiss } from '../../../../shared/compliance';
+import { canSeeInjury, type WorkMaxInjury } from '../../../../shared/workmax';
 
 export default function NearMissScreen() {
   const router = useRouter();
-  const { ready, user, token } = useAuth();
+  const { ready, user, token, view } = useAuth();
   if (!ready) return <View style={{ flex: 1, backgroundColor: theme.bg }} />;
   if (!user || !token) {
     return (
@@ -23,10 +24,10 @@ export default function NearMissScreen() {
       </View>
     );
   }
-  return <Form token={token} canRead={isSafetyCoordinator(user)} />;
+  return <Form token={token} canRead={isSafetyCoordinator(user) && (view === 'admin' || view === 'safetyCoordinator')} canSeeInjuries={canSeeInjury(view ?? '')} />;
 }
 
-function Form({ token, canRead }: { token: string; canRead: boolean }) {
+function Form({ token, canRead, canSeeInjuries }: { token: string; canRead: boolean; canSeeInjuries: boolean }) {
   const { plans } = usePlans();
   const jobs = plans.filter((plan) => plan.kind === 'job' || plan.kind === 'shop');
   const [jobNumber, setJobNumber] = useState(jobs[0]?.jobNumber ?? '');
@@ -37,6 +38,7 @@ function Form({ token, canRead }: { token: string; canRead: boolean }) {
   const [items, setItems] = useState<NearMiss[]>([]);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [injuries, setInjuries] = useState<WorkMaxInjury[]>([]);
 
   useEffect(() => {
     if (!canRead) return;
@@ -44,6 +46,13 @@ function Form({ token, canRead }: { token: string; canRead: boolean }) {
       .then((data) => setItems(data.nearMisses))
       .catch((err) => setError(errorText(err)));
   }, [token, canRead]);
+
+  useEffect(() => {
+    if (!canSeeInjuries) return;
+    void api<{ injuries: WorkMaxInjury[] }>('/api/integrations/workmax/injuries', { token })
+      .then((data) => setInjuries(data.injuries))
+      .catch(() => setInjuries([]));
+  }, [token, canSeeInjuries]);
 
   async function save() {
     const job = jobs.find((item) => item.jobNumber === jobNumber);
@@ -86,6 +95,19 @@ function Form({ token, canRead }: { token: string; canRead: boolean }) {
         {photo ? <Image source={{ uri: photo }} style={{ width: '100%', height: 140, borderRadius: 12 }} /> : null}
         <Button testID="nm-save" label="Save near miss" onPress={() => void save()} />
         {message ? <Text style={{ color: theme.green, fontWeight: '700' }}>{message}</Text> : null}
+        {canSeeInjuries ? (
+          <>
+            <Text testID="injury-list" style={{ fontSize: 20, fontWeight: '800' }}>Injury statements</Text>
+            {injuries.map((item) => (
+              <View key={item.workmaxId} style={{ backgroundColor: theme.white, borderRadius: 12, borderWidth: 1, borderColor: theme.line, padding: 12, gap: 4 }}>
+                <Text style={{ fontWeight: '800' }}>Job {item.jobNumber} · {item.occurredOn}</Text>
+                <Text>{item.summary}</Text>
+                <Text style={{ color: theme.muted }}>{item.employeeName} · WorkMax</Text>
+              </View>
+            ))}
+            {!injuries.length ? <Text style={{ color: theme.muted }}>No injury statements synced from WorkMax.</Text> : null}
+          </>
+        ) : null}
         {canRead ? (
           <>
             <Text testID="nm-list" style={{ fontSize: 20, fontWeight: '800' }}>Reports</Text>

@@ -11,6 +11,7 @@ import type { Inspection } from '../../../../shared/compliance';
 import type { Jha, Shipment, ToolboxTalk } from '../../../../shared/fieldOps';
 import { loadForecast } from '@/lib/weather';
 import type { JobForecast } from '../../../../shared/weather';
+import { canSeeTm, type WorkMaxTmTicket } from '../../../../shared/workmax';
 
 type Person = { id: string; name: string; role: string };
 
@@ -18,7 +19,7 @@ export default function JobScreen() {
   const params = useLocalSearchParams<{ job: string }>();
   const jobNumber = Array.isArray(params.job) ? params.job[0] : params.job;
   const router = useRouter();
-  const { ready, user, token } = useAuth();
+  const { ready, user, token, view } = useAuth();
   const { plans } = usePlans();
   const plan = plans.find((item) => item.jobNumber === jobNumber);
   const [people, setPeople] = useState<Person[]>([]);
@@ -31,6 +32,7 @@ export default function JobScreen() {
   const [forecast, setForecast] = useState<JobForecast | null>(null);
   const [weatherNote, setWeatherNote] = useState('');
   const [error, setError] = useState('');
+  const [tickets, setTickets] = useState<WorkMaxTmTicket[]>([]);
 
   useEffect(() => {
     if (!token || !jobNumber) return;
@@ -61,6 +63,21 @@ export default function JobScreen() {
       cancelled = true;
     };
   }, [token, jobNumber]);
+
+  useEffect(() => {
+    if (!token || !jobNumber || !canSeeTm(view ?? '')) return;
+    let cancelled = false;
+    void api<{ tickets: WorkMaxTmTicket[] }>(`/api/integrations/workmax/tm?job=${jobNumber}`, { token })
+      .then((data) => {
+        if (!cancelled) setTickets(data.tickets);
+      })
+      .catch(() => {
+        if (!cancelled) setTickets([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, jobNumber, view]);
 
   useEffect(() => {
     if (!plan?.latitude || !plan.longitude || !jobNumber) return;
@@ -173,6 +190,16 @@ export default function JobScreen() {
           {!jhas.length ? <Text style={{ color: theme.muted }}>None yet.</Text> : null}
           <Button label="Open JHAs" tone="outline" onPress={() => router.push('/jha')} />
         </Section>
+        {canSeeTm(view ?? '') ? (
+          <Section title="T&M tickets">
+            {tickets.map((ticket) => (
+              <Text key={ticket.workmaxId} testID={`tm-${ticket.workmaxId}`}>
+                {ticket.ticketDate} · {ticket.description} · {ticket.hours} hours · {ticket.status}
+              </Text>
+            ))}
+            {!tickets.length ? <Text style={{ color: theme.muted }}>No WorkMax T&M tickets on this job.</Text> : null}
+          </Section>
+        ) : null}
         <Section title="Loads">
           {loads.map((load) => (
             <Text key={load.id}>{load.loadNumber} · {load.pieces} · {load.status}</Text>

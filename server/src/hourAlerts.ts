@@ -59,6 +59,16 @@ export async function runHourAlertCheck(db: Database) {
     grouped.set(key, list);
   }
   const lines = countableLines([...grouped.entries()].map(([key, group]) => ({ foremanId: key.split('|')[0], status: key.split('|')[1], lines: group })));
+  const workmax = await db.query(`SELECT job_number, employee_name, work_date, regular_hours, overtime_hours FROM workmax_time`);
+  for (const row of workmax) {
+    lines.push({
+      jobNumber: String(row.job_number),
+      workerName: String(row.employee_name),
+      workDate: String(row.work_date),
+      regularHours: Number(row.regular_hours),
+      overtimeHours: Number(row.overtime_hours),
+    });
+  }
   const jobs: JobCheck[] = budgets.map((row) => {
     const jobNumber = String(row.job_number);
     return {

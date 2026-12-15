@@ -7,6 +7,7 @@ import { useAuth } from '@/lib/auth';
 import { localISODate } from '@/lib/domain';
 import { pickPhoto } from '@/lib/photo';
 import { theme, type as font } from '@/lib/theme';
+import { canSeeOnboarding } from '../../../../shared/workmax';
 import {
   CERT_TYPES,
   certLabel,
@@ -29,7 +30,7 @@ type Person = {
 
 export default function CertificationsScreen() {
   const router = useRouter();
-  const { ready, user, token } = useAuth();
+  const { ready, user, token, view } = useAuth();
   if (!ready) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -47,10 +48,10 @@ export default function CertificationsScreen() {
       </View>
     );
   }
-  return <Book token={token} userId={user.id} coordinator={isSafetyCoordinator(user)} admin={user.role === 'admin'} />;
+  return <Book token={token} userId={user.id} coordinator={isSafetyCoordinator(user) && (view === 'admin' || view === 'safetyCoordinator')} admin={user.role === 'admin' && view === 'admin'} showOnboarding={canSeeOnboarding(view ?? '')} />;
 }
 
-function Book({ token, userId, coordinator, admin }: { token: string; userId: string; coordinator: boolean; admin: boolean }) {
+function Book({ token, userId, coordinator, admin, showOnboarding }: { token: string; userId: string; coordinator: boolean; admin: boolean; showOnboarding: boolean }) {
   const today = localISODate(new Date());
   const [certs, setCerts] = useState<Certification[]>([]);
   const [windowDays, setWindowDays] = useState(30);
@@ -63,6 +64,7 @@ function Book({ token, userId, coordinator, admin }: { token: string; userId: st
   const [photo, setPhoto] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [onboarding, setOnboarding] = useState<{ workmaxId: string; name: string; onboardingStatus: string | null }[]>([]);
 
   async function reload() {
     const data = await api<{ certifications: Certification[] }>('/api/certifications', { token });
@@ -71,6 +73,10 @@ function Book({ token, userId, coordinator, admin }: { token: string; userId: st
       const directory = await api<{ people: Person[] }>('/api/people', { token });
       setPeople(directory.people);
       setPersonId((current) => current || directory.people[0]?.id || '');
+    }
+    if (showOnboarding) {
+      const synced = await api<{ employees: { workmaxId: string; name: string; onboardingStatus: string | null }[] }>('/api/integrations/workmax/employees', { token });
+      setOnboarding(synced.employees.filter((person) => person.onboardingStatus === 'incomplete'));
     }
   }
 
@@ -137,6 +143,15 @@ function Book({ token, userId, coordinator, admin }: { token: string; userId: st
       <TopBar title="Certifications" subtitle={coordinator ? 'Safety coordinator' : 'Your cards'} />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 48 }}>
         <ErrorText text={error} />
+        {showOnboarding ? (
+          <View testID="onboarding-flag">
+            <Text style={{ fontSize: 22, fontWeight: '800', color: theme.ink }}>Onboarding</Text>
+            {onboarding.map((person) => (
+              <Text key={person.workmaxId} style={{ color: theme.red, fontWeight: '700' }}>{person.name} · onboarding incomplete</Text>
+            ))}
+            {!onboarding.length ? <Text style={{ color: theme.muted }}>No incomplete WorkMax onboarding.</Text> : null}
+          </View>
+        ) : null}
         {coordinator ? (
           <>
             <Text testID="expiring-title" style={{ fontSize: 22, fontWeight: '800', color: theme.ink }}>

@@ -3,6 +3,7 @@ import type { Express, Request } from 'express';
 import { SITE_PLANS } from '../../content/sitePlans';
 import { expiringCerts, groupByPerson, isSafetyCoordinator, type Certification } from '../../shared/compliance';
 import { canUseAssistant, holds, type ViewRole } from '../../shared/roles';
+import { canSeeInjury, canSeeTm } from '../../shared/workmax';
 import { meteoUrl, parseForecast } from '../../shared/weather';
 import type { User } from '../../shared/types';
 import type { Database } from './db';
@@ -62,9 +63,13 @@ export function assistantTools(db: Database): Tool[] {
         );
         const talks = await db.query(`SELECT created_by_id FROM toolbox_talks WHERE talk_date = $1`, [date]);
         const dailies = (await readJson(db, 'daily')) as { foremanId: string; reportDate: string }[];
+        const crew = await db.query(`SELECT job_number, user_id FROM crew_assignments`);
+        const workmax = await db.query(`SELECT job_number FROM workmax_time WHERE work_date = $1`, [date]);
         return foremen.map((foreman) => ({
           name: String(foreman.name),
-          timesheet: lines.some((row) => String(row.foreman_id) === String(foreman.id) && (row.status === 'submitted' || row.status === 'approved')),
+          timesheet:
+            lines.some((row) => String(row.foreman_id) === String(foreman.id) && (row.status === 'submitted' || row.status === 'approved')) ||
+            workmax.some((row) => crew.some((assignment) => String(assignment.user_id) === String(foreman.id) && String(assignment.job_number) === String(row.job_number))),
           toolboxTalk: talks.some((row) => String(row.created_by_id) === String(foreman.id)),
           dailyReport: dailies.some((row) => row.foremanId === String(foreman.id) && row.reportDate === date),
         }));
@@ -101,6 +106,27 @@ export function assistantTools(db: Database): Tool[] {
           forecasts.push({ jobNumber: plan.jobNumber, jobName: plan.name, level: todayCast.level, sustainedMph: todayCast.sustainedMph, gustMph: todayCast.gustMph, headsUp: todayCast.headsUp });
         }
         return { forecasts };
+      },
+    },
+    {
+      name: 'workmax_tm',
+      description: 'Time and material tickets synced from WorkMax. Optional jobNumber.',
+      parameters: { type: 'object', properties: { jobNumber: { type: 'string' } } },
+      allow: (_user, view) => canSeeTm(view),
+      async run(_user, _view, args) {
+        const job = String(args.jobNumber ?? '');
+        const rows = await db.query(`SELECT job_number, ticket_date, description, hours, status FROM workmax_tm WHERE ($1 = '' OR job_number = $1)`, [job]);
+        return rows.map((row) => ({ jobNumber: row.job_number, ticketDate: row.ticket_date, description: row.description, hours: Number(row.hours), status: row.status, source: 'workmax' }));
+      },
+    },
+    {
+      name: 'workmax_injuries',
+      description: 'Injury statements synced from WorkMax. Safety coordinator, field superintendent, and admin only.',
+      parameters: { type: 'object', properties: {} },
+      allow: (_user, view) => canSeeInjury(view),
+      async run() {
+        const rows = await db.query(`SELECT job_number, occurred_on, employee_name, summary FROM workmax_injuries`);
+        return rows.map((row) => ({ jobNumber: row.job_number, occurredOn: row.occurred_on, employeeName: row.employee_name, summary: row.summary, source: 'workmax' }));
       },
     },
     {
