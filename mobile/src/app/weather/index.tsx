@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
+import { RainChance } from '@/components/RainChance';
 import { Button, ErrorText, TextField, TopBar } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -91,15 +92,21 @@ function Digest({ token, admin }: { token: string; admin: boolean }) {
         <Text testID="weather-intro" style={{ color: theme.muted }}>
           Today's Open-Meteo summary for every active job. Amber at {limits.cautionMph} mph, red at {limits.stopMph} mph. Follow the site wind policy and the competent person.
         </Text>
-        <ErrorText text={error} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <ErrorText text={error} />
+          {!rows ? <RainChance chance={null} /> : null}
+        </View>
         {(rows ?? []).map((job) => {
           const flag = flagColor(job.level);
           return (
             <View key={job.jobNumber} testID={`weather-${job.jobNumber}`} style={{ backgroundColor: theme.white, borderRadius: 16, borderWidth: 1, borderColor: theme.line, padding: 14, gap: 6 }}>
               <Text style={{ fontSize: 18, fontWeight: '800' }}>Job {job.jobNumber}</Text>
               <Text>{job.jobName}</Text>
-              <Text>High {job.highF ?? '—'}° / low {job.lowF ?? '—'}° · precip {job.precipChance ?? '—'}%</Text>
-              <Text>Sustained {job.sustainedMph ?? '—'} mph{job.sustainedAt ? ` at ${job.sustainedAt}` : ''}</Text>
+              <Text>High {job.highF ?? '—'}° / low {job.lowF ?? '—'}°</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <Text>Sustained {job.sustainedMph ?? '—'} mph{job.sustainedAt ? ` at ${job.sustainedAt}` : ''}</Text>
+                <RainChance chance={job.precipChance} />
+              </View>
               <Text>Gusts {job.gustMph ?? '—'} mph{job.gustAt ? ` at ${job.gustAt}` : ''}</Text>
               <View style={{ alignSelf: 'flex-start', backgroundColor: flag.bg, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4 }}>
                 <Text style={{ color: flag.ink, fontWeight: '800' }}>{flag.label}</Text>

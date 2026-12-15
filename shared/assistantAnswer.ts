@@ -127,7 +127,7 @@ export function answerDemoQuestion(
 
   if (/wind|weather/.test(text)) {
     return {
-      answer: 'Wind flags use the same 20 mph caution and 30 mph stop limits as All jobs weather. Open that screen for tomorrow’s Open-Meteo gusts. This demo answer does not invent a wind speed.',
+      answer: 'Wind flags use the same 20 mph caution and 30 mph stop limits as All jobs weather. The rain chance beside the wind is that day’s precipitation probability from the same Open-Meteo forecast. Open All jobs weather for tomorrow’s gusts and rain. This demo answer does not invent a wind speed or a rain percentage.',
       links: [{ label: 'All jobs weather', href: '/weather' }],
       report,
     };

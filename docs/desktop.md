@@ -14,7 +14,7 @@ The project manager sees assigned jobs. The field superintendent, safety coordin
 
 The KPI row shows active jobs, jobs at or above 90% of hours, open nonconformances, JHAs missing today, toolbox talks missing today, and wind alerts. Certifications expiring in 30 days appear for the safety coordinator and admin only.
 
-The jobs table sorts and filters. A row opens the job, with tabs for overview and the hours chart, hours in a date range, safety, quality, shipping, daily reports, and T&M. Injury statements stay on the safety tab for the safety coordinator, field superintendent, and admin. T&M stays with the project manager, field superintendent, and admin.
+The jobs table sorts and filters. Each job's wind cell includes that day's rain chance beside the speed. A row opens the job, with tabs for overview and the hours chart, hours in a date range, safety, quality, shipping, daily reports, and T&M. Injury statements stay on the safety tab for the safety coordinator, field superintendent, and admin. T&M stays with the project manager, field superintendent, and admin.
 
 ## Tables and admin
 

@@ -64,7 +64,7 @@ export function demoReport(
     foremanJobs: SEED_CREW.filter((row) => row.userId === userId).map((row) => row.jobNumber),
     compliance,
     certs,
-    weather: weather.length ? weather : jobs.map((job) => ({ jobNumber: job.jobNumber, jobName: job.jobName, line: 'Live speeds are on All jobs weather. Caution 20 mph, stop 30 mph.' })),
+    weather: weather.length ? weather : jobs.map((job) => ({ jobNumber: job.jobNumber, jobName: job.jobName, line: 'Live speeds are on All jobs weather. Caution 20 mph, stop 30 mph. Rain —' })),
     tm: workmax.tm ?? [],
     injuries: workmax.injuries ?? [],
     ncrs: workmax.ncrs ?? SEED_NONCONFORMANCES,

@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { Express, Request } from 'express';
 import { SITE_PLANS } from '../../content/sitePlans';
-import { expiringCerts, groupByPerson, isSafetyCoordinator, type Certification } from '../../shared/compliance';
+import { DEFAULT_WIND, expiringCerts, groupByPerson, isSafetyCoordinator, type Certification } from '../../shared/compliance';
 import { canUseAssistant, holds, type ViewRole } from '../../shared/roles';
 import { canSeeInjury, canSeeTm } from '../../shared/workmax';
-import { meteoUrl, parseForecast } from '../../shared/weather';
+import { meteoUrl, parseForecast, rainLabel } from '../../shared/weather';
 import type { User } from '../../shared/types';
 import type { Database } from './db';
 import { HttpError } from './http';
@@ -89,7 +89,7 @@ export function assistantTools(db: Database): Tool[] {
     },
     {
       name: 'weather',
-      description: 'Today and tomorrow wind from Open-Meteo for every active job. Caution 20 mph, stop 30 mph.',
+      description: 'Today and tomorrow wind and rain chance from Open-Meteo for every active job. Caution 20 mph, stop 30 mph. Rain is the daily precipitation probability, not a separate alert.',
       parameters: { type: 'object', properties: {} },
       allow: (_user, view) => view === 'admin' || view === 'fieldSuperintendent',
       async run() {
@@ -99,11 +99,23 @@ export function assistantTools(db: Database): Tool[] {
           const response = await fetch(meteoUrl(plan.latitude as number, plan.longitude as number).replace('forecast_days=1', 'forecast_days=2'));
           if (!response.ok) continue;
           const body = await response.json();
-          const todayCast = parseForecast(
-            { jobNumber: plan.jobNumber, jobName: plan.name, latitude: plan.latitude as number, longitude: plan.longitude as number },
-            body,
-          );
-          forecasts.push({ jobNumber: plan.jobNumber, jobName: plan.name, level: todayCast.level, sustainedMph: todayCast.sustainedMph, gustMph: todayCast.gustMph, headsUp: todayCast.headsUp });
+          const point = { jobNumber: plan.jobNumber, jobName: plan.name, latitude: plan.latitude as number, longitude: plan.longitude as number };
+          const todayCast = parseForecast(point, body);
+          const tomorrowDate = body.daily?.time?.[1];
+          const tomorrowCast = tomorrowDate ? parseForecast(point, body, DEFAULT_WIND, tomorrowDate) : null;
+          forecasts.push({
+            jobNumber: plan.jobNumber,
+            jobName: plan.name,
+            level: todayCast.level,
+            sustainedMph: todayCast.sustainedMph,
+            gustMph: todayCast.gustMph,
+            headsUp: todayCast.headsUp,
+            precipChance: todayCast.precipChance,
+            rain: rainLabel(todayCast.precipChance),
+            tomorrow: tomorrowCast
+              ? { level: tomorrowCast.level, sustainedMph: tomorrowCast.sustainedMph, gustMph: tomorrowCast.gustMph, precipChance: tomorrowCast.precipChance, rain: rainLabel(tomorrowCast.precipChance) }
+              : null,
+          });
         }
         return { forecasts };
       },

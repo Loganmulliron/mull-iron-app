@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
+import { RainChance } from '@/components/RainChance';
 import { ErrorText, TextField } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -35,12 +36,24 @@ export function OfficeJob({ jobNumber }: { jobNumber: string }) {
   const [to, setTo] = useState('2026-12-15');
   const [error, setError] = useState('');
   const [wind, setWind] = useState('');
+  const [rain, setRain] = useState<number | null>(null);
+  const [windReady, setWindReady] = useState(false);
 
   useEffect(() => {
     if (!token || !jobNumber) return;
     void api<Detail>(`/api/office/jobs/${jobNumber}`, { token }).then(setDetail).catch((err) => setError(errorText(err)));
     const point = activeJobs().find((job) => job.jobNumber === jobNumber);
-    if (point) void loadForecast(point).then((cast) => setWind(cast ? `${cast.level} · ${cast.sustainedMph ?? '—'} mph gust ${cast.gustMph ?? '—'}` : 'Weather is offline.'));
+    if (!point) {
+      setWind('No forecast for this site.');
+      setRain(null);
+      setWindReady(true);
+      return;
+    }
+    void loadForecast(point).then((cast) => {
+      setWind(cast ? `${cast.level} · ${cast.sustainedMph ?? '—'} mph gust ${cast.gustMph ?? '—'}` : 'Weather is offline.');
+      setRain(cast?.precipChance ?? null);
+      setWindReady(true);
+    });
   }, [token, jobNumber]);
 
   const tabs = TABS.filter((item) => item !== 'T&M' || detail?.showTm);
@@ -57,7 +70,7 @@ export function OfficeJob({ jobNumber }: { jobNumber: string }) {
           </Pressable>
         ))}
       </View>
-      {tab === 'Overview' ? <Overview detail={detail} wind={wind} /> : null}
+      {tab === 'Overview' ? <Overview detail={detail} wind={wind} rain={rain} windReady={windReady} /> : null}
       {tab === 'Hours' ? (
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -133,12 +146,15 @@ export function OfficeJob({ jobNumber }: { jobNumber: string }) {
   );
 }
 
-function Overview({ detail, wind }: { detail: Detail | null; wind: string }) {
+function Overview({ detail, wind, rain, windReady }: { detail: Detail | null; wind: string; rain: number | null; windReady: boolean }) {
   const job = detail?.job;
   return (
     <View style={{ gap: 10 }}>
       <Text>{job ? `${job.used} used · ${job.remaining} left · ${job.allotted} allotted · ${job.percent}%` : 'Loading…'}</Text>
-      <Text>Wind: {wind || 'Loading…'}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <Text>Wind: {wind || 'Loading…'}</Text>
+        {windReady ? <RainChance chance={rain} /> : null}
+      </View>
       <HoursChart weeks={detail?.weeks ?? []} />
     </View>
   );

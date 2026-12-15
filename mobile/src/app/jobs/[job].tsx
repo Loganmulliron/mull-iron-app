@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useDesktop } from '@/components/DesktopShell';
 import { OfficeJob } from '@/components/OfficeJob';
+import { RainChance } from '@/components/RainChance';
 import { Button, ErrorText, TopBar } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -135,7 +136,10 @@ export default function JobScreen() {
           {forecast ? (
             <View testID="job-wind" style={{ gap: 4 }}>
               <Text>Now {forecast.tempF ?? '—'}° · high {forecast.highF ?? '—'}° / low {forecast.lowF ?? '—'}°</Text>
-              <Text>Sustained {forecast.sustainedMph ?? '—'} mph{forecast.sustainedAt ? ` at ${forecast.sustainedAt}` : ''}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <Text>Sustained {forecast.sustainedMph ?? '—'} mph{forecast.sustainedAt ? ` at ${forecast.sustainedAt}` : ''}</Text>
+                <RainChance chance={forecast.precipChance} />
+              </View>
               <Text>Gusts {forecast.gustMph ?? '—'} mph{forecast.gustAt ? ` at ${forecast.gustAt}` : ''}</Text>
               <Text style={{ fontWeight: '800', color: forecast.level === 'stop' ? theme.red : forecast.level === 'caution' ? '#8A5A00' : theme.green }}>
                 {forecast.level === 'stop' ? 'Stop' : forecast.level === 'caution' ? 'Caution' : 'OK'}
@@ -143,7 +147,10 @@ export default function JobScreen() {
               {forecast.headsUp ? <Text>{forecast.headsUp}</Text> : <Text style={{ color: theme.muted }}>Follow the site wind policy and the competent person.</Text>}
             </View>
           ) : (
-            <Text style={{ color: theme.muted }}>{weatherNote || 'No forecast for this site.'}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <Text style={{ color: theme.muted }}>{weatherNote || 'No forecast for this site.'}</Text>
+              <RainChance chance={null} />
+            </View>
           )}
         </Section>
         <Section title="Tagged out">

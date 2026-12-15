@@ -4,7 +4,7 @@ import { byPerson, jobSnapshot } from '../../shared/jobHours';
 import { composeReport, deliveryAddress, exportAllowed, reportMessage, type HoursJob, type ReportQuery } from '../../shared/reports';
 import type { ViewRole } from '../../shared/roles';
 import { localISODate } from '../../shared/timesheet';
-import { meteoUrl, parseForecast } from '../../shared/weather';
+import { meteoUrl, parseForecast, rainLabel } from '../../shared/weather';
 import type { User } from '../../shared/types';
 import type { Database } from './db';
 import { createEmailSender } from './email';
@@ -74,9 +74,9 @@ export async function exportReport(db: Database, user: User, view: ViewRole, bod
           { jobNumber: plan.jobNumber, jobName: plan.name, latitude: plan.latitude as number, longitude: plan.longitude as number },
           await response.json(),
         );
-        weather.push({ jobNumber: plan.jobNumber, jobName: plan.name, line: `${cast.level} · sustained ${cast.sustainedMph ?? '—'} mph · gust ${cast.gustMph ?? '—'} mph` });
+        weather.push({ jobNumber: plan.jobNumber, jobName: plan.name, line: `${cast.level} · sustained ${cast.sustainedMph ?? '—'} mph · gust ${cast.gustMph ?? '—'} mph · ${rainLabel(cast.precipChance)}` });
       } catch {
-        weather.push({ jobNumber: plan.jobNumber, jobName: plan.name, line: 'Forecast unavailable. Caution 20 mph, stop 30 mph.' });
+        weather.push({ jobNumber: plan.jobNumber, jobName: plan.name, line: 'Forecast unavailable. Caution 20 mph, stop 30 mph. Rain —' });
       }
     }
   }

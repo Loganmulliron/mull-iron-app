@@ -98,6 +98,7 @@ export type OfficeJob = {
   level: 'ok' | 'amber' | 'red';
   wind: string;
   windLevel: '' | 'ok' | 'caution' | 'stop';
+  rainChance?: number | null;
   openNcrs: number;
   lastDaily: string | null;
   tmCount: number;

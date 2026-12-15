@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useDesktopFilters } from '@/components/DesktopShell';
+import { RainChance } from '@/components/RainChance';
 import { Button, ErrorText } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -19,7 +20,7 @@ const COLUMNS: { key: SortKey; label: string; width: number }[] = [
   { key: 'used', label: 'Used', width: 70 },
   { key: 'remaining', label: 'Left', width: 70 },
   { key: 'percent', label: '%', width: 110 },
-  { key: 'wind', label: 'Wind', width: 140 },
+  { key: 'wind', label: 'Wind', width: 260 },
   { key: 'openNcrs', label: 'NCRs', width: 60 },
   { key: 'lastDaily', label: 'Last daily', width: 100 },
   { key: 'tmCount', label: 'T&M', width: 50 },
@@ -50,7 +51,7 @@ export function OfficeHome() {
           const cast = forecasts.find((item) => item.jobNumber === job.jobNumber);
           if (!cast) return job;
           const wind = `${cast.level === 'stop' ? 'Stop' : cast.level === 'caution' ? 'Caution' : 'OK'} · ${cast.sustainedMph ?? '—'} mph`;
-          return { ...job, wind, windLevel: cast.level };
+          return { ...job, wind, windLevel: cast.level, rainChance: cast.precipChance };
         });
         const windAlerts = jobs.filter((job) => job.windLevel === 'caution' || job.windLevel === 'stop').length;
         setBoard({ ...data, jobs, kpis: { ...data.kpis, windAlerts } });
@@ -179,7 +180,10 @@ function JobLine({ job, onPress }: { job: OfficeJob; onPress: () => void }) {
           <View style={{ width: `${Math.min(job.percent, 100)}%`, height: 6, borderRadius: 3, backgroundColor: color }} />
         </View>
       </View>
-      <Text style={{ width: 140, color: job.windLevel === 'stop' ? theme.red : job.windLevel === 'caution' ? '#8A5A00' : theme.ink }}>{job.wind}</Text>
+      <View style={{ width: 260, flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <Text style={{ color: job.windLevel === 'stop' ? theme.red : job.windLevel === 'caution' ? '#8A5A00' : theme.ink }}>{job.wind}</Text>
+        <RainChance chance={job.rainChance} />
+      </View>
       <Text style={{ width: 60 }}>{job.openNcrs}</Text>
       <Text style={{ width: 100 }}>{job.lastDaily ?? '—'}</Text>
       <Text style={{ width: 50 }}>{job.tmCount}</Text>
