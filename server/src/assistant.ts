@@ -4,6 +4,7 @@ import { SITE_PLANS } from '../../content/sitePlans';
 import { DEFAULT_WIND, expiringCerts, groupByPerson, isSafetyCoordinator, type Certification } from '../../shared/compliance';
 import { canUseAssistant, holds, type ViewRole } from '../../shared/roles';
 import { canSeeInjury, canSeeTm } from '../../shared/workmax';
+import { companyById, MULL_COMPANY } from '../../shared/company';
 import { meteoUrl, parseForecast, rainLabel } from '../../shared/weather';
 import type { User } from '../../shared/types';
 import type { Database } from './db';
@@ -230,7 +231,8 @@ export function mountAssistant(app: Express, db: Database, auth: Auth) {
   app.post('/api/assistant', async (req, res) => {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
-    if (!canUseAssistant(view) || !holds(user, view)) throw new HttpError(403, 'You do not have access to Ask Mull Iron.');
+    const assistantName = (companyById(user.companyId) ?? MULL_COMPANY).assistantName;
+    if (!canUseAssistant(view) || !holds(user, view)) throw new HttpError(403, `You do not have access to ${assistantName}.`);
     const question = String(req.body?.question ?? '').trim();
     if (question.length < 2) throw new HttpError(400, 'Ask a question.');
     await db.query('INSERT INTO assistant_log (id, user_id, question, created_at) VALUES ($1,$2,$3,$4)', [
@@ -240,7 +242,7 @@ export function mountAssistant(app: Express, db: Database, auth: Auth) {
       new Date().toISOString(),
     ]);
     const apiKey = String(process.env.ASSISTANT_API_KEY ?? '').trim();
-    if (!apiKey) throw new HttpError(503, 'Ask Mull Iron is not configured. Set ASSISTANT_API_KEY on the server.');
+    if (!apiKey) throw new HttpError(503, `${assistantName} is not configured. Set ASSISTANT_API_KEY on the server.`);
     const model = String(process.env.ASSISTANT_MODEL ?? 'gpt-4o-mini');
     const baseUrl = String(process.env.ASSISTANT_BASE_URL ?? 'https://api.openai.com/v1');
     const tools = assistantTools(db).filter((tool) => tool.allow(user, view));
@@ -248,7 +250,7 @@ export function mountAssistant(app: Express, db: Database, auth: Auth) {
       {
         role: 'system',
         content:
-          'You are Ask Mull Iron, a read-only field assistant. Call tools for every number. Cite the figures you receive. Do not invent hours, names, or wind speeds. Mention the screen that holds the detail. If a tool is missing, say this role cannot see that. If they ask for a PDF or Excel by email, call email_report. It always sends to the signed-in user and ignores any other address.',
+          `You are ${assistantName}, a read-only field assistant. Call tools for every number. Cite the figures you receive. Do not invent hours, names, or wind speeds. Mention the screen that holds the detail. If a tool is missing, say this role cannot see that. If they ask for a PDF or Excel by email, call email_report. It always sends to the signed-in user and ignores any other address.`,
       },
       { role: 'user', content: question },
     ];
@@ -290,7 +292,8 @@ export function mountAssistant(app: Express, db: Database, auth: Auth) {
   app.post('/api/assistant/export', async (req, res) => {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
-    if (!canUseAssistant(view) || !holds(user, view)) throw new HttpError(403, 'You do not have access to Ask Mull Iron.');
+    const assistantName = (companyById(user.companyId) ?? MULL_COMPANY).assistantName;
+    if (!canUseAssistant(view) || !holds(user, view)) throw new HttpError(403, `You do not have access to ${assistantName}.`);
     res.json(await exportReport(db, user, view, (req.body ?? {}) as Record<string, unknown>));
   });
 

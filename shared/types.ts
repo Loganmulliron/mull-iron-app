@@ -16,6 +16,7 @@ export type User = {
   fieldSuperintendent?: boolean;
   /** Assigned by an admin. Jordan Reyes holds this in the demo. */
   projectManager?: boolean;
+  companyId?: string;
 };
 
 export type HoursLine = {

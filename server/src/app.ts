@@ -17,6 +17,8 @@ import {
   validateWeek,
 } from '../../shared/timesheet';
 import { checkPassword, readToken, signToken } from './auth';
+import { companyStore, wrapCompany } from './companyScope';
+import { CO_MULL, type Company } from '../../shared/company';
 import type { Database, Row } from './db';
 import { closeDb, getDb, migrate } from './db';
 import { mountAssistant } from './assistant';
@@ -58,6 +60,7 @@ function mapUser(row: Row): User {
     safetyCoordinator: row.safety_coordinator === true || row.safety_coordinator === 1,
     fieldSuperintendent: row.field_superintendent === true || row.field_superintendent === 1,
     projectManager: row.project_manager === true || row.project_manager === 1 || row.role === 'pm',
+    companyId: String(row.company_id ?? CO_MULL),
   };
 }
 
@@ -166,10 +169,49 @@ function cleanText(value: unknown, label: string, max: number): string {
   return text;
 }
 
-export function buildApp(db: Database) {
+function mapCompany(row: Row): Company {
+  const features = JSON.parse(String(row.features_json ?? '{}')) as Company['features'];
+  return {
+    id: String(row.id),
+    displayName: String(row.display_name),
+    shortName: String(row.short_name),
+    code: String(row.code),
+    logoFull: String(row.logo_full ?? ''),
+    logoMark: String(row.logo_mark ?? ''),
+    primaryColor: String(row.primary_color),
+    accentColor: String(row.accent_color),
+    timezone: String(row.timezone),
+    address: String(row.address ?? ''),
+    assistantName: String(row.assistant_name),
+    emailFromName: String(row.email_from_name),
+    emailReplyTo: String(row.email_reply_to),
+    tagline: String(row.tagline ?? ''),
+    features: {
+      weather: features.weather !== false,
+      workmax: features.workmax !== false,
+      shop: features.shop !== false,
+    },
+  };
+}
+
+export function buildApp(rawDb: Database) {
+  const db = wrapCompany(rawDb);
   const app = express();
   app.use(cors());
   app.use(express.json({ limit: '1mb' }));
+  app.use((req, _res, next) => {
+    let companyId = '';
+    const header = String(req.headers.authorization ?? '');
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    if (token) {
+      try {
+        companyId = readToken(token).companyId ?? '';
+      } catch {
+        companyId = '';
+      }
+    }
+    companyStore.run(companyId, () => next());
+  });
 
   async function requireUser(req: Request): Promise<User> {
     const header = String(req.headers.authorization ?? '');
@@ -224,12 +266,60 @@ export function buildApp(db: Database) {
   }
 
   app.get('/', (_req, res) => {
-    res.json({ service: 'mull-iron', health: '/api/health' });
+    res.json({ service: 'fieldops', health: '/api/health' });
   });
 
   app.get('/api/health', async (_req, res) => {
     await db.query('SELECT 1 AS ok');
-    res.json({ ok: true, service: 'mull-iron', database: db.label });
+    res.json({ ok: true, service: 'fieldops', database: db.label });
+  });
+
+  app.post('/api/companies/lookup', async (req, res) => {
+    const code = String(req.body?.code ?? '').trim();
+    const rows = await db.query(`SELECT * FROM companies WHERE code = $1`, [code]);
+    if (!rows[0]) throw new HttpError(401, 'That access code is not right.');
+    res.json({ company: mapCompany(rows[0]) });
+  });
+
+  app.get('/api/company', async (req, res) => {
+    const user = await requireUser(req);
+    const rows = await db.query(`SELECT * FROM companies WHERE id = $1`, [user.companyId]);
+    if (!rows[0]) throw new HttpError(404, 'Company not found.');
+    res.json({ company: mapCompany(rows[0]) });
+  });
+
+  app.put('/api/company', async (req, res) => {
+    const user = await requireUser(req);
+    requireRole(user, 'admin');
+    const current = await db.query(`SELECT * FROM companies WHERE id = $1`, [user.companyId]);
+    if (!current[0]) throw new HttpError(404, 'Company not found.');
+    const displayName = cleanText(req.body?.displayName, 'Display name', 80);
+    const shortName = cleanText(req.body?.shortName, 'Short name', 40);
+    const timezone = cleanText(req.body?.timezone, 'Timezone', 64);
+    const address = cleanText(req.body?.address, 'Address', 200);
+    const assistantName = cleanText(req.body?.assistantName, 'Assistant name', 40);
+    const emailFromName = cleanText(req.body?.emailFromName, 'From name', 80);
+    const emailReplyTo = cleanText(req.body?.emailReplyTo, 'Reply-to', 120);
+    const tagline = cleanText(req.body?.tagline, 'Tagline', 80);
+    const primaryColor = cleanText(req.body?.primaryColor, 'Primary color', 7);
+    const accentColor = cleanText(req.body?.accentColor, 'Accent color', 7);
+    if (!/^#[0-9A-Fa-f]{6}$/.test(primaryColor) || !/^#[0-9A-Fa-f]{6}$/.test(accentColor)) {
+      throw new HttpError(400, 'Colors are hex values like #2A3E8E.');
+    }
+    const logoMark = String(req.body?.logoMark ?? current[0].logo_mark ?? '');
+    const logoFull = String(req.body?.logoFull ?? current[0].logo_full ?? '');
+    if (logoMark.length > 300_000 || logoFull.length > 300_000) throw new HttpError(400, 'Logo is too large.');
+    const features = {
+      weather: req.body?.features?.weather !== false,
+      workmax: req.body?.features?.workmax !== false,
+      shop: req.body?.features?.shop !== false,
+    };
+    await db.query(
+      `UPDATE companies SET display_name=$1, short_name=$2, logo_full=$3, logo_mark=$4, primary_color=$5, accent_color=$6, timezone=$7, address=$8, assistant_name=$9, email_from_name=$10, email_reply_to=$11, tagline=$12, features_json=$13 WHERE id=$14`,
+      [displayName, shortName, logoFull, logoMark, primaryColor, accentColor, timezone, address, assistantName, emailFromName, emailReplyTo, tagline, JSON.stringify(features), user.companyId],
+    );
+    const saved = await db.query(`SELECT * FROM companies WHERE id = $1`, [user.companyId]);
+    res.json({ company: mapCompany(saved[0]) });
   });
 
   const accessAttempts = new Map<string, { count: number; resetAt: number }>();
@@ -257,32 +347,17 @@ export function buildApp(db: Database) {
     row.count += 1;
   }
 
-  function codesMatch(given: string, expected: string): boolean {
-    const left = Buffer.from(given);
-    const right = Buffer.from(expected);
-    if (left.length !== right.length) return false;
-    return timingSafeEqual(left, right);
-  }
-
-  async function accessCode(): Promise<string> {
-    const rows = await db.query<{ value: string }>(`SELECT value FROM app_settings WHERE key = 'access_code'`);
-    const stored = String(rows[0]?.value ?? '').trim();
-    if (stored) return stored;
-    return String(process.env.COMPANY_ACCESS_CODE ?? '').trim();
-  }
-
   app.post('/api/access/verify', async (req, res) => {
     const key = clientKey(req);
     if (tooManyAttempts(key)) throw new HttpError(429, 'Too many tries. Wait 15 minutes and try again.');
-    const expected = await accessCode();
-    if (!expected) throw new HttpError(503, 'Company access is not configured.');
     const given = String(req.body?.code ?? '').trim();
-    if (!codesMatch(given, expected)) {
+    const rows = await db.query(`SELECT id, code FROM companies WHERE code = $1`, [given]);
+    if (!rows[0]) {
       noteFailedAttempt(key);
       throw new HttpError(401, 'That access code is not right.');
     }
     accessAttempts.delete(key);
-    res.json({ ok: true });
+    res.json({ ok: true, companyId: String(rows[0].id) });
   });
 
   app.put('/api/settings/access-code', async (req, res) => {
@@ -290,11 +365,7 @@ export function buildApp(db: Database) {
     requireRole(user, 'admin');
     const code = String(req.body?.code ?? '').trim();
     if (code.length < 4 || code.length > 32) throw new HttpError(400, 'Use 4 to 32 characters.');
-    await db.query(
-      `INSERT INTO app_settings (key, value) VALUES ('access_code', $1)
-       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
-      [code],
-    );
+    await db.query(`UPDATE companies SET code = $1 WHERE id = $2`, [code, user.companyId ?? CO_MULL]);
     res.json({ ok: true });
   });
 
@@ -305,12 +376,12 @@ export function buildApp(db: Database) {
   }
 
   app.post('/api/auth/role-directory', async (req, res) => {
-    const expected = await accessCode();
-    if (!expected) throw new HttpError(503, 'Company access is not configured.');
     const given = String(req.body?.code ?? '').trim();
-    if (!codesMatch(given, expected)) throw new HttpError(401, 'That access code is not right.');
+    const company = await db.query(`SELECT id FROM companies WHERE code = $1`, [given]);
+    if (!company[0]) throw new HttpError(401, 'That access code is not right.');
     const rows = await db.query(
-      `SELECT id, name, role, safety_coordinator, field_superintendent, project_manager FROM users WHERE active = TRUE ORDER BY name`,
+      `SELECT id, name, role, safety_coordinator, field_superintendent, project_manager FROM users WHERE company_id = $1 AND active = TRUE ORDER BY name`,
+      [String(company[0].id)],
     );
     const people = rows.map((row) => ({
       id: String(row.id),
@@ -477,9 +548,19 @@ export function buildApp(db: Database) {
     res.json({ ok: true });
   });
 
-  app.get('/api/plans', async (_req, res) => {
+  app.get('/api/plans', async (req, res) => {
+    let companyId = companyStore.getStore() || '';
+    if (!companyId) {
+      const code = String(req.query.company ?? '');
+      if (code) {
+        const found = await db.query(`SELECT id FROM companies WHERE code = $1`, [code]);
+        companyId = found[0] ? String(found[0].id) : '';
+      }
+    }
+    if (!companyId) companyId = CO_MULL;
     const rows = await db.query(
-      'SELECT * FROM site_plans WHERE active = TRUE ORDER BY sort_order, name',
+      'SELECT * FROM site_plans WHERE company_id = $1 AND active = TRUE ORDER BY sort_order, name',
+      [companyId],
     );
     res.json({ plans: rows.map(mapPlan) });
   });
@@ -904,7 +985,7 @@ export async function start(port = Number(process.env.PORT ?? 4000)) {
   });
   const address = server.address();
   const actual = typeof address === 'object' && address ? address.port : port;
-  console.log(`Mull Iron API listening on http://0.0.0.0:${actual} (${db.label})`);
+  console.log(`FieldOps API listening on http://0.0.0.0:${actual} (${db.label})`);
   return server;
 }
 

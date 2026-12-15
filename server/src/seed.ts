@@ -10,6 +10,8 @@ import { SEED_WEEKS } from '../../content/timesheetSeed';
 import { EMERGENCY_FIELDS } from '../../content/injuryGuide';
 import { hashPassword } from './auth';
 import type { Database } from './db';
+import { CO_DEMO, DEMO_COMPANY, MULL_COMPANY, type Company } from '../../shared/company';
+import { DEMO_BUDGETS, DEMO_PLANS, DEMO_USERS } from '../../content/demoSteel';
 
 function snake(key: string): string {
   return key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
@@ -144,13 +146,84 @@ async function ensureHourAlerts(db: Database): Promise<void> {
   }
 }
 
+function companyValues(company: Company, code = company.code): unknown[] {
+  return [
+    company.id,
+    company.displayName,
+    company.shortName,
+    code,
+    company.logoFull,
+    company.logoMark,
+    company.primaryColor,
+    company.accentColor,
+    company.timezone,
+    company.address,
+    company.assistantName,
+    company.emailFromName,
+    company.emailReplyTo,
+    company.tagline,
+    JSON.stringify(company.features),
+  ];
+}
+
+async function ensureCompanies(db: Database): Promise<void> {
+  const mullCode = String(process.env.COMPANY_ACCESS_CODE ?? '').trim() || MULL_COMPANY.code;
+  await db.query(
+    `INSERT INTO companies
+      (id, display_name, short_name, code, logo_full, logo_mark, primary_color, accent_color, timezone, address, assistant_name, email_from_name, email_reply_to, tagline, features_json)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+     ON CONFLICT (id) DO NOTHING`,
+    companyValues(MULL_COMPANY, mullCode),
+  );
+  await db.query(
+    `INSERT INTO companies
+      (id, display_name, short_name, code, logo_full, logo_mark, primary_color, accent_color, timezone, address, assistant_name, email_from_name, email_reply_to, tagline, features_json)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+     ON CONFLICT (id) DO NOTHING`,
+    companyValues(DEMO_COMPANY),
+  );
+}
+
+async function ensureDemoTenant(db: Database): Promise<void> {
+  const existing = await db.query(`SELECT id FROM users WHERE id = 'user-riley'`);
+  if (existing[0]) return;
+  const passwordHash = await hashPassword(DEMO_PASSWORD);
+  const pinHash = createHash('sha256').update(`demo-pin:${DEMO_PIN}`).digest('hex');
+  for (const user of DEMO_USERS) {
+    await db.query(
+      `INSERT INTO users (id, email, password_hash, name, role, phone, title, department, active, safety_coordinator, field_superintendent, project_manager, pin_salt, pin_hash, company_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,$9,$10,$11,'demo-pin',$12,$13)`,
+      [user.id, user.email, passwordHash, user.name, user.role, user.phone, user.title, user.department, user.safetyCoordinator === true, user.fieldSuperintendent === true, false, pinHash, CO_DEMO],
+    );
+  }
+  for (const budget of DEMO_BUDGETS) {
+    await db.query(
+      `INSERT INTO job_budgets (job_number, job_name, field_hours, shop_hours, pm_user_id, company_id) VALUES ($1,$2,$3,$4,$5,$6)`,
+      [budget.jobNumber, budget.jobName, budget.fieldHours, budget.shopHours, budget.pmUserId, CO_DEMO],
+    );
+  }
+  for (const plan of DEMO_PLANS) {
+    await db.query(
+      `INSERT INTO site_plans
+        (id, name, kind, job_number, example, example_label, address, hospital, notes, steps_json, latitude, longitude, sort_order, active, company_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,TRUE,$14)`,
+      [plan.id, plan.name, plan.kind, plan.jobNumber, plan.example, plan.exampleLabel, plan.address, plan.hospital, plan.notes, JSON.stringify(plan.steps), plan.latitude ?? null, plan.longitude ?? null, plan.sortOrder, CO_DEMO],
+    );
+  }
+  await db.query(`INSERT INTO crew_assignments (job_number, user_id, company_id) VALUES ('270101','user-casey',$1)`, [CO_DEMO]);
+}
+
 export async function seed(db: Database): Promise<boolean> {
+  await ensureCompanies(db);
   await ensurePlans(db);
   await ensureField(db);
   await ensureBudgets(db);
   await ensureHourAlerts(db);
-  const existing = await db.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM users');
-  if (Number(existing[0]?.n ?? 0) > 0) return false;
+  const existing = await db.query<{ id: string }>(`SELECT id FROM users WHERE id = 'user-avery'`);
+  if (existing[0]) {
+    await ensureDemoTenant(db);
+    return false;
+  }
 
   const passwordHash = await hashPassword(DEMO_PASSWORD);
   await db.transaction(async (query) => {
@@ -247,5 +320,6 @@ export async function seed(db: Database): Promise<boolean> {
       }
     }
   });
+  await ensureDemoTenant(db);
   return true;
 }

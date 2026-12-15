@@ -1,5 +1,7 @@
 # Who sees what
 
+This page describes the Mull Iron example company. Another company sees the same roles with its own people and jobs.
+
 Roles are assigned by an admin. Choosing a role tile only lists people who already hold that role. The API checks the role on every request, including the view sent as `x-view-as`. One person can hold more than one role and uses **Switch role**. The line **Viewing as** shows the active one.
 
 Demo PIN for every sample person: `1111`. Password: `demo1234`.

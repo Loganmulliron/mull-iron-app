@@ -136,7 +136,7 @@ function escapeHtml(value: string): string {
   return value.replace(/[&<>"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[char] ?? char));
 }
 
-export function hourAlertEmail(input: PendingAlert & { link: string; logoUrl: string }): { subject: string; html: string; text: string } {
+export function hourAlertEmail(input: PendingAlert & { link: string; logoUrl: string; brandName?: string; brandColor?: string }): { subject: string; html: string; text: string } {
   const name = input.job.jobName.replace(/ \(example\)$/, '');
   const projected = input.remaining <= 0 ? 'Already at or over the allotted hours.' : input.projected ?? 'Not enough recent hours to project a date.';
   const subject = `Job ${input.job.jobNumber} ${name} has used ${input.threshold}% of allotted hours`;
@@ -152,11 +152,13 @@ export function hourAlertEmail(input: PendingAlert & { link: string; logoUrl: st
     '',
     `Open the job hours: ${input.link}`,
   ].join('\n');
+  const brandName = input.brandName ?? 'Mull Iron';
+  const brandColor = input.brandColor ?? '#2A3E8E';
   const html = `<!DOCTYPE html><html><body style="margin:0;background:#F5F7FB;font-family:Georgia,serif;color:#1C2434;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#2A3E8E;padding:24px;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${brandColor};padding:24px;">
     <tr><td>
-      <img src="${escapeHtml(input.logoUrl)}" alt="Mull Iron" width="48" height="48" style="background:#ffffff;border-radius:10px;vertical-align:middle;" />
-      <span style="color:#ffffff;font-size:20px;font-weight:700;margin-left:12px;vertical-align:middle;">MULL IRON</span>
+      <img src="${escapeHtml(input.logoUrl)}" alt="${escapeHtml(brandName)}" width="48" height="48" style="background:#ffffff;border-radius:10px;vertical-align:middle;" />
+      <span style="color:#ffffff;font-size:20px;font-weight:700;margin-left:12px;vertical-align:middle;">${escapeHtml(brandName.toUpperCase())}</span>
     </td></tr>
   </table>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:24px;">
@@ -171,17 +173,17 @@ export function hourAlertEmail(input: PendingAlert & { link: string; logoUrl: st
         <tr><td>Last 7 days</td><td><strong>${input.job.last7} hours</strong></td></tr>
         <tr><td>Projected to hit 100%</td><td><strong>${escapeHtml(projected)}</strong></td></tr>
       </table>
-      <p style="margin:20px 0;"><a href="${escapeHtml(input.link)}" style="background:#2A3E8E;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:8px;">Open job hours</a></p>
+      <p style="margin:20px 0;"><a href="${escapeHtml(input.link)}" style="background:${brandColor};color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:8px;">Open job hours</a></p>
     </td></tr>
   </table>
 </body></html>`;
   return { subject, html, text };
 }
 
-export function emailsFor(change: AlertChange, people: AlertPerson[], settings: AlertSettings, linkBase: string, logoUrl: string): HourEmail[] {
+export function emailsFor(change: AlertChange, people: AlertPerson[], settings: AlertSettings, linkBase: string, logoUrl: string, brand?: { name: string; color: string }): HourEmail[] {
   return change.send.map((item) => {
     const recipients = alertRecipients(people, item.job.pmUserId);
-    const mail = hourAlertEmail({ ...item, link: `${linkBase}/hours/${item.job.jobNumber}`, logoUrl });
+    const mail = hourAlertEmail({ ...item, link: `${linkBase}/hours/${item.job.jobNumber}`, logoUrl, brandName: brand?.name, brandColor: brand?.color });
     const sentTo = recipients.map((person) => person.name).join(', ');
     return {
       ...mail,

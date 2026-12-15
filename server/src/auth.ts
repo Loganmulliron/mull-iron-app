@@ -9,6 +9,7 @@ type TokenPayload = {
   role: Role;
   email: string;
   name: string;
+  companyId?: string;
 };
 
 function secret(): string {
@@ -33,6 +34,7 @@ export function signToken(user: AuthUser): string {
     role: user.role,
     email: user.email,
     name: user.name,
+    companyId: user.companyId,
   };
   return jwt.sign(payload, secret(), { expiresIn: '30d' });
 }

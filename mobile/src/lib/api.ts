@@ -1,6 +1,7 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { handleDemo, isDemoMode } from '@/lib/demoApi';
+import { PRODUCT_NAME } from '../../../shared/product';
 import { getActiveView } from '@/lib/viewRole';
 
 export class ApiError extends Error {
@@ -48,7 +49,7 @@ async function request(path: string, options: Options = {}): Promise<Response> {
       signal: controller.signal,
     });
   } catch {
-    throw new ApiError(0, `Can't reach the Mull Iron server at ${getApiUrl()}.`);
+    throw new ApiError(0, `Can't reach the ${PRODUCT_NAME} server at ${getApiUrl()}.`);
   } finally {
     clearTimeout(timer);
   }

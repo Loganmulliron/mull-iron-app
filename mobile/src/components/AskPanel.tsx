@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Button, ErrorText, TextField } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
+import { useCompany } from '@/lib/company';
 import { useAuth } from '@/lib/auth';
 import { downloadExport, emailExport } from '@/lib/exportFile';
 import { theme } from '@/lib/theme';
@@ -11,6 +12,7 @@ type Turn = { question: string; answer: string; report: ReportQuery | null };
 
 export function AskPanel() {
   const { token, view } = useAuth();
+  const company = useCompany();
   const [question, setQuestion] = useState('How many hours are used to date on job 260149?');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [error, setError] = useState('');
@@ -47,7 +49,7 @@ export function AskPanel() {
   return (
     <View testID="ask-panel" style={{ width: 340, borderLeftWidth: 1, borderLeftColor: theme.line, backgroundColor: theme.white }}>
       <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }}>
-        <Text style={{ fontSize: 16, fontWeight: '800', color: theme.ink }}>Ask Mull Iron</Text>
+        <Text style={{ fontSize: 16, fontWeight: '800', color: theme.ink }}>{company?.assistantName ?? 'Ask'}</Text>
         <TextField label="Question" value={question} onChangeText={setQuestion} testID="ask-question" />
         <Button testID="ask-send" label={busy ? 'Looking…' : 'Ask'} disabled={busy} onPress={() => void ask()} />
         <ErrorText text={error} />

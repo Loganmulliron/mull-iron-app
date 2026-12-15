@@ -11,6 +11,7 @@ import { RoleStart } from '@/components/RoleStart';
 import { Button, Icon, Wordmark } from '@/components/ui';
 import { ViewBar } from '@/components/ViewBar';
 import { api } from '@/lib/api';
+import { useCompany } from '@/lib/company';
 import { useAuth } from '@/lib/auth';
 import { theme, type as font } from '@/lib/theme';
 import { isOfficeView } from '../../../shared/desktop';
@@ -124,6 +125,7 @@ export default function HomeScreen() {
   const desktop = useDesktop();
   const tablet = width >= 768 && !desktop;
   const { user, token, view, signOut } = useAuth();
+  const company = useCompany();
   const [jobs, setJobs] = useState<JobRow[]>([]);
 
   useEffect(() => {
@@ -141,7 +143,7 @@ export default function HomeScreen() {
       onPress={() => router.push('/assistant')}
       style={{ borderWidth: 1, borderColor: theme.line, borderRadius: 12, backgroundColor: theme.white, paddingHorizontal: 14, paddingVertical: 12 }}
     >
-      <Text style={{ color: theme.muted, fontWeight: '600' }}>Ask Mull Iron</Text>
+      <Text style={{ color: theme.muted, fontWeight: '600' }}>{company?.assistantName ?? 'Ask'}</Text>
     </Pressable>
   ) : null;
 

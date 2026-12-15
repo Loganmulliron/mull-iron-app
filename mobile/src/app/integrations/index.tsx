@@ -67,7 +67,7 @@ export default function IntegrationsScreen() {
           Time {status?.counts.time ?? 0} · T&M {status?.counts.tm ?? 0} · Injuries {status?.counts.injuries ?? 0} · People {status?.counts.employees ?? 0}
         </Text>
         <Button testID="workmax-sync" label="Sync now" onPress={() => void sync()} />
-        <Text style={{ color: theme.muted }}>CSV columns are Mull Iron’s import layout. WorkMax does not publish one file schema.</Text>
+        <Text style={{ color: theme.muted }}>CSV columns are this product’s import layout. WorkMax does not publish one file schema.</Text>
         <TextField label="Time CSV" value={csv} onChangeText={setCsv} multiline />
         <Button label="Import CSV" tone="outline" onPress={() => void importCsv()} />
         <ErrorText text={error} />

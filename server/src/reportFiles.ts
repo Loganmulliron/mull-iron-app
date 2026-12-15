@@ -1,4 +1,5 @@
 import { zipSync, strToU8 } from 'fflate';
+import { hexToPdfRgb, MULL_COMPANY, type Brand } from '../../shared/company';
 import type { ReportDocument, ReportFormat } from '../../shared/reports';
 
 function ascii(value: string): string {
@@ -9,21 +10,21 @@ function filenameFor(document: ReportDocument, format: ReportFormat): string {
   return `${document.filenameBase}.${format === 'pdf' ? 'pdf' : 'xlsx'}`;
 }
 
-export function renderReport(document: ReportDocument, format: ReportFormat): { filename: string; contentType: string; bytes: Uint8Array } {
+export function renderReport(document: ReportDocument, format: ReportFormat, brand: Brand = { name: MULL_COMPANY.shortName, color: MULL_COMPANY.primaryColor }): { filename: string; contentType: string; bytes: Uint8Array } {
   const filename = filenameFor(document, format);
   if (format === 'pdf') {
-    return { filename, contentType: 'application/pdf', bytes: strToU8(renderPdf(document)) };
+    return { filename, contentType: 'application/pdf', bytes: strToU8(renderPdf(document, brand)) };
   }
-  return { filename, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes: renderXlsx(document) };
+  return { filename, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes: renderXlsx(document, brand) };
 }
 
-function renderPdf(document: ReportDocument): string {
+function renderPdf(document: ReportDocument, brand: Brand): string {
   const pages: string[] = [];
   const rows = [document.columns, ...document.rows];
   const pageSize = 28;
   for (let start = 0; start < rows.length; start += pageSize) {
     const slice = rows.slice(start, start + pageSize);
-    const commands: string[] = ['0.165 0.243 0.557 rg', '0 742 612 50 re f', '1 1 1 rg', 'BT /F2 16 Tf 36 760 Td (MULL IRON) Tj ET', '0.110 0.141 0.204 rg'];
+    const commands: string[] = [`${hexToPdfRgb(brand.color)} rg`, '0 742 612 50 re f', '1 1 1 rg', `BT /F2 16 Tf 36 760 Td (${ascii(brand.name.toUpperCase())}) Tj ET`, '0.110 0.141 0.204 rg'];
     if (start === 0) {
       commands.push(`BT /F2 14 Tf 36 710 Td (${ascii(document.title)}) Tj ET`);
       commands.push(`BT /F1 9 Tf 36 692 Td (${ascii(`${document.rangeLabel} | ${document.requesterName} | ${document.generatedAt}`)}) Tj ET`);
@@ -83,7 +84,7 @@ function xml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function renderXlsx(document: ReportDocument): Uint8Array {
+function renderXlsx(document: ReportDocument, brand: Brand): Uint8Array {
   const rows = [document.columns, ...document.rows];
   const sheetRows = rows
     .map((row, rowIndex) => {
@@ -105,7 +106,7 @@ function renderXlsx(document: ReportDocument): Uint8Array {
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>
-  <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF2A3E8E"/></patternFill></fill></fills>
+  <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF${brand.color.replace('#', '').toUpperCase()}"/></patternFill></fill></fills>
   <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
   <cellXfs count="3">

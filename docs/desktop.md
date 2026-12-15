@@ -4,7 +4,7 @@ The same app runs in a phone, an iPad, and a desktop browser. Wide windows, abou
 
 ## Layout
 
-A left sidebar carries the Mull Iron mark on `#2A3E8E` and the links that role is allowed to open. The top bar has a job-number filter, search, the Alerts bell, and the signed-in person with Switch role. Ask Mull Iron opens as a panel on the right for the project manager, field superintendent, safety coordinator, and admin.
+A left sidebar carries the company mark and the company's primary color. For Mull Iron that is the Indian head on `#2A3E8E`. The links are the ones that role is allowed to open. The top bar has a job-number filter, search, the Alerts bell, and the signed-in person with Switch role. Ask Mull Iron opens as a panel on the right for the project manager, field superintendent, safety coordinator, and admin.
 
 Field, shop, and foreman on a wide screen see only their usual links. They do not get the office dashboard, the admin page, or other people’s hours.
 

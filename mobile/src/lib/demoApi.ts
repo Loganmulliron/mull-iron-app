@@ -1,6 +1,9 @@
 import { EMERGENCY_FIELDS } from '../../../content/injuryGuide';
 import { JOB_BUDGETS } from '../../../content/jobBudgetSeed';
+import { DEMO_BUDGETS, DEMO_PLANS, DEMO_USERS } from '../../../content/demoSteel';
 import { CONTACTS, DEMO_PASSWORD, DEMO_PIN, SEED_USERS, SITES } from '../../../content/publicSeed';
+import { CO_DEMO, CO_MULL, companyByCode, companyById } from '../../../shared/company';
+import { findTenantUser, findTenantUserByEmail, usersForCompany } from '../../../shared/tenantUsers';
 import { SITE_PLANS } from '../../../content/sitePlans';
 import { SEED_WEEKS } from '../../../content/timesheetSeed';
 import { readPlanInput, type SitePlan } from '../../../shared/plans';
@@ -44,6 +47,10 @@ import type {
  */
 
 const STORAGE_KEY = 'mull-iron-demo-v4';
+
+function storageKey(companyId: string): string {
+  return `fieldops-demo-v1-${companyId}`;
+}
 const pinTries = new Map<string, number>();
 const pinOverrides = new Map<string, string>();
 
@@ -65,6 +72,7 @@ type DemoWeek = {
 
 type DemoDb = {
   version: 4;
+  companyId?: string;
   budgets?: JobBudget[];
   hourAlerts?: import('../../../shared/hourAlerts').StoredAlert[];
   notifications?: import('../../../shared/hourAlerts').AppNotification[];
@@ -145,15 +153,41 @@ function kv(): Kv {
 }
 
 export function resetDemoStore(): void {
-  kv().removeItem(STORAGE_KEY);
-  memory.delete(STORAGE_KEY);
+  for (const key of [STORAGE_KEY, storageKey(CO_MULL), storageKey(CO_DEMO)]) {
+    kv().removeItem(key);
+    memory.delete(key);
+  }
 }
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function freshDb(): DemoDb {
+function freshDemoSteel(): DemoDb {
+  return {
+    version: 4,
+    companyId: CO_DEMO,
+    budgets: clone(DEMO_BUDGETS),
+    hourAlerts: [],
+    notifications: [],
+    alertEnabled: true,
+    alertThresholds: [90, 100],
+    alertCc: [],
+    seq: 1,
+    sites: [],
+    contacts: [],
+    weeks: [],
+    plans: clone(DEMO_PLANS),
+    nonconformances: [],
+    crew: [{ jobNumber: '270101', userId: 'user-casey' }],
+    talks: [],
+    jhas: [],
+    shipments: [],
+  };
+}
+
+function freshDb(companyId = CO_MULL): DemoDb {
+  if (companyId === CO_DEMO) return freshDemoSteel();
   let seq = 1;
   const weeks: DemoWeek[] = SEED_WEEKS.map((week) => ({
     id: week.id,
@@ -182,6 +216,7 @@ function freshDb(): DemoDb {
   }));
   return {
     version: 4,
+    companyId: CO_MULL,
     budgets: clone(JOB_BUDGETS),
     hourAlerts: seedHourAlerts(),
     notifications: seedNotifications(),
@@ -197,23 +232,25 @@ function freshDb(): DemoDb {
   };
 }
 
-function load(): DemoDb {
-  const raw = kv().getItem(STORAGE_KEY);
+function load(companyId = CO_MULL): DemoDb {
+  const key = storageKey(companyId);
+  const raw = kv().getItem(key) ?? (companyId === CO_MULL ? kv().getItem(STORAGE_KEY) : null);
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as DemoDb;
       if (parsed?.version === 4 && Array.isArray(parsed.weeks) && Array.isArray(parsed.sites) && Array.isArray(parsed.plans) && Array.isArray(parsed.talks)) {
+        parsed.companyId = parsed.companyId ?? companyId;
         return parsed;
       }
     } catch {
       /* reseed a corrupt store */
     }
   }
-  return freshDb();
+  return freshDb(companyId);
 }
 
 function save(db: DemoDb): void {
-  kv().setItem(STORAGE_KEY, JSON.stringify(db));
+  kv().setItem(storageKey(db.companyId ?? CO_MULL), JSON.stringify(db));
 }
 
 function nextId(db: DemoDb, prefix: string): string {
@@ -221,7 +258,7 @@ function nextId(db: DemoDb, prefix: string): string {
   return `${prefix}-${db.seq}`;
 }
 
-function publicUser(user: (typeof SEED_USERS)[number]): User {
+function publicUser(user: { id: string; email: string; name: string; role: User['role']; phone: string; title: string; department: string; safetyCoordinator?: boolean; fieldSuperintendent?: boolean; projectManager?: boolean; companyId?: string }): User {
   const extra = permissionFlags[user.id] ?? {};
   return {
     id: user.id,
@@ -234,13 +271,14 @@ function publicUser(user: (typeof SEED_USERS)[number]): User {
     safetyCoordinator: extra.safetyCoordinator ?? user.safetyCoordinator === true,
     fieldSuperintendent: extra.fieldSuperintendent ?? user.fieldSuperintendent === true,
     projectManager: extra.projectManager ?? user.projectManager === true,
+    companyId: user.companyId ?? CO_MULL,
   };
 }
 
 function requireUser(token: string | null | undefined): User {
   const raw = token?.trim() ?? '';
   const id = raw.startsWith('demo.') ? raw.slice('demo.'.length) : '';
-  const user = SEED_USERS.find((item) => item.id === id);
+  const user = findTenantUser(id);
   if (!user) throw new DemoHttp(401, 'Sign in required.');
   return publicUser(user);
 }
@@ -502,7 +540,7 @@ function officeInput(db: DemoDb, user: User, view: ViewRole): OfficeBoardInput {
     today: localISODate(new Date()),
     view,
     userId: user.id,
-    people: SEED_USERS.map((person) => ({ id: person.id, name: person.name })),
+    people: usersForCompany(db.companyId ?? CO_MULL).map((person) => ({ id: person.id, name: person.name })),
     budgets: budgetList(db),
     lines,
     ncrs: db.nonconformances.map((row) => ({
@@ -615,7 +653,7 @@ function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: R
   const user = requireUser(token);
   const view = activeView(user);
   if (method === 'POST' && path === '/api/assistant/export') {
-    if (!canUseAssistant(view)) throw new DemoHttp(403, 'You do not have access to Ask Mull Iron.');
+    if (!canUseAssistant(view)) throw new DemoHttp(403, `You do not have access to ${companyById(user.companyId ?? CO_MULL)?.assistantName ?? 'Ask'}.`);
     const query: ReportQuery = {
       kind: String(body.kind ?? '') as ReportQuery['kind'],
       format: body.format === 'xlsx' ? 'xlsx' : 'pdf',
@@ -652,14 +690,15 @@ function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: R
     })();
   }
   if (method === 'POST' && path === '/api/assistant') {
-    if (!canUseAssistant(view)) throw new DemoHttp(403, 'You do not have access to Ask Mull Iron.');
+    const assistantName = companyById(user.companyId ?? CO_MULL)?.assistantName ?? 'Ask';
+    if (!canUseAssistant(view)) throw new DemoHttp(403, `You do not have access to ${assistantName}.`);
     const question = String(body.question ?? '').trim();
     if (question.length < 2) throw new DemoHttp(400, 'Ask a question.');
     const result = answerDemoQuestion(question, user.id, localISODate(new Date()), view, {
       time: db.workmaxTime,
       tm: db.workmaxTm,
       injuries: db.workmaxInjuries,
-    });
+    }, assistantName);
     return json(200, { ...result, demo: true, note: 'Demo answers — full AI assistant turns on at launch' });
   }
   if (method === 'GET' && path === '/api/assistant/log') {
@@ -782,9 +821,29 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     return routeWorkmax(db, method, path, url, body, options.token);
   }
 
+  if (method === 'POST' && path === '/api/companies/lookup') {
+    const company = companyByCode(String(body.code ?? ''));
+    if (!company) throw new DemoHttp(401, 'That access code is not right.');
+    return json(200, { company });
+  }
+  if (method === 'GET' && path === '/api/company') {
+    const user = requireUser(options.token);
+    const found = companyById(user.companyId ?? CO_MULL);
+    if (!found) throw new DemoHttp(404, 'Company not found.');
+    return json(200, { company: found });
+  }
+  if (method === 'PUT' && path === '/api/company') {
+    const user = requireUser(options.token);
+    if (user.role !== 'admin' || activeView(user) !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
+    const current = companyById(user.companyId ?? CO_MULL);
+    if (!current) throw new DemoHttp(404, 'Company not found.');
+    const next = { ...current, ...body, id: current.id, code: current.code, features: { ...current.features, ...(body.features as object) } };
+    return json(200, { company: next });
+  }
   if (method === 'POST' && path === '/api/auth/role-directory') {
-    if (String(body.code ?? '') !== '1717') throw new DemoHttp(401, 'That access code is not right.');
-    const people = SEED_USERS.map((person) => publicUser(person));
+    const company = companyByCode(String(body.code ?? ''));
+    if (!company) throw new DemoHttp(401, 'That access code is not right.');
+    const people = usersForCompany(company.id).map((person) => publicUser(person));
     return json(200, {
       roles: VIEW_ROLES.map((role) => ({
         id: role.id,
@@ -800,8 +859,10 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     const pin = String(body.pin ?? '');
     const view = String(body.view ?? '') as ViewRole;
     if ((pinTries.get(userId) ?? 0) >= 5) throw new DemoHttp(429, 'Too many tries. Sign in with email to reset your PIN.');
-    const user = SEED_USERS.find((item) => item.id === userId);
+    const user = findTenantUser(userId);
     if (!user) throw new DemoHttp(401, 'That PIN is not right.');
+    const code = String(body.code ?? '');
+    if (code && companyByCode(code)?.id !== user.companyId) throw new DemoHttp(401, 'That PIN is not right.');
     const person = publicUser(user);
     if (!holds(person, view)) throw new DemoHttp(403, 'That person does not hold this role.');
     const expected = pinOverrides.get(userId) ?? DEMO_PIN;
@@ -825,7 +886,7 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
   if (method === 'POST' && path === '/api/auth/login') {
     const email = String(body.email ?? '').trim().toLowerCase();
     const password = String(body.password ?? '');
-    const user = SEED_USERS.find((item) => item.email.toLowerCase() === email);
+    const user = findTenantUserByEmail(email);
     if (!user || password !== DEMO_PASSWORD) {
       throw new DemoHttp(401, 'Those credentials were not recognized.');
     }
@@ -1109,7 +1170,14 @@ function asDemoError(error: unknown): DemoResult | null {
 export function handleDemo(path: string, options: DemoOptions = {}): DemoResult | Promise<DemoResult> {
   const url = new URL(path, 'https://demo.invalid');
   const method = (options.method ?? 'GET').toUpperCase();
-  const db = load();
+  const body = (options.body ?? {}) as Record<string, unknown>;
+  let companyId = CO_MULL;
+  if (options.token?.startsWith('demo.')) {
+    companyId = findTenantUser(options.token.slice('demo.'.length))?.companyId ?? CO_MULL;
+  } else if (body.code) {
+    companyId = companyByCode(String(body.code))?.id ?? CO_MULL;
+  }
+  const db = load(companyId);
   hydrateFlags(db);
   try {
     const result = dispatch(db, method, url, options);

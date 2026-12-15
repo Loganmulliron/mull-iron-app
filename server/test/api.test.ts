@@ -239,6 +239,27 @@ test('timesheet API: draft, submit, review, export', { timeout: 90_000 }, async 
     assert.equal(renamed.status, 200);
     assert.match(renamed.data.plan.notes, /muster at the office/);
 
+    const demoLogin = await call('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'riley.brooks@demo-steel.example', password: DEMO_PASSWORD },
+    });
+    assert.equal(demoLogin.status, 200);
+    const demoHours = await call('/api/job-hours', { token: demoLogin.data.token });
+    assert.equal(demoHours.status, 200);
+    const demoJobs = demoHours.data.jobs as { jobNumber: string }[];
+    assert.equal(demoJobs.some((job) => job.jobNumber === '260149'), false);
+    assert.equal(demoJobs.some((job) => job.jobNumber === '270101'), true);
+    const mullHours = await call('/api/job-hours', { token: admin.token });
+    assert.equal((mullHours.data.jobs as { jobNumber: string }[]).some((job) => job.jobNumber === '270101'), false);
+    const leaked = await call('/api/job-hours/260149', { token: demoLogin.data.token });
+    assert.equal(leaked.status, 404);
+    const demoPeople = await call('/api/people', { token: demoLogin.data.token });
+    assert.equal((demoPeople.data.people as { name: string }[]).some((person) => person.name === 'Avery Chen'), false);
+    const mullPeople = await call('/api/people', { token: admin.token });
+    assert.equal((mullPeople.data.people as { name: string }[]).some((person) => person.name === 'Riley Brooks'), false);
+    const demoWrite = await call('/api/job-hours/260149', { method: 'PUT', token: demoLogin.data.token, body: { fieldHours: 1, shopHours: 1 } });
+    assert.equal(demoWrite.status, 404);
+
     const missing = await call('/api/access/verify', { method: 'POST', body: { code: 'nope' } });
     assert.equal(missing.status, 401);
     const opened = await call('/api/access/verify', { method: 'POST', body: { code: 'test-gate' } });

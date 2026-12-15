@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Mull Iron",
+    "name": "FieldOps",
     "slug": "mull-iron",
     "version": "1.0.0",
     "orientation": "default",
@@ -13,7 +13,7 @@
       "bundleIdentifier": "com.mulliron.field",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSFaceIDUsageDescription": "Unlock Mull Iron with Face ID. Your PIN still works if biometrics are unavailable."
+        "NSFaceIDUsageDescription": "Unlock FieldOps with Face ID. Your PIN still works if biometrics are unavailable."
       }
     },
     "android": {

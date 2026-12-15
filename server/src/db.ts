@@ -16,6 +16,24 @@ export interface Database {
 }
 
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS companies (
+  id TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  short_name TEXT NOT NULL,
+  code TEXT NOT NULL UNIQUE,
+  logo_full TEXT NOT NULL DEFAULT '',
+  logo_mark TEXT NOT NULL DEFAULT '',
+  primary_color TEXT NOT NULL,
+  accent_color TEXT NOT NULL,
+  timezone TEXT NOT NULL,
+  address TEXT NOT NULL DEFAULT '',
+  assistant_name TEXT NOT NULL,
+  email_from_name TEXT NOT NULL,
+  email_reply_to TEXT NOT NULL,
+  tagline TEXT NOT NULL DEFAULT '',
+  features_json TEXT NOT NULL DEFAULT '{}'
+);
+
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,
@@ -378,6 +396,15 @@ export async function migrate(db: Database): Promise<void> {
     ALTER TABLE jhas ADD COLUMN IF NOT EXISTS submitted_by_id TEXT;
     ALTER TABLE nonconformances ADD COLUMN IF NOT EXISTS closed_at TEXT;
   `);
+  const tenantTables = [
+    'users', 'job_sites', 'contacts', 'timesheet_weeks', 'timesheet_lines', 'site_plans', 'nonconformances',
+    'ops_records', 'app_settings', 'job_budgets', 'job_hour_alerts', 'notifications', 'workmax_time', 'workmax_tm',
+    'workmax_injuries', 'workmax_employees', 'workmax_sync', 'assistant_log', 'directory_people', 'crew_assignments',
+    'toolbox_talks', 'jhas', 'shipments',
+  ];
+  for (const table of tenantTables) {
+    await db.exec(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS company_id TEXT NOT NULL DEFAULT 'co-mull'`);
+  }
 }
 
 export async function closeDb(): Promise<void> {

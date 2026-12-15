@@ -17,7 +17,7 @@ export async function promptBiometrics(): Promise<boolean> {
   try {
     const LocalAuthentication = await import('expo-local-authentication');
     const result = await LocalAuthentication.authenticateAsync({
-      promptMessage: 'Unlock Mull Iron',
+      promptMessage: 'Unlock with your PIN or biometrics',
       cancelLabel: 'Use PIN',
       disableDeviceFallback: true,
     });

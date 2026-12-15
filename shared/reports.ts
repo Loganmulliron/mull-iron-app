@@ -1,3 +1,5 @@
+import type { Brand } from './company';
+import { MULL_COMPANY } from './company';
 import type { ViewRole } from './roles';
 import { localISODate, mondayOf, round2, shiftWeek } from './timesheet';
 
@@ -270,11 +272,11 @@ export function composeReport(query: ReportQuery, input: {
   };
 }
 
-export function reportMessage(document: ReportDocument, filename: string, to: string): { subject: string; html: string; text: string } {
-  const subject = `Mull Iron report: ${document.title}`;
+export function reportMessage(document: ReportDocument, filename: string, to: string, brand: Brand = { name: MULL_COMPANY.shortName, color: MULL_COMPANY.primaryColor }): { subject: string; html: string; text: string } {
+  const subject = `${brand.name} report: ${document.title}`;
   const text = [`${document.title}`, `For ${document.requesterName}`, `Sent only to ${to}`, `Range: ${document.rangeLabel}`, `Attached: ${filename}`, '', ...document.kpis.map((item) => `${item.label}: ${item.value}`)].join('\n');
   const html = `<!DOCTYPE html><html><body style="margin:0;background:#F5F7FB;font-family:Georgia,serif;color:#1C2434;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#2A3E8E;padding:24px;"><tr><td style="color:#ffffff;font-size:20px;font-weight:700;">MULL IRON</td></tr></table>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${brand.color};padding:24px;"><tr><td style="color:#ffffff;font-size:20px;font-weight:700;">${brand.name.toUpperCase()}</td></tr></table>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:24px;"><tr><td>
     <h1 style="font-size:22px;margin:0 0 8px;">${document.title}</h1>
     <p style="margin:0 0 8px;">Prepared for ${document.requesterName}. The file is attached and was sent only to ${to}.</p>

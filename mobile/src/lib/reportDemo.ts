@@ -1,5 +1,7 @@
 import { SEED_CERTS, SEED_DAILY, SEED_INSPECTIONS, SEED_NEAR } from '../../../content/complianceSeed';
 import { SEED_USERS } from '../../../content/publicSeed';
+import { CO_MULL } from '../../../shared/company';
+import { findTenantUser, usersForCompany } from '../../../shared/tenantUsers';
 import { SITE_PLANS } from '../../../content/sitePlans';
 import {
   DEFAULT_DIGEST,
@@ -57,7 +59,7 @@ function bag<T>(db: Store, key: 'certs' | 'dailyReports' | 'inspections' | 'near
 
 function userFrom(token: string | null | undefined) {
   const id = token?.startsWith('demo.') ? token.slice('demo.'.length) : '';
-  const base = SEED_USERS.find((item) => item.id === id);
+  const base = findTenantUser(id) ?? SEED_USERS.find((item) => item.id === id);
   if (!base) throw new FieldHttp(401, 'Sign in required.');
   const extra = permissionFlags[base.id] ?? {};
   return {
@@ -128,7 +130,7 @@ export function routeReport(db: Store, method: string, url: URL, body: Record<st
 
   if (method === 'GET' && path === '/api/people') {
     userFrom(token);
-    const people = SEED_USERS.map((person) => {
+    const people = usersForCompany((db as { companyId?: string }).companyId ?? CO_MULL).map((person) => {
       const extra = permissionFlags[person.id] ?? {};
       return {
         id: person.id,

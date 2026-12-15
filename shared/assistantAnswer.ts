@@ -29,6 +29,7 @@ export function answerDemoQuestion(
   today = localISODate(new Date()),
   view?: ViewRole,
   workmax: { time?: WorkMaxTimeEntry[]; tm?: WorkMaxTmTicket[]; injuries?: WorkMaxInjury[] } = {},
+  assistantName = 'Ask Mull Iron',
 ): AssistantAnswer {
   const user = SEED_USERS.find((item) => item.id === userId);
   const report = reportQueryFromQuestion(question, today);
@@ -144,7 +145,7 @@ export function answerDemoQuestion(
   }
 
   if (user && !holds(user, 'admin') && !holds(user, 'fieldSuperintendent') && !holds(user, 'projectManager') && !holds(user, 'safetyCoordinator')) {
-    return { answer: 'Ask Mull Iron is for the field superintendent, project manager, safety coordinator, and admin.', links: [], report: null };
+    return { answer: `${assistantName} is for the field superintendent, project manager, safety coordinator, and admin.`, links: [], report: null };
   }
 
   return {

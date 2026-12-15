@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { api } from '@/lib/api';
+import { useCompany } from '@/lib/company';
 import { useAuth } from '@/lib/auth';
 import { theme, type as font } from '@/lib/theme';
 
@@ -18,6 +19,7 @@ type Note = {
 
 export function AlertBell() {
   const { token, view } = useAuth();
+  const company = useCompany();
   const [notes, setNotes] = useState<Note[]>([]);
   const [open, setOpen] = useState(false);
   const [preview, setPreview] = useState<Note | null>(null);
@@ -52,8 +54,8 @@ export function AlertBell() {
       ) : null}
       {preview ? (
         <View testID="email-preview" style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 14, overflow: 'hidden' }}>
-          <View style={{ backgroundColor: '#2A3E8E', padding: 14 }}>
-            <Text style={{ color: theme.white, fontWeight: '800' }}>MULL IRON</Text>
+          <View style={{ backgroundColor: theme.blue, padding: 14 }}>
+            <Text style={{ color: theme.white, fontWeight: '800' }}>{(company?.shortName ?? 'Company').toUpperCase()}</Text>
           </View>
           <View style={{ padding: 14, gap: 6 }}>
             <Text style={{ fontWeight: '800' }}>{preview.subject}</Text>

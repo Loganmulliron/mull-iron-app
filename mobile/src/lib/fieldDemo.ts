@@ -1,6 +1,7 @@
 import { SEED_CREW, SEED_JHAS, SEED_SHIPMENTS, SEED_TALKS } from '../../../content/fieldOpsSeed';
 import { SEED_NONCONFORMANCES } from '../../../content/nonconformanceSeed';
 import { companyDirectory, SEED_USERS } from '../../../content/publicSeed';
+import { findTenantUser } from '../../../shared/tenantUsers';
 import { readNonconformanceInput, type Nonconformance } from '../../../shared/nonconformance';
 import {
   readJhaInput,
@@ -66,7 +67,7 @@ function allPeople(db: FieldState) {
 
 function userFrom(token?: string | null) {
   const id = token?.startsWith('demo.') ? token.slice('demo.'.length) : '';
-  const user = SEED_USERS.find((item) => item.id === id);
+  const user = findTenantUser(id) ?? SEED_USERS.find((item) => item.id === id);
   if (!user) throw new FieldHttp(401, 'Sign in required.');
   return user;
 }

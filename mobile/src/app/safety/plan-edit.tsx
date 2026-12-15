@@ -11,7 +11,7 @@ import type { NotifyParty, PlanInput, PlanStep } from '../../../../shared/plans'
 const PARTIES: { id: NotifyParty; label: string }[] = [
   { id: 'gc', label: 'GC' },
   { id: 'medic', label: 'Medic' },
-  { id: 'company', label: 'Mull Iron' },
+  { id: 'company', label: 'Company' },
   { id: 'union', label: 'Union' },
   { id: 'osha', label: 'OSHA' },
   { id: 'other', label: 'Other' },

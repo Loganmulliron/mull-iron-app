@@ -4,7 +4,7 @@ import type { PlanInput, SitePlan } from '../../../shared/plans';
 import { useAccess } from '@/lib/access';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { getItem, setItem } from '@/lib/storage';
+import { getItem, readSecret, setItem } from '@/lib/storage';
 
 type PlansValue = {
   ready: boolean;
@@ -51,7 +51,8 @@ export function PlansProvider({ children }: { children: React.ReactNode }) {
       else if (user?.role === 'shop') setSelectedId(SHOP_PLAN);
       setReady(true);
       try {
-        const data = await api<{ plans: SitePlan[] }>('/api/plans');
+        const code = (await readSecret('mull_company_code')) || '';
+        const data = await api<{ plans: SitePlan[] }>(`/api/plans${code ? `?company=${encodeURIComponent(code)}` : ''}`);
         if (cancelled) return;
         if (data.plans.length) {
           setPlans(data.plans);

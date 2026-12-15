@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
-import { isDemoMode } from '@/lib/demoApi';
+import { setActiveCompany } from '@/lib/company';
 import { clearOfflineCache, readSecret, writeSecret } from '@/lib/storage';
+import type { Company } from '../../../shared/company';
 
 const COMPANY_KEY = 'mull_company_ok';
 export const DEMO_ACCESS_CODE = '1717';
@@ -37,11 +38,8 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
 
   async function unlockCompany(code: string) {
     const trimmed = code.trim();
-    if (isDemoMode()) {
-      if (trimmed !== DEMO_ACCESS_CODE) throw new Error('That access code is not right.');
-    } else {
-      await api('/api/access/verify', { method: 'POST', body: { code: trimmed } });
-    }
+    const data = await api<{ company: Company }>('/api/companies/lookup', { method: 'POST', body: { code: trimmed } });
+    setActiveCompany(data.company);
     await writeSecret(COMPANY_KEY, '1');
     await writeSecret('mull_company_code', trimmed);
     setCompanyOk(true);

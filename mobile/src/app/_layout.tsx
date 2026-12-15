@@ -5,6 +5,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppGate } from '@/components/AppGate';
 import { DesktopShell, useDesktop } from '@/components/DesktopShell';
 import { AccessProvider } from '@/lib/access';
+import { CompanyProvider } from '@/lib/company';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { PlansProvider } from '@/lib/plans';
 import { SitesProvider } from '@/lib/sites';
@@ -21,6 +22,7 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AccessProvider>
+        <CompanyProvider>
         <AuthProvider>
           <SitesProvider>
             <PlansProvider>
@@ -33,6 +35,7 @@ export default function RootLayout() {
             </PlansProvider>
           </SitesProvider>
         </AuthProvider>
+        </CompanyProvider>
       </AccessProvider>
     </SafeAreaProvider>
   );

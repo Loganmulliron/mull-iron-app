@@ -5,6 +5,7 @@ import { AskPanel } from '@/components/AskPanel';
 import { AlertBell } from '@/components/AlertBell';
 import { Wordmark } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
+import { useCompany } from '@/lib/company';
 import { theme } from '@/lib/theme';
 import { DESKTOP_BREAKPOINT, desktopNav, isOfficeView } from '../../../shared/desktop';
 import { canUseAssistant, heldRoles, viewLabel, type ViewRole } from '../../../shared/roles';
@@ -22,6 +23,7 @@ export function useDesktop(): boolean {
 
 export function DesktopShell({ children }: { children: ReactNode }) {
   const { user, view, setView, signOut } = useAuth();
+  const company = useCompany();
   const router = useRouter();
   const path = usePathname();
   const [job, setJob] = useState('');
@@ -29,13 +31,19 @@ export function DesktopShell({ children }: { children: ReactNode }) {
   const [menu, setMenu] = useState(false);
   const [ask, setAsk] = useState(false);
   if (!user || !view) return <>{children}</>;
-  const nav = desktopNav(view);
+  const nav = desktopNav(view).filter((item) => {
+    if (item.href === '/weather' && company && !company.features.weather) return false;
+    if (item.href === '/integrations' && company && !company.features.workmax) return false;
+    if (item.href === '/shipping' && company && !company.features.shop) return false;
+    return true;
+  });
+  if (view === 'admin' && !nav.some((item) => item.href === '/company')) nav.push({ id: 'company', label: 'Company', href: '/company' });
   const office = isOfficeView(view);
 
   return (
     <FiltersContext.Provider value={{ job, search, setJob, setSearch }}>
       <View testID="desktop-shell" style={{ flex: 1, flexDirection: 'row', backgroundColor: theme.bg }}>
-        <View style={{ width: 220, backgroundColor: '#2A3E8E', paddingTop: 20, paddingHorizontal: 12, gap: 16 }}>
+        <View style={{ width: 220, backgroundColor: theme.blue, paddingTop: 20, paddingHorizontal: 12, gap: 16 }}>
           <Wordmark light />
           <View style={{ gap: 2 }}>
             {nav.map((item) => {
@@ -69,7 +77,7 @@ export function DesktopShell({ children }: { children: ReactNode }) {
             <View style={{ flex: 1 }} />
             {office && canUseAssistant(view) ? (
               <Pressable testID="ask-bar" onPress={() => setAsk((value) => !value)} style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
-                <Text style={{ color: theme.blue, fontWeight: '700' }}>{ask ? 'Hide Ask' : 'Ask Mull Iron'}</Text>
+                <Text style={{ color: theme.blue, fontWeight: '700' }}>{ask ? 'Hide Ask' : company?.assistantName ?? 'Ask'}</Text>
               </Pressable>
             ) : null}
             <AlertBell />

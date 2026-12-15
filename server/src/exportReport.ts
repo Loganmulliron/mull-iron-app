@@ -2,6 +2,7 @@ import { SITE_PLANS } from '../../content/sitePlans';
 import { certLabel, daysUntil, expiringCerts, type Certification } from '../../shared/compliance';
 import { byPerson, jobSnapshot } from '../../shared/jobHours';
 import { composeReport, deliveryAddress, exportAllowed, reportMessage, type HoursJob, type ReportQuery } from '../../shared/reports';
+import { companyById, MULL_COMPANY } from '../../shared/company';
 import type { ViewRole } from '../../shared/roles';
 import { localISODate } from '../../shared/timesheet';
 import { meteoUrl, parseForecast, rainLabel } from '../../shared/weather';
@@ -115,9 +116,11 @@ export async function exportReport(db: Database, user: User, view: ViewRole, bod
     })),
   });
   if (!composed.ok) throw new HttpError(403, composed.error);
-  const file = renderReport(composed.document, format);
+  const company = companyById(user.companyId) ?? MULL_COMPANY;
+  const brand = { name: company.shortName, color: company.primaryColor };
+  const file = renderReport(composed.document, format, brand);
   const sentTo = deliveryAddress(user.email);
-  const mail = reportMessage(composed.document, file.filename, sentTo);
+  const mail = reportMessage(composed.document, file.filename, sentTo, brand);
   await createEmailSender().send({
     to: [sentTo],
     cc: [],

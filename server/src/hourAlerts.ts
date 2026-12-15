@@ -17,6 +17,8 @@ import { localISODate } from '../../shared/timesheet';
 import type { User } from '../../shared/types';
 import type { Database } from './db';
 import { createEmailSender } from './email';
+import { companyStore } from './companyScope';
+import { companyById, MULL_COMPANY } from '../../shared/company';
 import { HttpError } from './http';
 
 type Auth = { requireUser(req: Request): Promise<User> };
@@ -100,7 +102,8 @@ export async function runHourAlertCheck(db: Database) {
     fieldSuperintendent: row.field_superintendent === true || row.field_superintendent === 1,
     projectManager: row.project_manager === true || row.project_manager === 1 || row.role === 'pm',
   }));
-  const emails = emailsFor(change, people, settings, LINK_BASE, LOGO);
+  const company = companyById(companyStore.getStore() ?? '') ?? MULL_COMPANY;
+  const emails = emailsFor(change, people, settings, LINK_BASE, LOGO, { name: company.shortName, color: company.primaryColor });
   const sender = createEmailSender();
   const sent = [];
   for (const email of emails) {

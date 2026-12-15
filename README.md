@@ -1,6 +1,8 @@
-# Mull Iron field app
+# FieldOps
 
-Phone and tablet app for Mull Iron crews (structural steel erection, Ironworkers Local 17, Cleveland). One Expo / React Native codebase for the App Store and Google Play, plus a small API and Postgres database for timesheets, the directory, and job-site emergency cards.
+FieldOps is field-operations software for a contractor. One Expo / React Native codebase covers the phone, tablet, and desktop browser, plus an API and Postgres database. Each customer is a company (a tenant) with its own name, logo, colors, and data.
+
+Mull Iron, a structural steel contractor in Cleveland, is the first company and the example used below. Demo Steel Co. (company code 2020) is a second sample company. See [docs/multi-tenant.md](docs/multi-tenant.md).
 
 The injury guide is a **draft**. It is bundled in the app and works with no signal. It is not for use on a live job until Mull Iron's safety manager and a licensed physician sign off. The app keeps that banner on every safety screen.
 
@@ -10,7 +12,7 @@ Public demo (no install, no server):
 
 https://loganmulliron.github.io/mull-iron-app/
 
-Open that link. The first screen asks for the company access code. In this browser demo the code is **1717** (it is written on that screen). Then tap **Sign in**. Password for every sample account: `demo1234`. After the first sign-in, set a 4-digit PIN. The app asks for that PIN each time it opens, and again after it has been in the background for 5 minutes. Five wrong tries, or Forgot PIN, signs you out. Call 911 and the generic first-aid steps stay available from the lock screen. Job contacts, addresses, and who to notify stay behind the PIN.
+Open that link. The first screen is FieldOps and asks for a company code. Mull Iron's code is **1717**. Demo Steel Co. is **2020**. Then pick a role and a name. Password for every sample account: `demo1234`. PIN: `1111`. After the first sign-in, the app asks for that PIN each time it opens, and again after it has been in the background for 5 minutes. Five wrong tries, or Forgot PIN, signs you out. Call 911 and the generic first-aid steps stay available from the lock screen. Job contacts, addresses, and who to notify stay behind the PIN.
 
 | Role | Name | Email |
 | --- | --- | --- |

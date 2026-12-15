@@ -212,4 +212,16 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   const crewJobs = handleDemo('/api/job-hours', { token: foreman.token });
   assert.equal((crewJobs.json as { jobs: { jobNumber: string }[] }).jobs.some((job) => job.jobNumber === '260155'), false);
   setActiveView(null);
+  setActiveView('admin');
+  const demoPin = handleDemo('/api/auth/pin', { method: 'POST', body: { userId: 'user-riley', pin: '1111', view: 'admin', code: '2020' } });
+  assert.equal(demoPin.status, 200);
+  const demoToken = (demoPin.json as { token: string }).token;
+  const demoHours = handleDemo('/api/job-hours', { token: demoToken });
+  const demoJobs = (demoHours.json as { jobs: { jobNumber: string }[] }).jobs;
+  assert.equal(demoJobs.some((job) => job.jobNumber === '260149'), false);
+  assert.equal(demoJobs.some((job) => job.jobNumber === '270101'), true);
+  setActiveView(null);
+  const back = handleDemo('/api/job-hours', { token: 'demo.user-morgan' });
+  assert.equal((back.json as { jobs: { jobNumber: string }[] }).jobs.some((job) => job.jobNumber === '270101'), false);
+  setActiveView(null);
 });

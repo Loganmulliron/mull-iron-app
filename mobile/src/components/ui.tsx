@@ -4,12 +4,23 @@ import { useRouter } from 'expo-router';
 import { Image, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DISCLAIMER, DRAFT_BANNER } from '@/lib/guide';
+import { useCompany } from '@/lib/company';
 import { theme, type as font } from '@/lib/theme';
+import { MULL_LOCKUP, MULL_MARK } from '../../../shared/company';
+import { PRODUCT_NAME } from '../../../shared/product';
+
+function markSource(value: string | undefined) {
+  if (!value || value === MULL_MARK) return value === MULL_MARK ? require('../../assets/brand/head-bw.png') : null;
+  return { uri: value };
+}
 
 export function BrandMark({ size = 72 }: { size?: number }) {
+  const company = useCompany();
+  const source = markSource(company?.logoMark);
+  const label = company?.shortName ?? PRODUCT_NAME;
   return (
     <View
-      accessibilityLabel="Mull Iron"
+      accessibilityLabel={label}
       style={{
         width: size,
         height: size,
@@ -20,25 +31,29 @@ export function BrandMark({ size = 72 }: { size?: number }) {
         overflow: 'hidden',
       }}
     >
-      <Image
-        source={require('../../assets/brand/head-bw.png')}
-        style={{ width: size * 0.86, height: size * 0.86 }}
-        resizeMode="contain"
-        accessibilityLabel="Mull Iron"
-      />
+      {source ? (
+        <Image source={source} style={{ width: size * 0.86, height: size * 0.86 }} resizeMode="contain" accessibilityLabel={label} />
+      ) : (
+        <Text style={{ color: theme.blue, fontWeight: '800', fontSize: size * 0.28 }}>{label.slice(0, 2).toUpperCase()}</Text>
+      )}
     </View>
   );
 }
 
 /** Head plus the Mull Iron wordmark, for the sign-in screen and other large spots. */
 export function BrandLockup({ width = 320 }: { width?: number }) {
+  const company = useCompany();
   const height = Math.round(width * (485 / 961));
+  if (company && company.logoFull !== MULL_LOCKUP) {
+    return <Image source={{ uri: company.logoFull }} style={{ width: height, height, alignSelf: 'center' }} resizeMode="contain" accessibilityLabel={company.shortName} />;
+  }
+  if (!company) return <BrandMark size={height} />;
   return (
     <Image
       source={require('../../assets/brand/lockup-bw.png')}
       style={{ width, height, alignSelf: 'center' }}
       resizeMode="contain"
-      accessibilityLabel="Mull Iron"
+      accessibilityLabel={company.shortName}
     />
   );
 }
@@ -60,13 +75,16 @@ export function LogoSlot({ size = 72 }: { size?: number }) {
 }
 
 export function Wordmark({ light = false }: { light?: boolean }) {
+  const company = useCompany();
   const color = light ? theme.white : theme.ink;
+  const name = (company?.shortName ?? PRODUCT_NAME).toUpperCase();
+  const tagline = company?.tagline ?? 'Field operations';
   return (
     <View style={styles.brand}>
       <BrandMark size={64} />
       <View style={{ flex: 1 }}>
-        <Text style={[styles.wordmark, { color }]}>MULL IRON</Text>
-        <Text style={[styles.tagline, { color }]}>Structural steel · Local 17 · Cleveland</Text>
+        <Text style={[styles.wordmark, { color }]}>{name}</Text>
+        <Text style={[styles.tagline, { color }]}>{tagline}</Text>
       </View>
     </View>
   );
@@ -178,15 +196,16 @@ export function TextField({
 export function TopBar({ title, subtitle }: { title: string; subtitle?: string }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const company = useCompany();
   return (
-    <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
+    <View style={[styles.topBar, { paddingTop: insets.top + 8, backgroundColor: theme.blue }]}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Main menu"
         onPress={() => router.navigate('/')}
         style={styles.menuLink}
       >
-        <Text style={styles.menuText}>← MULL IRON</Text>
+        <Text style={styles.menuText}>← {(company?.shortName ?? PRODUCT_NAME).toUpperCase()}</Text>
       </Pressable>
       <Text style={styles.topTitle}>{title}</Text>
       {subtitle ? <Text style={styles.topSub}>{subtitle}</Text> : null}
@@ -196,16 +215,18 @@ export function TopBar({ title, subtitle }: { title: string; subtitle?: string }
 
 export function DraftBanner({ compact = false }: { compact?: boolean }) {
   const router = useRouter();
+  const company = useCompany();
+  const disclaimer = DISCLAIMER.replaceAll('Mull Iron', company?.shortName ?? PRODUCT_NAME);
   return (
     <Pressable
       testID="draft-banner"
       accessibilityRole="button"
       accessibilityLabel={DRAFT_BANNER}
       onPress={() => router.push('/safety/reviewers')}
-      style={styles.banner}
+      style={[styles.banner, { backgroundColor: theme.brandDark }]}
     >
       <Text style={styles.bannerTitle}>{DRAFT_BANNER}</Text>
-      {compact ? null : <Text style={styles.bannerBody}>{DISCLAIMER}</Text>}
+      {compact ? null : <Text style={styles.bannerBody}>{disclaimer}</Text>}
       {compact ? null : <Text style={styles.bannerLink}>Tap for review notes</Text>}
     </Pressable>
   );
@@ -241,7 +262,6 @@ const styles = StyleSheet.create({
     backgroundColor: theme.white,
   },
   topBar: {
-    backgroundColor: theme.blue,
     paddingHorizontal: 16,
     paddingBottom: 12,
     gap: 4,

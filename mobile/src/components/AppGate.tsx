@@ -10,7 +10,9 @@ import { isDemoMode } from '@/lib/demoApi';
 import { SCENARIOS } from '@/lib/guide';
 import { callNumber } from '@/lib/links';
 import { biometricsEnabled, clearPin, hasPin, pinMatches, savePin, setBiometricsEnabled } from '@/lib/pin';
+import { useCompany } from '@/lib/company';
 import { theme, type as font } from '@/lib/theme';
+import { PRODUCT_NAME } from '../../../shared/product';
 
 const LOCK_AFTER_MS = 5 * 60 * 1000;
 const GROUPS = ['Life-threatening', 'Serious injury', 'Medical and weather', 'Minor'];
@@ -93,12 +95,12 @@ export function AppGate({ children }: { children: React.ReactNode }) {
   return children;
 }
 
-function Screen({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
+function Screen({ title, subtitle, children, mark = true }: { title: string; subtitle: string; children: React.ReactNode; mark?: boolean }) {
   const insets = useSafeAreaInsets();
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ backgroundColor: theme.blue, paddingTop: insets.top + 28, paddingHorizontal: 24, paddingBottom: 28, gap: 16 }}>
-        <BrandMark size={56} />
+        {mark ? <BrandMark size={56} /> : null}
         <Text style={{ color: theme.white, fontSize: 28, fontWeight: '700' }}>{title}</Text>
         <Text style={{ color: 'rgba(255,255,255,0.85)', fontSize: 15, lineHeight: 22 }}>{subtitle}</Text>
       </View>
@@ -128,12 +130,12 @@ function AccessCodeScreen() {
   }
 
   return (
-    <Screen title="Mull Iron" subtitle="Enter the company access code to open the app.">
+    <Screen title={PRODUCT_NAME} subtitle="Enter your company code." mark={false}>
       <TextField testID="access-code" label="Access code" value={code} onChangeText={setCode} secureTextEntry />
       <ErrorText text={error} />
       <Button testID="access-continue" label={busy ? 'Checking…' : 'Continue'} disabled={busy} onPress={() => void submit()} />
       {isDemoMode() ? (
-        <Text style={{ color: theme.muted, fontSize: font.label }}>Demo code: {DEMO_ACCESS_CODE}</Text>
+        <Text style={{ color: theme.muted, fontSize: font.label }}>Example code {DEMO_ACCESS_CODE}. Demo Steel Co. is 2020.</Text>
       ) : null}
     </Screen>
   );
@@ -294,7 +296,7 @@ function LockScreen({
   }, [pin, busy, tries, onUnlock, onTooMany, wipeCachedData]);
 
   return (
-    <Screen title="Locked" subtitle="Enter your PIN to open Mull Iron.">
+    <Screen title="Locked" subtitle={`Enter your PIN to open ${useCompany()?.shortName ?? PRODUCT_NAME}.`}>
       <PinPad value={pin} onChange={setPin} />
       <ErrorText text={error} />
       {bioOn ? <Button label="Use Face ID / fingerprint" tone="outline" onPress={() => void promptBiometrics().then((ok) => ok && onUnlock())} /> : null}

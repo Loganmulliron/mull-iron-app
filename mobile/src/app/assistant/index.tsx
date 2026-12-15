@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { Button, ErrorText, TextField, TopBar } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
+import { useCompany } from '@/lib/company';
 import { useAuth } from '@/lib/auth';
 import { isDemoMode } from '@/lib/demoApi';
 import { theme } from '@/lib/theme';
@@ -24,6 +25,8 @@ const EXAMPLES = [
 export default function AssistantScreen() {
   const router = useRouter();
   const { user, token, view } = useAuth();
+  const company = useCompany();
+  const assistantName = company?.assistantName ?? 'Ask';
   const [question, setQuestion] = useState(EXAMPLES[0]);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [error, setError] = useState('');
@@ -32,8 +35,8 @@ export default function AssistantScreen() {
   if (!user || !view || !canUseAssistant(view)) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
-        <TopBar title="Ask Mull Iron" />
-        <Text style={{ padding: 16 }}>Ask is for the field superintendent, project manager, safety coordinator, and admin.</Text>
+        <TopBar title={assistantName} />
+        <Text style={{ padding: 16 }}>{assistantName} is for the field superintendent, project manager, safety coordinator, and admin.</Text>
       </View>
     );
   }
@@ -83,7 +86,7 @@ export default function AssistantScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <TopBar title="Ask Mull Iron" subtitle={isDemoMode() ? 'Demo answers — full AI assistant turns on at launch' : 'Reports can be emailed to you'} />
+      <TopBar title={assistantName} subtitle={isDemoMode() ? 'Demo answers — full AI assistant turns on at launch' : 'Reports can be emailed to you'} />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 32 }}>
         <TextField label="Question" value={question} onChangeText={setQuestion} testID="ask-question" />
         <Button testID="ask-send" label={busy ? 'Looking…' : 'Ask'} disabled={busy} onPress={() => void ask()} />
@@ -107,8 +110,8 @@ export default function AssistantScreen() {
             ) : null}
             {turn.mailed ? (
               <View testID="email-preview" style={{ borderWidth: 1, borderColor: theme.line, borderRadius: 12, overflow: 'hidden' }}>
-                <View style={{ backgroundColor: '#2A3E8E', padding: 10 }}>
-                  <Text style={{ color: theme.white, fontWeight: '800' }}>MULL IRON</Text>
+                <View style={{ backgroundColor: theme.blue, padding: 10 }}>
+                  <Text style={{ color: theme.white, fontWeight: '800' }}>{(company?.shortName ?? 'Company').toUpperCase()}</Text>
                 </View>
                 <View style={{ padding: 10, gap: 4 }}>
                   <Text testID="email-sent" style={{ fontWeight: '700' }}>{turn.mailed.message ?? `Email sent to ${turn.mailed.sentTo} with ${turn.mailed.filename}`}</Text>

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { Button, ErrorText, TextField, TopBar } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
+import { useCompany } from '@/lib/company';
 import { useAuth } from '@/lib/auth';
 import { isDemoMode } from '@/lib/demoApi';
 import { theme } from '@/lib/theme';
@@ -33,6 +34,7 @@ export default function JobHoursScreen() {
   const from = Array.isArray(params.from) ? params.from[0] : params.from;
   const to = Array.isArray(params.to) ? params.to[0] : params.to;
   const { token, view } = useAuth();
+  const company = useCompany();
   const [detail, setDetail] = useState<Detail | null>(null);
   const [fieldHours, setFieldHours] = useState('');
   const [shopHours, setShopHours] = useState('');
@@ -103,8 +105,8 @@ export default function JobHoursScreen() {
             {mailNote ? <Text testID="email-sent" style={{ fontWeight: '700' }}>{mailNote}</Text> : null}
             {preview ? (
               <View testID="email-preview" style={{ borderWidth: 1, borderColor: theme.line, borderRadius: 14, overflow: 'hidden' }}>
-                <View style={{ backgroundColor: '#2A3E8E', padding: 12 }}>
-                  <Text style={{ color: theme.white, fontWeight: '800' }}>MULL IRON</Text>
+                <View style={{ backgroundColor: theme.blue, padding: 12 }}>
+                  <Text style={{ color: theme.white, fontWeight: '800' }}>{(company?.shortName ?? 'Company').toUpperCase()}</Text>
                 </View>
                 <View style={{ padding: 12, gap: 6, backgroundColor: theme.white }}>
                   <Text style={{ fontWeight: '800' }}>{preview.subject}</Text>
