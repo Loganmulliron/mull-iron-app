@@ -45,11 +45,14 @@ export async function exportReport(db: Database, user: User, view: ViewRole, bod
   const talks = await db.query(`SELECT created_by_id FROM toolbox_talks WHERE talk_date = $1`, [date]);
   const dailies = await db.query(`SELECT payload FROM ops_records WHERE kind = 'daily'`);
   const dailyRows = dailies.map((row) => JSON.parse(String(row.payload)) as { foremanId: string; reportDate: string });
+  const jhaRows = await db.query(`SELECT job_number, jha_date FROM jhas`);
+  const crewRows = await db.query(`SELECT job_number, user_id FROM crew_assignments`);
   const compliance = foremen.map((foreman) => ({
     name: String(foreman.name),
     timesheet: dayLines.some((row) => String(row.foreman_id) === String(foreman.id) && (row.status === 'submitted' || row.status === 'approved')),
     toolbox: talks.some((row) => String(row.created_by_id) === String(foreman.id)),
     daily: dailyRows.some((row) => row.foremanId === String(foreman.id) && row.reportDate === date),
+    jha: jhaRows.some((row) => String(row.jha_date) === date && crewRows.some((crew) => String(crew.user_id) === String(foreman.id) && String(crew.job_number) === String(row.job_number))),
   }));
   const certRows = await db.query(`SELECT payload FROM ops_records WHERE kind = 'cert'`);
   const certs = expiringCerts(certRows.map((row) => JSON.parse(String(row.payload)) as Certification), today(), query.days ?? 60).map((cert) => ({

@@ -104,7 +104,7 @@ export function composeReport(query: ReportQuery, input: {
   jobs: HoursJob[];
   people: { jobNumber: string; name: string; hours: number }[];
   foremanJobs: string[];
-  compliance: { name: string; timesheet: boolean; toolbox: boolean; daily: boolean }[];
+  compliance: { name: string; timesheet: boolean; toolbox: boolean; daily: boolean; jha: boolean }[];
   certs: { person: string; label: string; expires: string; days: number }[];
   weather: { jobNumber: string; jobName: string; line: string }[];
 }): { ok: true; document: ReportDocument } | { ok: false; error: string } {
@@ -176,9 +176,9 @@ export function composeReport(query: ReportQuery, input: {
         filenameBase: 'daily-compliance',
         rangeLabel: query.from ?? input.generatedAt.slice(0, 10),
         kpis: [{ label: 'Foremen', value: String(input.compliance.length) }],
-        columns: ['Foreman', 'Timesheet', 'Toolbox talk', 'Daily report'],
-        rows: input.compliance.map((row) => [row.name, row.timesheet ? 'Yes' : 'Missing', row.toolbox ? 'Yes' : 'Missing', row.daily ? 'Yes' : 'Missing']),
-        numeric: [false, false, false, false],
+        columns: ['Foreman', 'Timesheet', 'Toolbox talk', 'Daily report', 'JHA'],
+        rows: input.compliance.map((row) => [row.name, row.timesheet ? 'Yes' : 'Missing', row.toolbox ? 'Yes' : 'Missing', row.daily ? 'Yes' : 'Missing', row.jha ? 'Yes' : 'Missing']),
+        numeric: [false, false, false, false, false],
       },
     };
   }

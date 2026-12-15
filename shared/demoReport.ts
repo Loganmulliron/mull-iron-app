@@ -1,6 +1,6 @@
 import { JOB_BUDGETS } from '../content/jobBudgetSeed';
 import { SEED_CERTS } from '../content/complianceSeed';
-import { SEED_CREW } from '../content/fieldOpsSeed';
+import { SEED_CREW, SEED_JHAS } from '../content/fieldOpsSeed';
 import { SEED_USERS } from '../content/publicSeed';
 import { SEED_WEEKS } from '../content/timesheetSeed';
 import { certLabel, daysUntil } from './compliance';
@@ -27,6 +27,7 @@ export function demoReport(query: ReportQuery, userId: string, view: ViewRole, w
     timesheet: lines.some((line) => line.foremanId === foreman.id && line.workDate === date),
     toolbox: false,
     daily: false,
+    jha: SEED_JHAS.some((jha) => jha.jhaDate === date && SEED_CREW.some((row) => row.userId === foreman.id && row.jobNumber === jha.jobNumber)),
   }));
   const windowDays = query.days ?? 60;
   const certs = SEED_CERTS.filter((cert) => daysUntil(cert.expiresOn, today) <= windowDays).map((cert) => ({

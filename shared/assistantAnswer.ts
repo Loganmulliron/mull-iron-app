@@ -1,5 +1,6 @@
 import { JOB_BUDGETS } from '../content/jobBudgetSeed';
 import { SEED_CERTS } from '../content/complianceSeed';
+import { SEED_JHAS } from '../content/fieldOpsSeed';
 import { SEED_NONCONFORMANCES } from '../content/nonconformanceSeed';
 import { SEED_USERS } from '../content/publicSeed';
 import { SEED_WEEKS } from '../content/timesheetSeed';
@@ -66,9 +67,19 @@ export function answerDemoQuestion(question: string, userId: string, today = loc
       (foreman) => !lines.some((line) => line.foremanId === foreman.id && line.workDate === yesterday),
     );
     const names = missing.map((person) => person.name).join(' and ') || 'no one';
+    const photo = SEED_JHAS.find((jha) => jha.source === 'photo');
     return {
-      answer: `For ${yesterday}, ${names} did not have a submitted or approved timesheet. Drafts do not count as turned in.`,
-      links: [{ label: 'All jobs', href: '/hours' }],
+      answer: `For ${yesterday}, ${names} did not have a submitted or approved timesheet. Drafts do not count as turned in. A photo of a completed JHA counts for that job and date${photo ? `. Job ${photo.jobNumber} has a photo proof dated ${photo.jhaDate}` : ''}.`,
+      links: [{ label: 'JHAs', href: '/jha' }],
+      report,
+    };
+  }
+
+  if (report?.kind === 'daily-compliance') {
+    const photo = SEED_JHAS.find((jha) => jha.source === 'photo');
+    return {
+      answer: `Daily compliance looks at timesheets, toolbox talks, daily reports, and JHAs. A submitted JHA photo counts as a completed JHA for that job and date${photo ? `. Job ${photo.jobNumber} already has photo proof for ${photo.jhaDate}` : ''}.`,
+      links: [{ label: 'JHAs', href: '/jha' }],
       report,
     };
   }

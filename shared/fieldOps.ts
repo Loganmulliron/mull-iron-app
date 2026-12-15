@@ -26,8 +26,8 @@ export type JhaTask = {
   control: string;
 };
 
-/** `app` is written here. `import` is reserved for a PDF or another safety system. */
-export type JhaSource = 'app' | 'import';
+/** `app` is written here. `import` is a file from another system. `photo` is a camera shot or screenshot of a completed sheet. */
+export type JhaSource = 'app' | 'import' | 'photo';
 
 export type JhaAck = {
   userId: string;
@@ -50,6 +50,9 @@ export type Jha = {
   source: JhaSource;
   sourceNote: string;
   acknowledgements: JhaAck[];
+  /** Compressed images for a photo proof. Empty for a written JHA. */
+  photos?: string[];
+  submittedById?: string | null;
 };
 
 export type ShipmentStatus = 'scheduled' | 'loaded' | 'in_transit' | 'delivered';

@@ -6,7 +6,7 @@ Demo PIN for every sample person: `1111`. Password: `demo1234`.
 
 | Role | Demo person | Sees |
 | --- | --- | --- |
-| Field | Marcus Hale | Safety, own timesheets, toolbox sign-off, JHA acknowledge, near miss, nonconformance, own certs, contacts. No job hours, budgets, or other people's data. |
+| Field | Marcus Hale | Safety, own timesheets, toolbox sign-off, JHA acknowledge and photo proof for their jobs, near miss, nonconformance, own certs, contacts. No job hours, budgets, or other people's data. |
 | Shop | Parker Singh | The field list, plus shipping loads. |
 | Foreman | Dana Okonkwo | Field items, the crew's timesheets, toolbox talks, daily reports, inspections, and job hours for Dana's jobs (used and remaining). No field/shop split editor. |
 | Field Superintendent | Morgan Blake | Every active job: hours allotted, used, and remaining, a date range, All jobs weather, daily compliance, tagged-out equipment, near misses, and Ask Mull Iron. |
@@ -19,5 +19,7 @@ Job 260155 is active and has no project manager, so it shows on the field superi
 Ask Mull Iron is read-only. In the browser demo it answers from sample data. On the server, `POST /api/assistant` calls the model in `ASSISTANT_MODEL` with `ASSISTANT_API_KEY` and only offers tools that role may use.
 
 Hour alerts go to the assigned project manager and the field superintendent. Field, shop, and foreman do not receive them. See [hour-alerts.md](hour-alerts.md).
+
+A photo or screenshot of a finished JHA can be submitted from the JHA screen. It is stored with source `photo` and counts as a completed JHA for that job and date. Field and foreman see proof for their jobs. A project manager sees assigned jobs. The field superintendent, safety coordinator, and admin see every job.
 
 Ask Mull Iron can email a PDF or Excel report only to the signed-in person's own address. A project manager's file includes only their jobs. The field superintendent can export every job, daily compliance, and weather. The safety coordinator can export expiring certifications. Field, shop, and foreman cannot export those reports. See [report-exports.md](report-exports.md).

@@ -1,3 +1,4 @@
+import { JHA_SHEET_PHOTO } from './jhaSheetPhoto';
 import type { CrewAssignment, Jha, Shipment, ToolboxTalk } from '../shared/fieldOps';
 
 export const SEED_CREW: CrewAssignment[] = [
@@ -48,6 +49,25 @@ export const SEED_JHAS: Jha[] = [
     source: 'app',
     sourceNote: '',
     acknowledgements: [],
+    photos: [],
+  },
+  {
+    id: 'jha-260149-photo',
+    jobNumber: '260149',
+    jobName: 'North yard steel (example)',
+    title: 'Steel erection - north bay',
+    jhaDate: '2026-12-09',
+    tasks: [],
+    ppe: '',
+    tieOffPlan: '',
+    competentPerson: '',
+    signedOffBy: 'Dana Okonkwo',
+    signedOffAt: '2026-12-09T14:10:00.000Z',
+    source: 'photo',
+    sourceNote: 'Steel erection - north bay',
+    acknowledgements: [],
+    photos: [JHA_SHEET_PHOTO],
+    submittedById: 'user-dana',
   },
 ];
 

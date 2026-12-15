@@ -268,7 +268,8 @@ export function routeReport(db: Store, method: string, url: URL, body: Record<st
       timesheet: false,
       toolboxTalk: (db.talks ?? []).some((talk) => talk.talkDate === date && talk.createdById === foreman.id),
       dailyReport: bag(db, 'dailyReports', SEED_DAILY).some((report) => report.reportDate === date && report.foremanId === foreman.id),
-      openJhaAcks: (db.jhas ?? []).filter((jha) => jha.acknowledgements.length === 0 && jha.jhaDate <= date).length,
+      jha: (db.jhas ?? []).some((jha) => jha.jhaDate === date && (db.crew ?? []).some((row) => row.userId === foreman.id && row.jobNumber === jha.jobNumber)),
+      openJhaAcks: (db.jhas ?? []).filter((jha) => jha.source !== 'photo' && jha.acknowledgements.length === 0 && jha.jhaDate <= date).length,
     }));
     return { status: 200, json: { date, foremen: rows, notification: notifySafetyCoordinator({ windowDays: 0, certs: [] }) } };
   }

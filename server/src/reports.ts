@@ -257,18 +257,23 @@ export function mountReportRoutes(app: Express, db: Database, auth: Auth) {
     const foremen = await db.query(`SELECT id, name FROM users WHERE role = 'foreman' AND active = TRUE`);
     const talks = await db.query(`SELECT created_by_id, talk_date FROM toolbox_talks`);
     const dailies = (await rows(db, 'daily')).map((row) => read<DailyReport>(row));
-    const jhas = await db.query('SELECT acknowledgements_json, jha_date FROM jhas');
-    const result = foremen.map((foreman) => ({
-      foremanId: String(foreman.id),
-      foremanName: String(foreman.name),
-      date,
-      toolboxTalk: talks.some((row) => String(row.created_by_id) === String(foreman.id) && String(row.talk_date) === date),
-      dailyReport: dailies.some((report) => report.foremanId === String(foreman.id) && report.reportDate === date),
-      openJhaAcks: jhas.filter((row) => {
-        const acks = JSON.parse(String(row.acknowledgements_json ?? '[]')) as unknown[];
-        return String(row.jha_date) <= date && acks.length === 0;
-      }).length,
-    }));
+    const jhas = await db.query('SELECT job_number, jha_date, source, acknowledgements_json FROM jhas');
+    const crew = await db.query('SELECT job_number, user_id FROM crew_assignments');
+    const result = foremen.map((foreman) => {
+      const jobs = crew.filter((row) => String(row.user_id) === String(foreman.id)).map((row) => String(row.job_number));
+      return {
+        foremanId: String(foreman.id),
+        foremanName: String(foreman.name),
+        date,
+        toolboxTalk: talks.some((row) => String(row.created_by_id) === String(foreman.id) && String(row.talk_date) === date),
+        dailyReport: dailies.some((report) => report.foremanId === String(foreman.id) && report.reportDate === date),
+        jha: jhas.some((row) => String(row.jha_date) === date && jobs.includes(String(row.job_number))),
+        openJhaAcks: jhas.filter((row) => {
+          const acks = JSON.parse(String(row.acknowledgements_json ?? '[]')) as unknown[];
+          return row.source !== 'photo' && String(row.jha_date) <= date && acks.length === 0;
+        }).length,
+      };
+    });
     res.json({ date, foremen: result });
   });
 

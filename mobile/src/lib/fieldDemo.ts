@@ -11,7 +11,11 @@ import {
   type Shipment,
   type ToolboxTalk,
 } from '../../../shared/fieldOps';
+import { JOB_BUDGETS } from '../../../content/jobBudgetSeed';
+import { canSeeJha, canSubmitJhaPhoto, readPhotoJha } from '../../../shared/jhaPhoto';
+import { defaultView, type ViewRole } from '../../../shared/roles';
 import type { Role } from '../../../shared/types';
+import { getActiveView } from './viewRole';
 
 export class FieldHttp extends Error {
   status: number;
@@ -161,9 +165,47 @@ export function routeField(
   }
 
   if (method === 'GET' && path === '/api/jhas') {
-    userFrom(token);
-    const jhas = db.jhas.filter((item) => !job || item.jobNumber === job).sort((a, b) => b.jhaDate.localeCompare(a.jhaDate));
+    const user = userFrom(token);
+    const view = (getActiveView() as ViewRole | null) ?? defaultView(user);
+    const crewJobNumbers = db.crew.filter((row) => row.userId === user.id).map((row) => row.jobNumber);
+    const pmJobNumbers = JOB_BUDGETS.filter((item) => item.pmUserId === user.id).map((item) => item.jobNumber);
+    const jhas = db.jhas
+      .filter((item) => !job || item.jobNumber === job)
+      .filter((item) => canSeeJha({ view, userId: user.id, jobNumber: item.jobNumber, submittedById: item.submittedById, crewJobNumbers, pmJobNumbers }))
+      .sort((a, b) => b.jhaDate.localeCompare(a.jhaDate));
     return { status: 200, json: { jhas } };
+  }
+  if (method === 'POST' && path === '/api/jhas/photo') {
+    const user = userFrom(token);
+    const view = (getActiveView() as ViewRole | null) ?? defaultView(user);
+    const parsed = readPhotoJha(body);
+    if (!parsed.ok) throw new FieldHttp(400, parsed.error);
+    const crewJobNumbers = db.crew.filter((row) => row.userId === user.id).map((row) => row.jobNumber);
+    const pmJobNumbers = JOB_BUDGETS.filter((item) => item.pmUserId === user.id).map((item) => item.jobNumber);
+    if (!canSubmitJhaPhoto({ view, jobNumber: parsed.value.jobNumber, crewJobNumbers, pmJobNumbers })) {
+      throw new FieldHttp(403, 'You do not have access to that job.');
+    }
+    const now = new Date().toISOString();
+    const jha: Jha = {
+      id: nid(db, 'jha'),
+      jobNumber: parsed.value.jobNumber,
+      jobName: parsed.value.jobName,
+      title: parsed.value.note || 'Photo proof',
+      jhaDate: parsed.value.jhaDate,
+      tasks: [],
+      ppe: '',
+      tieOffPlan: '',
+      competentPerson: '',
+      signedOffBy: user.name,
+      signedOffAt: now,
+      source: 'photo',
+      sourceNote: parsed.value.note,
+      acknowledgements: [],
+      photos: parsed.value.photos,
+      submittedById: user.id,
+    };
+    db.jhas.unshift(jha);
+    return { status: 201, json: { jha } };
   }
   if (method === 'POST' && path === '/api/jhas') {
     const user = userFrom(token);

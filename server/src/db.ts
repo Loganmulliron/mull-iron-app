@@ -212,7 +212,9 @@ CREATE TABLE IF NOT EXISTS jhas (
   signed_off_at TEXT,
   source TEXT NOT NULL DEFAULT 'app',
   source_note TEXT NOT NULL DEFAULT '',
-  acknowledgements_json TEXT NOT NULL DEFAULT '[]'
+  acknowledgements_json TEXT NOT NULL DEFAULT '[]',
+  photos_json TEXT NOT NULL DEFAULT '[]',
+  submitted_by_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS shipments (
@@ -328,6 +330,8 @@ export async function migrate(db: Database): Promise<void> {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS pin_hash TEXT NOT NULL DEFAULT '';
     ALTER TABLE site_plans ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
     ALTER TABLE site_plans ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+    ALTER TABLE jhas ADD COLUMN IF NOT EXISTS photos_json TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE jhas ADD COLUMN IF NOT EXISTS submitted_by_id TEXT;
   `);
 }
 

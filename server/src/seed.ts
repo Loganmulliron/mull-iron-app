@@ -65,9 +65,9 @@ async function ensureField(db: Database): Promise<void> {
     for (const jha of SEED_JHAS) {
       await db.query(
         `INSERT INTO jhas
-          (id, job_number, job_name, title, jha_date, tasks_json, ppe, tie_off_plan, competent_person, signed_off_by, signed_off_at, source, source_note, acknowledgements_json)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-        [jha.id, jha.jobNumber, jha.jobName, jha.title, jha.jhaDate, JSON.stringify(jha.tasks), jha.ppe, jha.tieOffPlan, jha.competentPerson, jha.signedOffBy, jha.signedOffAt, jha.source, jha.sourceNote, JSON.stringify(jha.acknowledgements)],
+          (id, job_number, job_name, title, jha_date, tasks_json, ppe, tie_off_plan, competent_person, signed_off_by, signed_off_at, source, source_note, acknowledgements_json, photos_json, submitted_by_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+        [jha.id, jha.jobNumber, jha.jobName, jha.title, jha.jhaDate, JSON.stringify(jha.tasks), jha.ppe, jha.tieOffPlan, jha.competentPerson, jha.signedOffBy, jha.signedOffAt, jha.source, jha.sourceNote, JSON.stringify(jha.acknowledgements), JSON.stringify(jha.photos ?? []), jha.submittedById ?? null],
       );
     }
   }

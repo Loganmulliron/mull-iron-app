@@ -11,9 +11,11 @@ import {
   type Shipment,
   type ToolboxTalk,
 } from '../../shared/fieldOps';
+import { canSeeJha, canSubmitJhaPhoto, readPhotoJha } from '../../shared/jhaPhoto';
 import type { User } from '../../shared/types';
 import type { Database, Row } from './db';
 import { HttpError } from './http';
+import { viewFrom } from './hoursRoutes';
 
 type Auth = {
   requireUser(req: Request): Promise<User>;
@@ -80,9 +82,11 @@ function mapJha(row: Row): Jha {
     competentPerson: String(row.competent_person ?? ''),
     signedOffBy: String(row.signed_off_by ?? ''),
     signedOffAt: row.signed_off_at == null ? null : String(row.signed_off_at),
-    source: row.source === 'import' ? 'import' : 'app',
+    source: row.source === 'import' ? 'import' : row.source === 'photo' ? 'photo' : 'app',
     sourceNote: String(row.source_note ?? ''),
     acknowledgements: parseJson<JhaAck[]>(row.acknowledgements_json, []),
+    photos: parseJson<string[]>(row.photos_json, []),
+    submittedById: row.submitted_by_id == null ? null : String(row.submitted_by_id),
   };
 }
 
@@ -213,13 +217,46 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
   });
 
   app.get('/api/jhas', async (req, res) => {
-    await auth.requireUser(req);
+    const user = await auth.requireUser(req);
+    const view = viewFrom(req, user);
     const job = queryValue(req.query.job);
     const rows = await db.query(
       `SELECT * FROM jhas WHERE ($1 = '' OR job_number = $1) ORDER BY jha_date DESC`,
       [job],
     );
-    res.json({ jhas: rows.map(mapJha) });
+    const crew = await db.query('SELECT job_number FROM crew_assignments WHERE user_id = $1', [user.id]);
+    const budgets = await db.query('SELECT job_number FROM job_budgets WHERE pm_user_id = $1', [user.id]);
+    const crewJobNumbers = crew.map((row) => String(row.job_number));
+    const pmJobNumbers = budgets.map((row) => String(row.job_number));
+    const jhas = rows.map(mapJha).filter((item) =>
+      canSeeJha({ view, userId: user.id, jobNumber: item.jobNumber, submittedById: item.submittedById, crewJobNumbers, pmJobNumbers }),
+    );
+    res.json({ jhas });
+  });
+
+  app.post('/api/jhas/photo', async (req, res) => {
+    const user = await auth.requireUser(req);
+    const view = viewFrom(req, user);
+    const parsed = readPhotoJha(req.body);
+    if (!parsed.ok) throw new HttpError(400, parsed.error);
+    const crew = await db.query('SELECT job_number FROM crew_assignments WHERE user_id = $1', [user.id]);
+    const budgets = await db.query('SELECT job_number FROM job_budgets WHERE pm_user_id = $1', [user.id]);
+    const crewJobNumbers = crew.map((row) => String(row.job_number));
+    const pmJobNumbers = budgets.map((row) => String(row.job_number));
+    if (!canSubmitJhaPhoto({ view, jobNumber: parsed.value.jobNumber, crewJobNumbers, pmJobNumbers })) {
+      throw new HttpError(403, 'You do not have access to that job.');
+    }
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    const value = parsed.value;
+    await db.query(
+      `INSERT INTO jhas
+        (id, job_number, job_name, title, jha_date, tasks_json, ppe, tie_off_plan, competent_person, signed_off_by, signed_off_at, source, source_note, acknowledgements_json, photos_json, submitted_by_id)
+       VALUES ($1,$2,$3,$4,$5,'[]','','','',$6,$7,'photo',$8,'[]',$9,$10)`,
+      [id, value.jobNumber, value.jobName, value.note || 'Photo proof', value.jhaDate, user.name, now, value.note, JSON.stringify(value.photos), user.id],
+    );
+    const rows = await db.query('SELECT * FROM jhas WHERE id = $1', [id]);
+    res.status(201).json({ jha: mapJha(rows[0]) });
   });
 
   app.post('/api/jhas', async (req, res) => {
