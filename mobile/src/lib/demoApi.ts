@@ -819,6 +819,21 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     if (view === 'worker' || view === 'safetyCoordinator') throw new DemoHttp(403, 'You do not have access to that.');
     return json(200, { receipts: db.shopReceipts ?? [] });
   }
+  const receiptMatch = path.match(/^\/api\/shop\/receipts\/([^/]+)$/);
+  if (receiptMatch && method === 'PUT') {
+    const user = requireUser(options.token);
+    const view = activeView(user);
+    if (view !== 'shop' && view !== 'admin' && view !== 'fieldSuperintendent' && view !== 'projectManager') {
+      throw new DemoHttp(403, 'You do not have access to that.');
+    }
+    const receipt = (db.shopReceipts ?? []).find((item) => item.id === decodeURIComponent(receiptMatch[1]));
+    if (!receipt) throw new DemoHttp(404, 'Delivery not found.');
+    const status = String(body.status ?? '');
+    if (!['expected', 'received', 'partial', 'issue'].includes(status)) throw new DemoHttp(400, 'Pick a status.');
+    receipt.status = status as typeof receipt.status;
+    if (status === 'received' || status === 'partial') receipt.receivedOn = localISODate(new Date());
+    return json(200, { receipt });
+  }
 
   if (path.startsWith('/api/integrations/workmax')) {
     if (method === 'POST' && path === '/api/integrations/workmax/sync') {

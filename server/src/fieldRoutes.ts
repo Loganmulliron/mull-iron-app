@@ -14,7 +14,7 @@ import {
 } from '../../shared/fieldOps';
 import { canSeeJha, canSubmitJhaPhoto, readPhotoJha } from '../../shared/jhaPhoto';
 import { companyById, MULL_COMPANY } from '../../shared/company';
-import { canEditDeliveries, canSeeDeliveries, visibleJobNumbers } from '../../shared/shop';
+import { applyBoardChange, canEditDeliveries, canSeeDeliveries, readBoardCreate, visibleJobNumbers } from '../../shared/shop';
 import type { User } from '../../shared/types';
 import type { Database, Row } from './db';
 import { HttpError } from './http';
@@ -104,6 +104,7 @@ function mapShipment(row: Row): Shipment {
     truck: String(row.truck ?? ''),
     driver: String(row.driver ?? ''),
     shipDate: String(row.ship_date),
+    shipTime: String(row.ship_time ?? ''),
     status: String(row.status) as Shipment['status'],
     deliveryNote: String(row.delivery_note ?? ''),
     deliveryPhoto: row.delivery_photo == null || row.delivery_photo === '' ? null : String(row.delivery_photo),
@@ -352,17 +353,18 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
     if (!canEditDeliveries(view)) throw new HttpError(403, 'You do not have access to that.');
-    const parsed = readShipmentInput(req.body);
+    const parsed = req.body?.board ? readBoardCreate(req.body) : readShipmentInput(req.body);
     if (!parsed.ok) throw new HttpError(400, parsed.error);
     const allowed = await allowedJobs(user, view);
     if (!allowed.has(parsed.value.jobNumber)) throw new HttpError(403, 'You do not have access to that job.');
     const id = randomUUID();
     const value = parsed.value;
+    const now = new Date().toISOString();
     await db.query(
       `INSERT INTO shipments
-        (id, job_number, job_name, load_number, pieces, truck, driver, ship_date, status, delivery_note, delivery_photo, delivered_at, delivered_by, source)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'',NULL,NULL,NULL,'demo')`,
-      [id, value.jobNumber, value.jobName, value.loadNumber, value.pieces, value.truck, value.driver, value.shipDate, value.status],
+        (id, job_number, job_name, load_number, pieces, truck, driver, ship_date, ship_time, status, delivery_note, delivery_photo, delivered_at, delivered_by, source, weight_lb, notes, history_json)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'',NULL,NULL,NULL,'demo',$11,$12,$13)`,
+      [id, value.jobNumber, value.jobName, value.loadNumber, value.pieces, value.truck, value.driver, value.shipDate, value.shipTime ?? '', value.status, value.weightLb ?? null, value.notes ?? '', JSON.stringify([{ status: value.status, at: now, by: user.name, note: 'Added' }])],
     );
     const rows = await db.query('SELECT * FROM shipments WHERE id = $1', [id]);
     res.status(201).json({ shipment: mapShipment(rows[0]) });
@@ -377,15 +379,22 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
     if (!existing[0]) throw new HttpError(404, 'Load not found.');
     const allowed = await allowedJobs(user, view);
     if (!allowed.has(String(existing[0].job_number))) throw new HttpError(404, 'Load not found.');
-    const parsed = readShipmentInput({ ...req.body, jobNumber: existing[0].job_number, jobName: existing[0].job_name });
-    if (!parsed.ok) throw new HttpError(400, parsed.error);
-    const value = parsed.value;
     const current = mapShipment(existing[0]);
-    const history = current.history ?? [];
-    if (value.status !== current.status) history.push({ status: value.status, at: new Date().toISOString(), by: user.name });
+    let next = current;
+    if (req.body?.board) {
+      const board = applyBoardChange(current, req.body, user.name, new Date().toISOString());
+      if (!board.ok) throw new HttpError(400, board.error);
+      next = board.shipment;
+    } else {
+      const parsed = readShipmentInput({ ...req.body, jobNumber: existing[0].job_number, jobName: existing[0].job_name });
+      if (!parsed.ok) throw new HttpError(400, parsed.error);
+      const history = [...(current.history ?? [])];
+      if (parsed.value.status !== current.status) history.push({ status: parsed.value.status, at: new Date().toISOString(), by: user.name });
+      next = { ...current, ...parsed.value, history };
+    }
     const rows = await db.query(
-      `UPDATE shipments SET load_number=$1, pieces=$2, truck=$3, driver=$4, ship_date=$5, status=$6, notes=$7, weight_lb=$8, history_json=$9 WHERE id=$10 RETURNING *`,
-      [value.loadNumber, value.pieces, value.truck, value.driver, value.shipDate, value.status, value.deliveryNote || current.notes || '', current.weightLb ?? null, JSON.stringify(history), id],
+      `UPDATE shipments SET load_number=$1, pieces=$2, truck=$3, driver=$4, ship_date=$5, ship_time=$6, status=$7, notes=$8, weight_lb=$9, history_json=$10 WHERE id=$11 RETURNING *`,
+      [next.loadNumber, next.pieces, next.truck, next.driver, next.shipDate, next.shipTime ?? '', next.status, next.notes ?? '', next.weightLb ?? null, JSON.stringify(next.history ?? []), id],
     );
     res.json({ shipment: mapShipment(rows[0]) });
   });
@@ -407,6 +416,33 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
         status: String(row.status),
         notes: String(row.notes ?? ''),
       })),
+    });
+  });
+
+  app.put('/api/shop/receipts/:id', async (req, res) => {
+    const user = await auth.requireUser(req);
+    const view = viewFrom(req, user);
+    if (!canEditDeliveries(view)) throw new HttpError(403, 'You do not have access to that.');
+    const id = param(req.params.id);
+    const status = String(req.body?.status ?? '');
+    if (!['expected', 'received', 'partial', 'issue'].includes(status)) throw new HttpError(400, 'Pick a status.');
+    const existing = await db.query('SELECT id FROM shop_receipts WHERE id = $1', [id]);
+    if (!existing[0]) throw new HttpError(404, 'Delivery not found.');
+    const receivedOn = status === 'received' || status === 'partial' ? new Date().toISOString().slice(0, 10) : null;
+    await db.query(`UPDATE shop_receipts SET status = $1, received_on = COALESCE($2, received_on) WHERE id = $3`, [status, receivedOn, id]);
+    const rows = await db.query('SELECT * FROM shop_receipts WHERE id = $1', [id]);
+    const row = rows[0];
+    res.json({
+      receipt: {
+        id: String(row.id),
+        supplier: String(row.supplier),
+        poNumber: String(row.po_number),
+        description: String(row.description),
+        expectedOn: String(row.expected_on),
+        receivedOn: row.received_on == null ? null : String(row.received_on),
+        status: String(row.status),
+        notes: String(row.notes ?? ''),
+      },
     });
   });
 

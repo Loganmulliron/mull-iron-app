@@ -25,6 +25,9 @@ export type Company = {
   emailReplyTo: string;
   tagline: string;
   features: CompanyFeatures;
+  /** Shop yard, used by the live board weather line. */
+  latitude?: number;
+  longitude?: number;
 };
 
 export type Brand = { name: string; color: string };
@@ -53,6 +56,8 @@ export const MULL_COMPANY: Company = {
   emailReplyTo: 'office@example.com',
   tagline: 'Structural steel · Local 17 · Cleveland',
   features: { weather: true, workmax: true, shop: true },
+  latitude: 41.4993,
+  longitude: -81.6944,
 };
 
 const DEMO_GREEN = '#0F6E56';
@@ -73,6 +78,8 @@ export const DEMO_COMPANY: Company = {
   emailReplyTo: 'office@demo-steel.example',
   tagline: 'Field operations · Pittsburgh',
   features: { weather: true, workmax: false, shop: true },
+  latitude: 40.4406,
+  longitude: -79.9959,
 };
 
 export function companyByCode(code: string, companies: Company[] = [MULL_COMPANY, DEMO_COMPANY]): Company | null {

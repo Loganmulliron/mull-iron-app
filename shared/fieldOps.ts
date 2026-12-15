@@ -69,6 +69,8 @@ export type Shipment = {
   truck: string;
   driver: string;
   shipDate: string;
+  /** Planned time at the shop, `HH:MM` in the company timezone. */
+  shipTime?: string;
   status: ShipmentStatus;
   deliveryNote: string;
   deliveryPhoto: string | null;
@@ -82,7 +84,7 @@ export type Shipment = {
 };
 
 export type LoadPiece = { mark: string; qty: number; weightLb: number };
-export type LoadEvent = { status: ShipmentStatus; at: string; by: string };
+export type LoadEvent = { status: ShipmentStatus; at: string; by: string; note?: string };
 
 export const SHIPMENT_STATUSES: { id: ShipmentStatus; label: string }[] = [
   { id: 'scheduled', label: 'Ready' },

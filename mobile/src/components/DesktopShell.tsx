@@ -12,6 +12,11 @@ import { canUseAssistant, heldRoles, viewLabel, type ViewRole } from '../../../s
 
 type Filters = { job: string; search: string; setJob: (value: string) => void; setSearch: (value: string) => void };
 const FiltersContext = createContext<Filters>({ job: '', search: '', setJob: () => undefined, setSearch: () => undefined });
+const KioskContext = createContext<{ kiosk: boolean; setKiosk: (value: boolean) => void }>({ kiosk: false, setKiosk: () => undefined });
+
+export function useKiosk() {
+  return useContext(KioskContext);
+}
 
 export function useDesktopFilters(): Filters {
   return useContext(FiltersContext);
@@ -30,6 +35,7 @@ export function DesktopShell({ children }: { children: ReactNode }) {
   const [search, setSearch] = useState('');
   const [menu, setMenu] = useState(false);
   const [ask, setAsk] = useState(false);
+  const [kiosk, setKiosk] = useState(false);
   if (!user || !view) return <>{children}</>;
   const nav = desktopNav(view).filter((item) => {
     if (item.href === '/weather' && company && !company.features.weather) return false;
@@ -40,10 +46,10 @@ export function DesktopShell({ children }: { children: ReactNode }) {
   if (view === 'admin' && !nav.some((item) => item.href === '/company')) nav.push({ id: 'company', label: 'Company', href: '/company' });
   const office = isOfficeView(view);
 
-  return (
+  const frame = (
     <FiltersContext.Provider value={{ job, search, setJob, setSearch }}>
-      <View testID="desktop-shell" style={{ flex: 1, flexDirection: 'row', backgroundColor: theme.bg }}>
-        <View style={{ width: 220, backgroundColor: theme.blue, paddingTop: 20, paddingHorizontal: 12, gap: 16 }}>
+      <View testID={kiosk ? 'kiosk-frame' : 'desktop-shell'} style={{ flex: 1, flexDirection: 'row', backgroundColor: theme.bg }}>
+        {kiosk ? null : <View style={{ width: 220, backgroundColor: theme.blue, paddingTop: 20, paddingHorizontal: 12, gap: 16 }}>
           <Wordmark light />
           <View style={{ gap: 2 }}>
             {nav.map((item) => {
@@ -55,8 +61,9 @@ export function DesktopShell({ children }: { children: ReactNode }) {
               );
             })}
           </View>
-        </View>
+        </View>}
         <View style={{ flex: 1 }}>
+          {kiosk ? null : (
           <View style={{ height: 56, borderBottomWidth: 1, borderBottomColor: theme.line, backgroundColor: theme.white, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 10 }}>
             <TextInput
               testID="desktop-job-filter"
@@ -86,7 +93,8 @@ export function DesktopShell({ children }: { children: ReactNode }) {
               <Text style={{ color: theme.muted, fontSize: 12 }}>{viewLabel(view)}</Text>
             </Pressable>
           </View>
-          {menu ? (
+          )}
+          {menu && !kiosk ? (
             <View testID="desktop-user-menu" style={{ position: 'absolute', right: 16, top: 56, zIndex: 5, backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 12, gap: 8, minWidth: 200 }}>
               <Text testID="viewing-as" style={{ color: theme.muted, fontWeight: '700' }}>Viewing as: {viewLabel(view)}</Text>
               {heldRoles(user).map((role) => (
@@ -105,4 +113,5 @@ export function DesktopShell({ children }: { children: ReactNode }) {
       </View>
     </FiltersContext.Provider>
   );
+  return <KioskContext.Provider value={{ kiosk, setKiosk }}>{frame}</KioskContext.Provider>;
 }

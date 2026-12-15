@@ -24,6 +24,10 @@ export default function ShopHub() {
           <Text style={{ fontSize: 18, fontWeight: '800' }}>Deliveries</Text>
           <Text style={{ color: theme.muted }}>Loads leaving the shop, and material coming in.</Text>
         </Pressable>
+        <Pressable testID="shop-live" onPress={() => router.push('/shop/live')} style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 14, padding: 16, gap: 4 }}>
+          <Text style={{ fontSize: 18, fontWeight: '800' }}>Live board</Text>
+          <Text style={{ color: theme.muted }}>Shop TV or tablet. Drag a load when its status changes.</Text>
+        </Pressable>
         <Text style={{ color: theme.muted }}>Cut list, piece status, and shop safety are not built yet. A PowerFab shipping import comes later.</Text>
       </ScrollView>
     </View>

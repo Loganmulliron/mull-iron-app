@@ -221,6 +221,24 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   setActiveView('shop');
   const shopLoads = handleDemo('/api/shop/deliveries', { token: 'demo.user-parker' });
   assert.equal((shopLoads.json as { shipments: { jobNumber: string }[] }).shipments.some((load) => load.jobNumber === '260149'), true);
+  const moved = handleDemo('/api/shipments/load-260152-2', {
+    method: 'PUT',
+    token: 'demo.user-parker',
+    body: { board: true, status: 'in_transit' },
+  });
+  assert.equal(moved.status, 200);
+  const movedLoad = (moved.json as { shipment: { status: string; history: { by: string; note?: string }[] } }).shipment;
+  assert.equal(movedLoad.status, 'in_transit');
+  assert.equal(movedLoad.history.at(-1)?.by, 'Parker Singh');
+  assert.equal(movedLoad.history.at(-1)?.note, 'Shipped');
+  setActiveView('foreman');
+  const boardBlocked = handleDemo('/api/shipments/load-260152-2', {
+    method: 'PUT',
+    token: 'demo.user-dana',
+    body: { board: true, status: 'delivered' },
+  });
+  assert.equal(boardBlocked.status, 403);
+  setActiveView('shop');
   setActiveView(null);
   setActiveView('admin');
   const demoPin = handleDemo('/api/auth/pin', { method: 'POST', body: { userId: 'user-riley', pin: '1111', view: 'admin', code: '2020' } });

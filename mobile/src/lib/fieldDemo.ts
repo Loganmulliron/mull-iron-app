@@ -13,7 +13,7 @@ import {
   type ToolboxTalk,
 } from '../../../shared/fieldOps';
 import { JOB_BUDGETS } from '../../../content/jobBudgetSeed';
-import { canEditDeliveries, canSeeDeliveries, visibleJobNumbers } from '../../../shared/shop';
+import { applyBoardChange, canEditDeliveries, canSeeDeliveries, readBoardCreate, visibleJobNumbers } from '../../../shared/shop';
 import { canCloseNcrs, jobsForOffice } from '../../../shared/desktop';
 import { canSeeJha, canSubmitJhaPhoto, readPhotoJha } from '../../../shared/jhaPhoto';
 import { defaultView, type ViewRole } from '../../../shared/roles';
@@ -273,6 +273,21 @@ export function routeField(
     const user = userFrom(token);
     const view = (getActiveView() as ViewRole | null) ?? defaultView(user);
     if (!canEditDeliveries(view)) throw new FieldHttp(403, 'You do not have access to that.');
+    if (body.board) {
+      const created = readBoardCreate(body);
+      if (!created.ok) throw new FieldHttp(400, created.error);
+      const shipment: Shipment = {
+        id: nid(db, 'load'),
+        ...created.value,
+        deliveryPhoto: null,
+        deliveredAt: null,
+        deliveredBy: null,
+        source: 'demo',
+        history: [{ status: created.value.status, at: new Date().toISOString(), by: user.name, note: 'Added' }],
+      };
+      db.shipments.unshift(shipment);
+      return { status: 201, json: { shipment } };
+    }
     const parsed = readShipmentInput(body);
     if (!parsed.ok) throw new FieldHttp(400, parsed.error);
     const shipment: Shipment = {
@@ -305,9 +320,16 @@ export function routeField(
   const shipMatch = path.match(/^\/api\/shipments\/([^/]+)$/);
   if (shipMatch && method === 'PUT') {
     const user = userFrom(token);
-    need(user.role, 'shop', 'admin');
+    const view = (getActiveView() as ViewRole | null) ?? defaultView(user);
+    if (!canEditDeliveries(view)) throw new FieldHttp(403, 'You do not have access to that.');
     const shipment = db.shipments.find((item) => item.id === decodeURIComponent(shipMatch[1]));
     if (!shipment) throw new FieldHttp(404, 'Load not found.');
+    if (body.board) {
+      const changed = applyBoardChange(shipment, body, user.name, new Date().toISOString());
+      if (!changed.ok) throw new FieldHttp(400, changed.error);
+      Object.assign(shipment, changed.shipment);
+      return { status: 200, json: { shipment } };
+    }
     const parsed = readShipmentInput({ ...body, jobNumber: shipment.jobNumber, jobName: shipment.jobName });
     if (!parsed.ok) throw new FieldHttp(400, parsed.error);
     Object.assign(shipment, parsed.value);

@@ -83,6 +83,7 @@ export const DEMO_SHIPMENTS: Shipment[] = [
     truck: 'Example truck 7',
     driver: 'Jordan Hale (example)',
     shipDate: '2026-12-15',
+    shipTime: '08:00',
     status: 'scheduled',
     deliveryNote: '',
     deliveryPhoto: null,

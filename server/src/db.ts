@@ -410,6 +410,7 @@ export async function migrate(db: Database): Promise<void> {
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS notes TEXT NOT NULL DEFAULT '';
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS pieces_json TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS history_json TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE shipments ADD COLUMN IF NOT EXISTS ship_time TEXT NOT NULL DEFAULT '';
   `);
   const tenantTables = [
     'users', 'job_sites', 'contacts', 'timesheet_weeks', 'timesheet_lines', 'site_plans', 'nonconformances',
