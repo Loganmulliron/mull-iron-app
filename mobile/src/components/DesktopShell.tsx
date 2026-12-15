@@ -34,7 +34,7 @@ export function DesktopShell({ children }: { children: ReactNode }) {
   const nav = desktopNav(view).filter((item) => {
     if (item.href === '/weather' && company && !company.features.weather) return false;
     if (item.href === '/integrations' && company && !company.features.workmax) return false;
-    if (item.href === '/shipping' && company && !company.features.shop) return false;
+    if ((item.href === '/shipping' || item.href === '/shop') && company && !company.features.shop) return false;
     return true;
   });
   if (view === 'admin' && !nav.some((item) => item.href === '/company')) nav.push({ id: 'company', label: 'Company', href: '/company' });

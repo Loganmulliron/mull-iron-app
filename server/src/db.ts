@@ -295,6 +295,17 @@ CREATE TABLE IF NOT EXISTS shipments (
   delivered_by TEXT,
   source TEXT NOT NULL DEFAULT 'demo'
 );
+
+CREATE TABLE IF NOT EXISTS shop_receipts (
+  id TEXT PRIMARY KEY,
+  supplier TEXT NOT NULL,
+  po_number TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL,
+  expected_on TEXT NOT NULL,
+  received_on TEXT,
+  status TEXT NOT NULL,
+  notes TEXT NOT NULL DEFAULT ''
+);
 `;
 
 let singleton: Promise<Database> | null = null;
@@ -395,12 +406,16 @@ export async function migrate(db: Database): Promise<void> {
     ALTER TABLE jhas ADD COLUMN IF NOT EXISTS photos_json TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE jhas ADD COLUMN IF NOT EXISTS submitted_by_id TEXT;
     ALTER TABLE nonconformances ADD COLUMN IF NOT EXISTS closed_at TEXT;
+    ALTER TABLE shipments ADD COLUMN IF NOT EXISTS weight_lb DOUBLE PRECISION;
+    ALTER TABLE shipments ADD COLUMN IF NOT EXISTS notes TEXT NOT NULL DEFAULT '';
+    ALTER TABLE shipments ADD COLUMN IF NOT EXISTS pieces_json TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE shipments ADD COLUMN IF NOT EXISTS history_json TEXT NOT NULL DEFAULT '[]';
   `);
   const tenantTables = [
     'users', 'job_sites', 'contacts', 'timesheet_weeks', 'timesheet_lines', 'site_plans', 'nonconformances',
     'ops_records', 'app_settings', 'job_budgets', 'job_hour_alerts', 'notifications', 'workmax_time', 'workmax_tm',
     'workmax_injuries', 'workmax_employees', 'workmax_sync', 'assistant_log', 'directory_people', 'crew_assignments',
-    'toolbox_talks', 'jhas', 'shipments',
+    'toolbox_talks', 'jhas', 'shipments', 'shop_receipts',
   ];
   for (const table of tenantTables) {
     await db.exec(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS company_id TEXT NOT NULL DEFAULT 'co-mull'`);

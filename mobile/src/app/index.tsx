@@ -40,7 +40,7 @@ function tilesFor(view: ViewRole): { title: string; items: Tile[] }[] {
   ];
   if (view === 'worker') return [{ title: 'Field', items: own }];
   if (view === 'shop') {
-    return [{ title: 'Shop', items: [...own, { title: 'Shipping', body: 'Loads you are moving', href: '/shipping', testID: 'tile-shipping', icon: 'cube-outline' }] }];
+    return [{ title: 'Shop', items: [{ title: 'Shop', body: 'Deliveries leaving and coming in', href: '/shop', testID: 'tile-shop', icon: 'cube-outline' }, ...own, { title: 'Shipping', body: 'Loads you are moving', href: '/shipping', testID: 'tile-shipping', icon: 'cube-outline' }] }];
   }
   if (view === 'foreman') {
     return [
@@ -56,6 +56,7 @@ function tilesFor(view: ViewRole): { title: string; items: Tile[] }[] {
           { title: 'JHAs', body: 'Hazards and sign-off', href: '/jha', testID: 'tile-jha', icon: 'document-text-outline' },
           { title: 'Near miss', body: 'File one from the field', href: '/near-miss', testID: 'tile-near-miss', icon: 'warning-outline' },
           { title: 'Nonconformance', body: 'Log a problem on a job', href: '/nonconformances', testID: 'tile-nonconformances', icon: 'alert-circle-outline' },
+          { title: 'Shop', body: 'Deliveries for your jobs', href: '/shop', testID: 'tile-shop', icon: 'cube-outline' },
           { title: 'Contacts', body: 'Call, text, or email', href: '/contacts', testID: 'tile-contacts', icon: 'call-outline' },
         ],
       },
@@ -68,6 +69,7 @@ function tilesFor(view: ViewRole): { title: string; items: Tile[] }[] {
         items: [
           { title: 'Job hours', body: 'Budget, used, and a date range', href: '/hours', testID: 'tile-hours', icon: 'bar-chart-outline' },
           { title: 'Nonconformances', body: 'Open items on your jobs', href: '/nonconformances', testID: 'tile-nonconformances', icon: 'alert-circle-outline' },
+          { title: 'Shop', body: 'Deliveries for your jobs', href: '/shop', testID: 'tile-shop', icon: 'cube-outline' },
           { title: 'Shipping', body: 'Loads and deliveries', href: '/shipping', testID: 'tile-shipping', icon: 'cube-outline' },
           { title: 'Daily reports', body: 'What the crew logged', href: '/daily', testID: 'tile-daily', icon: 'clipboard-outline' },
           { title: 'JHAs', body: 'Hazards and sign-off', href: '/jha', testID: 'tile-jha', icon: 'document-text-outline' },
@@ -156,6 +158,7 @@ export default function HomeScreen() {
       {view === 'fieldSuperintendent' ? <SuperJobs jobs={jobs} onOpen={(job) => router.push({ pathname: '/hours/[job]', params: { job } })} /> : null}
       {view === 'fieldSuperintendent' ? (
         <View style={{ gap: 8 }}>
+          <Button testID="tile-shop" label="Shop" tone="outline" onPress={() => router.push('/shop')} />
           <Button testID="tile-weather" label="All jobs weather" tone="outline" onPress={() => router.push('/weather')} />
           <Button testID="tile-hours" label="Hours and date range" tone="outline" onPress={() => router.push('/hours')} />
           <Button testID="tile-inspections" label="Tagged-out equipment" tone="outline" onPress={() => router.push('/inspections')} />

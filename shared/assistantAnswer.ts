@@ -8,7 +8,10 @@ import { certLabel, daysUntil } from './compliance';
 import { byPerson, countableLines, jobSnapshot, usedHours } from './jobHours';
 import { holds, type ViewRole } from './roles';
 import { reportQueryFromQuestion, type ReportQuery } from './reports';
+import { canSeeDeliveries, inThisWeek } from './shop';
 import { canSeeInjury, canSeeTm, type WorkMaxInjury, type WorkMaxTimeEntry, type WorkMaxTmTicket } from './workmax';
+import { SEED_SHIPMENTS } from '../content/fieldOpsSeed';
+import { statusLabel } from './fieldOps';
 import { localISODate, mondayOf, shiftWeek } from './timesheet';
 
 export type AssistantLink = { label: string; href: string };
@@ -30,6 +33,7 @@ export function answerDemoQuestion(
   view?: ViewRole,
   workmax: { time?: WorkMaxTimeEntry[]; tm?: WorkMaxTmTicket[]; injuries?: WorkMaxInjury[] } = {},
   assistantName = 'Ask Mull Iron',
+  shipments: { jobNumber: string; loadNumber: string; shipDate: string; status: string; pieces: string }[] = SEED_SHIPMENTS,
 ): AssistantAnswer {
   const user = SEED_USERS.find((item) => item.id === userId);
   const report = reportQueryFromQuestion(question, today);
@@ -124,6 +128,13 @@ export function answerDemoQuestion(
       links: [{ label: 'Expiring certifications', href: '/certifications' }],
       report,
     };
+  }
+
+  if (/shipping this week|what'?s shipping/.test(text)) {
+    if (view && !canSeeDeliveries(view)) return { answer: 'Shop deliveries are not on your role.', links: [], report: null };
+    const rows = shipments.filter((load) => inThisWeek(load.shipDate, today));
+    const list = rows.map((load) => `${load.shipDate} job ${load.jobNumber} ${load.loadNumber} (${statusLabel(load.status as 'scheduled')})`).join('; ') || 'nothing this week';
+    return { answer: `Shipping this week: ${list}.`, links: [{ label: 'Deliveries', href: '/shop/deliveries' }], report };
   }
 
   if (/wind|weather/.test(text)) {

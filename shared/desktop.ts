@@ -1,5 +1,6 @@
 import { daysUntil } from './compliance';
 import { byPerson, byWeek, jobSnapshot, type HourLine, type JobBudget } from './jobHours';
+import { canSeeDeliveries } from './shop';
 import type { ViewRole } from './roles';
 import { canSeeInjury, canSeeTm } from './workmax';
 
@@ -40,7 +41,10 @@ export function desktopNav(view: ViewRole): DesktopNavItem[] {
       { id: 'certs', label: 'Certifications', href: '/certifications' },
       { id: 'contacts', label: 'Contacts', href: '/contacts' },
     ];
-    if (view === 'shop') items.push({ id: 'shipping', label: 'Shipping', href: '/shipping' });
+    if (view === 'shop') {
+      items.unshift({ id: 'shop', label: 'Shop', href: '/shop' });
+      items.push({ id: 'shipping', label: 'Shipping', href: '/shipping' });
+    }
     return items;
   }
   if (view === 'foreman') {
@@ -55,9 +59,11 @@ export function desktopNav(view: ViewRole): DesktopNavItem[] {
       { id: 'near', label: 'Near miss', href: '/near-miss' },
       { id: 'ncr', label: 'Nonconformance', href: '/nonconformances' },
       { id: 'safety', label: 'Safety', href: '/safety' },
+      { id: 'shop', label: 'Shop', href: '/shop' },
     ];
   }
   const items: DesktopNavItem[] = [{ id: 'home', label: 'Dashboard', href: '/' }];
+  if (canSeeDeliveries(view) && view !== 'safetyCoordinator') items.push({ id: 'shop', label: 'Shop', href: '/shop' });
   if (view !== 'safetyCoordinator') items.push({ id: 'hours', label: 'Job hours', href: '/hours' });
   if (view === 'admin' || view === 'projectManager' || view === 'fieldSuperintendent') {
     items.push({ id: 'ncr', label: 'Nonconformances', href: '/nonconformances' });

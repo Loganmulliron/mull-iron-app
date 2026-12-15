@@ -108,6 +108,13 @@ export async function exportReport(db: Database, user: User, view: ViewRole, bod
       reportedBy: String(row.reported_by),
       closedAt: row.closed_at == null || row.closed_at === '' ? null : String(row.closed_at),
     })),
+    shipments: shipmentRows.map((row) => ({
+      jobNumber: String(row.job_number),
+      loadNumber: String(row.load_number),
+      shipDate: String(row.ship_date),
+      status: String(row.status),
+      pieces: String(row.pieces),
+    })),
     injuries: injuryRows.map((row) => ({
       jobNumber: String(row.job_number),
       occurredOn: String(row.occurred_on),
@@ -116,6 +123,7 @@ export async function exportReport(db: Database, user: User, view: ViewRole, bod
     })),
   });
   if (!composed.ok) throw new HttpError(403, composed.error);
+  const shipmentRows = query.kind === 'shipping' ? await db.query(`SELECT job_number, load_number, ship_date, status, pieces FROM shipments ORDER BY ship_date`) : [];
   const company = companyById(user.companyId) ?? MULL_COMPANY;
   const brand = { name: company.shortName, color: company.primaryColor };
   const file = renderReport(composed.document, format, brand);

@@ -75,12 +75,19 @@ export type Shipment = {
   deliveredAt: string | null;
   deliveredBy: string | null;
   source: ShipmentSource;
+  weightLb?: number;
+  notes?: string;
+  pieceList?: LoadPiece[];
+  history?: LoadEvent[];
 };
 
+export type LoadPiece = { mark: string; qty: number; weightLb: number };
+export type LoadEvent = { status: ShipmentStatus; at: string; by: string };
+
 export const SHIPMENT_STATUSES: { id: ShipmentStatus; label: string }[] = [
-  { id: 'scheduled', label: 'Scheduled' },
+  { id: 'scheduled', label: 'Ready' },
   { id: 'loaded', label: 'Loaded' },
-  { id: 'in_transit', label: 'In transit' },
+  { id: 'in_transit', label: 'Shipped' },
   { id: 'delivered', label: 'Delivered' },
 ];
 

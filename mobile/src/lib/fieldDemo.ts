@@ -13,6 +13,7 @@ import {
   type ToolboxTalk,
 } from '../../../shared/fieldOps';
 import { JOB_BUDGETS } from '../../../content/jobBudgetSeed';
+import { canEditDeliveries, canSeeDeliveries, visibleJobNumbers } from '../../../shared/shop';
 import { canCloseNcrs, jobsForOffice } from '../../../shared/desktop';
 import { canSeeJha, canSubmitJhaPhoto, readPhotoJha } from '../../../shared/jhaPhoto';
 import { defaultView, type ViewRole } from '../../../shared/roles';
@@ -253,14 +254,25 @@ export function routeField(
     return { status: 200, json: { jha } };
   }
 
-  if (method === 'GET' && path === '/api/shipments') {
-    userFrom(token);
-    const shipments = db.shipments.filter((item) => !job || item.jobNumber === job).sort((a, b) => b.shipDate.localeCompare(a.shipDate));
+  if ((method === 'GET' && path === '/api/shipments') || path === '/api/shop/deliveries') {
+    const user = userFrom(token);
+    const view = (getActiveView() as ViewRole | null) ?? defaultView(user);
+    if (!canSeeDeliveries(view)) {
+      if (path === '/api/shop/deliveries') throw new FieldHttp(403, 'You do not have access to that.');
+      return { status: 200, json: { shipments: [] } };
+    }
+    const budgets = (db as { budgets?: { jobNumber: string; pmUserId: string | null }[] }).budgets ?? JOB_BUDGETS;
+    const all = budgets.map((item) => item.jobNumber);
+    const pm = budgets.filter((item) => item.pmUserId === user.id).map((item) => item.jobNumber);
+    const mine = db.crew.filter((row) => row.userId === user.id).map((row) => row.jobNumber);
+    const allowed = new Set(visibleJobNumbers(view, user.id, all, mine, pm) ?? []);
+    const shipments = db.shipments.filter((item) => allowed.has(item.jobNumber) && (!job || item.jobNumber === job)).sort((a, b) => a.shipDate.localeCompare(b.shipDate));
     return { status: 200, json: { shipments } };
   }
   if (method === 'POST' && path === '/api/shipments') {
     const user = userFrom(token);
-    need(user.role, 'shop', 'admin');
+    const view = (getActiveView() as ViewRole | null) ?? defaultView(user);
+    if (!canEditDeliveries(view)) throw new FieldHttp(403, 'You do not have access to that.');
     const parsed = readShipmentInput(body);
     if (!parsed.ok) throw new FieldHttp(400, parsed.error);
     const shipment: Shipment = {

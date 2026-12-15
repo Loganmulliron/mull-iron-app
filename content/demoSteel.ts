@@ -1,5 +1,7 @@
+import type { Shipment } from '../shared/fieldOps';
 import type { JobBudget } from '../shared/jobHours';
 import type { SitePlan } from '../shared/plans';
+import type { ShopReceipt } from '../shared/shop';
 import type { SeedUser } from './publicSeed';
 
 export const DEMO_USERS: SeedUser[] = [
@@ -68,5 +70,61 @@ export const DEMO_PLANS: SitePlan[] = [
       { id: 'plan-270104-911', type: '911' },
       { id: 'plan-270104-injury', type: 'injury' },
     ],
+  },
+];
+
+export const DEMO_SHIPMENTS: Shipment[] = [
+  {
+    id: 'load-270101-1',
+    jobNumber: '270101',
+    jobName: 'River dock (example)',
+    loadNumber: '270101-1',
+    pieces: 'DK-2',
+    truck: 'Example truck 7',
+    driver: 'Jordan Hale (example)',
+    shipDate: '2026-12-15',
+    status: 'scheduled',
+    deliveryNote: '',
+    deliveryPhoto: null,
+    deliveredAt: null,
+    deliveredBy: null,
+    source: 'demo',
+    weightLb: 5600,
+    notes: 'Dock frames for this afternoon.',
+    pieceList: [{ mark: 'DK-2', qty: 4, weightLb: 5600 }],
+    history: [{ status: 'scheduled', at: '2026-12-14T09:00:00.000Z', by: 'Riley Brooks' }],
+  },
+  {
+    id: 'load-270104-1',
+    jobNumber: '270104',
+    jobName: 'South bay (example)',
+    loadNumber: '270104-1',
+    pieces: 'SB-1',
+    truck: '',
+    driver: '',
+    shipDate: '2026-12-18',
+    status: 'scheduled',
+    deliveryNote: '',
+    deliveryPhoto: null,
+    deliveredAt: null,
+    deliveredBy: null,
+    source: 'demo',
+    weightLb: 3000,
+    notes: 'Bay beams.',
+    pieceList: [{ mark: 'SB-1', qty: 3, weightLb: 3000 }],
+    history: [],
+  },
+];
+
+export const DEMO_RECEIPTS: ShopReceipt[] = [
+  {
+    id: 'recv-demo-1',
+    supplier: 'Example Supply',
+    poNumber: 'PO-90',
+    description: 'Channel for the river dock',
+    expectedOn: '2026-12-16',
+    receivedOn: null,
+    status: 'expected',
+    notes: 'Unload at the south door.',
   },
 ];

@@ -3,7 +3,7 @@ import { MULL_COMPANY } from './company';
 import type { ViewRole } from './roles';
 import { localISODate, mondayOf, round2, shiftWeek } from './timesheet';
 
-export type ReportKind = 'job-hours' | 'all-hours' | 'daily-compliance' | 'expiring-certs' | 'weather' | 'tm' | 'injury' | 'ncr';
+export type ReportKind = 'job-hours' | 'all-hours' | 'daily-compliance' | 'expiring-certs' | 'weather' | 'tm' | 'injury' | 'ncr' | 'shipping';
 export type ReportFormat = 'pdf' | 'xlsx';
 
 export type ReportQuery = {
@@ -40,6 +40,7 @@ export type ReportDocument = {
 };
 
 export function exportAllowed(view: ViewRole, kind: ReportKind): boolean {
+  if (kind === 'shipping') return view === 'admin' || view === 'fieldSuperintendent' || view === 'projectManager' || view === 'shop' || view === 'foreman';
   if (view === 'worker' || view === 'shop' || view === 'foreman') return false;
   if (kind === 'job-hours' || kind === 'all-hours') return view === 'admin' || view === 'fieldSuperintendent' || view === 'projectManager';
   if (kind === 'daily-compliance' || kind === 'weather') return view === 'admin' || view === 'fieldSuperintendent';
@@ -117,6 +118,7 @@ export function composeReport(query: ReportQuery, input: {
   tm?: { jobNumber: string; ticketDate: string; description: string; hours: number; status: string }[];
   injuries?: { jobNumber: string; occurredOn: string; employeeName: string; summary: string }[];
   ncrs?: { jobNumber: string; description: string; reportedAt: string; reportedBy: string; closedAt?: string | null }[];
+  shipments?: { jobNumber: string; loadNumber: string; shipDate: string; status: string; pieces: string }[];
 }): { ok: true; document: ReportDocument } | { ok: false; error: string } {
   if (!exportAllowed(input.view, query.kind)) return { ok: false, error: 'You do not have access to that report.' };
   const rangeLabel = query.from || query.to ? `${query.from ?? 'start'} to ${query.to ?? 'today'}` : 'All submitted and approved hours';
@@ -235,6 +237,21 @@ export function composeReport(query: ReportQuery, input: {
         columns: ['Job', 'Date', 'Reported by', 'Description'],
         rows: rows.map((row) => [row.jobNumber, row.reportedAt, row.reportedBy, row.description]),
         numeric: [false, false, false, false],
+      },
+    };
+  }
+  if (query.kind === 'shipping') {
+    const rows = input.shipments ?? [];
+    return {
+      ok: true,
+      document: {
+        ...base,
+        title: 'Deliveries',
+        filenameBase: 'deliveries',
+        kpis: [{ label: 'Loads', value: String(rows.length) }],
+        columns: ['Job', 'Load', 'Date', 'Status', 'Pieces'],
+        rows: rows.map((row) => [row.jobNumber, row.loadNumber, row.shipDate, row.status, row.pieces]),
+        numeric: [false, false, false, false, false],
       },
     };
   }

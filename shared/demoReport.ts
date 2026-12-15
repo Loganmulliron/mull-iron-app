@@ -1,6 +1,6 @@
 import { JOB_BUDGETS } from '../content/jobBudgetSeed';
 import { SEED_CERTS } from '../content/complianceSeed';
-import { SEED_CREW, SEED_JHAS } from '../content/fieldOpsSeed';
+import { SEED_CREW, SEED_JHAS, SEED_SHIPMENTS } from '../content/fieldOpsSeed';
 import { SEED_USERS } from '../content/publicSeed';
 import { SEED_WEEKS } from '../content/timesheetSeed';
 import { certLabel, daysUntil } from './compliance';
@@ -17,6 +17,7 @@ export function demoReport(
   view: ViewRole,
   weather: { jobNumber: string; jobName: string; line: string }[] = [],
   workmax: { time?: WorkMaxTimeEntry[]; tm?: WorkMaxTmTicket[]; injuries?: WorkMaxInjury[]; ncrs?: { jobNumber: string; description: string; reportedAt: string; reportedBy: string; closedAt?: string | null }[] } = {},
+  shipments: { jobNumber: string; loadNumber: string; shipDate: string; status: string; pieces: string }[] = SEED_SHIPMENTS,
 ) {
   const user = SEED_USERS.find((item) => item.id === userId);
   const today = localISODate(new Date());
@@ -68,6 +69,7 @@ export function demoReport(
     tm: workmax.tm ?? [],
     injuries: workmax.injuries ?? [],
     ncrs: workmax.ncrs ?? SEED_NONCONFORMANCES,
+    shipments,
   });
 }
 

@@ -211,6 +211,16 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   setActiveView('foreman');
   const crewJobs = handleDemo('/api/job-hours', { token: foreman.token });
   assert.equal((crewJobs.json as { jobs: { jobNumber: string }[] }).jobs.some((job) => job.jobNumber === '260155'), false);
+  setActiveView('worker');
+  const noShop = handleDemo('/api/shop/deliveries', { token: 'demo.user-marcus' });
+  assert.equal(noShop.status, 403);
+  setActiveView('foreman');
+  const danaLoads = handleDemo('/api/shop/deliveries', { token: 'demo.user-dana' });
+  assert.equal(danaLoads.status, 200);
+  assert.equal((danaLoads.json as { shipments: { jobNumber: string }[] }).shipments.some((load) => load.jobNumber === '260155'), false);
+  setActiveView('shop');
+  const shopLoads = handleDemo('/api/shop/deliveries', { token: 'demo.user-parker' });
+  assert.equal((shopLoads.json as { shipments: { jobNumber: string }[] }).shipments.some((load) => load.jobNumber === '260149'), true);
   setActiveView(null);
   setActiveView('admin');
   const demoPin = handleDemo('/api/auth/pin', { method: 'POST', body: { userId: 'user-riley', pin: '1111', view: 'admin', code: '2020' } });
@@ -220,6 +230,9 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   const demoJobs = (demoHours.json as { jobs: { jobNumber: string }[] }).jobs;
   assert.equal(demoJobs.some((job) => job.jobNumber === '260149'), false);
   assert.equal(demoJobs.some((job) => job.jobNumber === '270101'), true);
+  const demoLoads = handleDemo('/api/shop/deliveries', { token: demoToken });
+  assert.equal((demoLoads.json as { shipments: { jobNumber: string }[] }).shipments.some((load) => load.jobNumber === '260149'), false);
+  assert.equal((demoLoads.json as { shipments: { jobNumber: string }[] }).shipments.some((load) => load.jobNumber === '270101'), true);
   setActiveView(null);
   const back = handleDemo('/api/job-hours', { token: 'demo.user-morgan' });
   assert.equal((back.json as { jobs: { jobNumber: string }[] }).jobs.some((job) => job.jobNumber === '270101'), false);

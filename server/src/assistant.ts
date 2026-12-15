@@ -5,6 +5,7 @@ import { DEFAULT_WIND, expiringCerts, groupByPerson, isSafetyCoordinator, type C
 import { canUseAssistant, holds, type ViewRole } from '../../shared/roles';
 import { canSeeInjury, canSeeTm } from '../../shared/workmax';
 import { companyById, MULL_COMPANY } from '../../shared/company';
+import { canSeeDeliveries, inThisWeek } from '../../shared/shop';
 import { meteoUrl, parseForecast, rainLabel } from '../../shared/weather';
 import type { User } from '../../shared/types';
 import type { Database } from './db';
@@ -119,6 +120,23 @@ export function assistantTools(db: Database): Tool[] {
           });
         }
         return { forecasts };
+      },
+    },
+    {
+      name: 'shop_deliveries',
+      description: 'Outbound shop loads the person can see. Use for questions like what is shipping this week.',
+      parameters: { type: 'object', properties: { thisWeek: { type: 'boolean' } } },
+      allow: (_user, view) => canSeeDeliveries(view),
+      async run(user, view) {
+        const rows = await db.query(`SELECT job_number, load_number, ship_date, status, pieces FROM shipments ORDER BY ship_date`);
+        const budgets = await db.query(`SELECT job_number, pm_user_id FROM job_budgets`);
+        const crew = await db.query(`SELECT job_number FROM crew_assignments WHERE user_id = $1`, [user.id]);
+        const { visibleJobNumbers } = await import('../../shared/shop');
+        const allowed = new Set(visibleJobNumbers(view, user.id, budgets.map((row) => String(row.job_number)), crew.map((row) => String(row.job_number)), budgets.filter((row) => String(row.pm_user_id ?? '') === user.id).map((row) => String(row.job_number))) ?? []);
+        const today = new Date().toISOString().slice(0, 10);
+        return rows
+          .map((row) => ({ jobNumber: String(row.job_number), loadNumber: String(row.load_number), shipDate: String(row.ship_date), status: String(row.status), pieces: String(row.pieces) }))
+          .filter((row) => allowed.has(row.jobNumber) && inThisWeek(row.shipDate, today));
       },
     },
     {

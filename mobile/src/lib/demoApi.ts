@@ -1,6 +1,7 @@
 import { EMERGENCY_FIELDS } from '../../../content/injuryGuide';
 import { JOB_BUDGETS } from '../../../content/jobBudgetSeed';
-import { DEMO_BUDGETS, DEMO_PLANS, DEMO_USERS } from '../../../content/demoSteel';
+import { DEMO_BUDGETS, DEMO_PLANS, DEMO_RECEIPTS, DEMO_SHIPMENTS } from '../../../content/demoSteel';
+import { SEED_RECEIPTS } from '../../../content/fieldOpsSeed';
 import { CONTACTS, DEMO_PASSWORD, DEMO_PIN, SEED_USERS, SITES } from '../../../content/publicSeed';
 import { CO_DEMO, CO_MULL, companyByCode, companyById } from '../../../shared/company';
 import { findTenantUser, findTenantUserByEmail, usersForCompany } from '../../../shared/tenantUsers';
@@ -94,6 +95,7 @@ type DemoDb = {
   talks: import('../../../shared/fieldOps').ToolboxTalk[];
   jhas: import('../../../shared/fieldOps').Jha[];
   shipments: import('../../../shared/fieldOps').Shipment[];
+  shopReceipts?: import('../../../shared/shop').ShopReceipt[];
   extraPeople?: import('./fieldDemo').ExtraPerson[];
 };
 
@@ -182,7 +184,8 @@ function freshDemoSteel(): DemoDb {
     crew: [{ jobNumber: '270101', userId: 'user-casey' }],
     talks: [],
     jhas: [],
-    shipments: [],
+    shipments: clone(DEMO_SHIPMENTS),
+    shopReceipts: clone(DEMO_RECEIPTS),
   };
 }
 
@@ -229,6 +232,7 @@ function freshDb(companyId = CO_MULL): DemoDb {
     weeks,
     plans: clone(SITE_PLANS),
     ...freshField(),
+    shopReceipts: clone(SEED_RECEIPTS),
   };
 }
 
@@ -668,7 +672,7 @@ function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: R
         tm: db.workmaxTm,
         injuries: db.workmaxInjuries,
         ncrs: db.nonconformances,
-      });
+      }, db.shipments);
       if (!built.ok) throw new DemoHttp(403, built.error);
       const file = renderReport(built.document, query.format ?? 'pdf');
       const sentTo = deliveryAddress(user.email);
@@ -698,7 +702,7 @@ function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: R
       time: db.workmaxTime,
       tm: db.workmaxTm,
       injuries: db.workmaxInjuries,
-    }, assistantName);
+    }, assistantName, db.shipments ?? []);
     return json(200, { ...result, demo: true, note: 'Demo answers — full AI assistant turns on at launch' });
   }
   if (method === 'GET' && path === '/api/assistant/log') {
@@ -809,6 +813,13 @@ function routeWorkmax(db: DemoDb, method: string, path: string, url: URL, body: 
 function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): DemoResult | Promise<DemoResult> {
   const path = url.pathname;
   const body = (options.body ?? {}) as Record<string, unknown>;
+  if (method === 'GET' && path === '/api/shop/receipts') {
+    const user = requireUser(options.token);
+    const view = activeView(user);
+    if (view === 'worker' || view === 'safetyCoordinator') throw new DemoHttp(403, 'You do not have access to that.');
+    return json(200, { receipts: db.shopReceipts ?? [] });
+  }
+
   if (path.startsWith('/api/integrations/workmax')) {
     if (method === 'POST' && path === '/api/integrations/workmax/sync') {
       const user = requireUser(options.token);

@@ -13,6 +13,8 @@ import {
   type ToolboxTalk,
 } from '../../shared/fieldOps';
 import { canSeeJha, canSubmitJhaPhoto, readPhotoJha } from '../../shared/jhaPhoto';
+import { companyById, MULL_COMPANY } from '../../shared/company';
+import { canEditDeliveries, canSeeDeliveries, visibleJobNumbers } from '../../shared/shop';
 import type { User } from '../../shared/types';
 import type { Database, Row } from './db';
 import { HttpError } from './http';
@@ -108,6 +110,10 @@ function mapShipment(row: Row): Shipment {
     deliveredAt: row.delivered_at == null ? null : String(row.delivered_at),
     deliveredBy: row.delivered_by == null ? null : String(row.delivered_by),
     source: row.source === 'import' ? 'import' : 'demo',
+    weightLb: row.weight_lb == null ? undefined : Number(row.weight_lb),
+    notes: String(row.notes ?? ''),
+    pieceList: parseJson(row.pieces_json, []),
+    history: parseJson(row.history_json, []),
   };
 }
 
@@ -319,21 +325,37 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
     res.json({ jha: mapJha(next[0]) });
   });
 
+  async function allowedJobs(user: User, view: ReturnType<typeof viewFrom>) {
+    const company = companyById(user.companyId) ?? MULL_COMPANY;
+    if (!company.features.shop || !canSeeDeliveries(view)) return new Set<string>();
+    const budgets = await db.query('SELECT job_number, pm_user_id FROM job_budgets');
+    const crew = await db.query('SELECT job_number FROM crew_assignments WHERE user_id = $1', [user.id]);
+    const all = budgets.map((row) => String(row.job_number));
+    const pm = budgets.filter((row) => String(row.pm_user_id ?? '') === user.id).map((row) => String(row.job_number));
+    const mine = crew.map((row) => String(row.job_number));
+    return new Set(visibleJobNumbers(view, user.id, all, mine, pm) ?? []);
+  }
+
   app.get('/api/shipments', async (req, res) => {
-    await auth.requireUser(req);
+    const user = await auth.requireUser(req);
+    const view = viewFrom(req, user);
+    const allowed = await allowedJobs(user, view);
     const job = queryValue(req.query.job);
     const rows = await db.query(
       `SELECT * FROM shipments WHERE ($1 = '' OR job_number = $1) ORDER BY ship_date DESC, load_number`,
       [job],
     );
-    res.json({ shipments: rows.map(mapShipment) });
+    res.json({ shipments: rows.map(mapShipment).filter((item) => allowed.has(item.jobNumber)) });
   });
 
   app.post('/api/shipments', async (req, res) => {
     const user = await auth.requireUser(req);
-    auth.requireRole(user, 'shop', 'admin');
+    const view = viewFrom(req, user);
+    if (!canEditDeliveries(view)) throw new HttpError(403, 'You do not have access to that.');
     const parsed = readShipmentInput(req.body);
     if (!parsed.ok) throw new HttpError(400, parsed.error);
+    const allowed = await allowedJobs(user, view);
+    if (!allowed.has(parsed.value.jobNumber)) throw new HttpError(403, 'You do not have access to that job.');
     const id = randomUUID();
     const value = parsed.value;
     await db.query(
@@ -348,19 +370,44 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
 
   app.put('/api/shipments/:id', async (req, res) => {
     const user = await auth.requireUser(req);
-    auth.requireRole(user, 'shop', 'admin');
+    const view = viewFrom(req, user);
+    if (!canEditDeliveries(view)) throw new HttpError(403, 'You do not have access to that.');
     const id = param(req.params.id);
     const existing = await db.query('SELECT * FROM shipments WHERE id = $1', [id]);
     if (!existing[0]) throw new HttpError(404, 'Load not found.');
+    const allowed = await allowedJobs(user, view);
+    if (!allowed.has(String(existing[0].job_number))) throw new HttpError(404, 'Load not found.');
     const parsed = readShipmentInput({ ...req.body, jobNumber: existing[0].job_number, jobName: existing[0].job_name });
     if (!parsed.ok) throw new HttpError(400, parsed.error);
     const value = parsed.value;
-    await db.query(
-      `UPDATE shipments SET load_number=$1, pieces=$2, truck=$3, driver=$4, ship_date=$5, status=$6 WHERE id=$7`,
-      [value.loadNumber, value.pieces, value.truck, value.driver, value.shipDate, value.status, id],
+    const current = mapShipment(existing[0]);
+    const history = current.history ?? [];
+    if (value.status !== current.status) history.push({ status: value.status, at: new Date().toISOString(), by: user.name });
+    const rows = await db.query(
+      `UPDATE shipments SET load_number=$1, pieces=$2, truck=$3, driver=$4, ship_date=$5, status=$6, notes=$7, weight_lb=$8, history_json=$9 WHERE id=$10 RETURNING *`,
+      [value.loadNumber, value.pieces, value.truck, value.driver, value.shipDate, value.status, value.deliveryNote || current.notes || '', current.weightLb ?? null, JSON.stringify(history), id],
     );
-    const rows = await db.query('SELECT * FROM shipments WHERE id = $1', [id]);
     res.json({ shipment: mapShipment(rows[0]) });
+  });
+
+  app.get('/api/shop/receipts', async (req, res) => {
+    const user = await auth.requireUser(req);
+    const view = viewFrom(req, user);
+    const company = companyById(user.companyId) ?? MULL_COMPANY;
+    if (!company.features.shop || !canSeeDeliveries(view)) throw new HttpError(403, 'You do not have access to that.');
+    const rows = await db.query(`SELECT * FROM shop_receipts ORDER BY expected_on DESC`);
+    res.json({
+      receipts: rows.map((row) => ({
+        id: String(row.id),
+        supplier: String(row.supplier),
+        poNumber: String(row.po_number),
+        description: String(row.description),
+        expectedOn: String(row.expected_on),
+        receivedOn: row.received_on == null ? null : String(row.received_on),
+        status: String(row.status),
+        notes: String(row.notes ?? ''),
+      })),
+    });
   });
 
   app.post('/api/shipments/:id/deliver', async (req, res) => {

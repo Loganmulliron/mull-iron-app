@@ -3,7 +3,8 @@ import { JOB_BUDGETS } from '../../content/jobBudgetSeed';
 import { hourAlertEmail } from '../../shared/hourAlerts';
 import { CONTACTS, DEMO_PASSWORD, DEMO_PIN, SEED_USERS, SITES } from '../../content/publicSeed';
 import { SEED_CERTS, SEED_DAILY, SEED_INSPECTIONS, SEED_NEAR } from '../../content/complianceSeed';
-import { SEED_CREW, SEED_JHAS, SEED_SHIPMENTS, SEED_TALKS } from '../../content/fieldOpsSeed';
+import { SEED_CREW, SEED_JHAS, SEED_RECEIPTS, SEED_SHIPMENTS, SEED_TALKS } from '../../content/fieldOpsSeed';
+import { DEMO_RECEIPTS, DEMO_SHIPMENTS } from '../../content/demoSteel';
 import { SEED_NONCONFORMANCES } from '../../content/nonconformanceSeed';
 import { SITE_PLANS } from '../../content/sitePlans';
 import { SEED_WEEKS } from '../../content/timesheetSeed';
@@ -78,9 +79,9 @@ async function ensureField(db: Database): Promise<void> {
     for (const load of SEED_SHIPMENTS) {
       await db.query(
         `INSERT INTO shipments
-          (id, job_number, job_name, load_number, pieces, truck, driver, ship_date, status, delivery_note, delivery_photo, delivered_at, delivered_by, source)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-        [load.id, load.jobNumber, load.jobName, load.loadNumber, load.pieces, load.truck, load.driver, load.shipDate, load.status, load.deliveryNote, load.deliveryPhoto, load.deliveredAt, load.deliveredBy, load.source],
+          (id, job_number, job_name, load_number, pieces, truck, driver, ship_date, status, delivery_note, delivery_photo, delivered_at, delivered_by, source, weight_lb, notes, pieces_json, history_json)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+        [load.id, load.jobNumber, load.jobName, load.loadNumber, load.pieces, load.truck, load.driver, load.shipDate, load.status, load.deliveryNote, load.deliveryPhoto, load.deliveredAt, load.deliveredBy, load.source, load.weightLb ?? null, load.notes ?? '', JSON.stringify(load.pieceList ?? []), JSON.stringify(load.history ?? [])],
       );
     }
   }
@@ -211,6 +212,28 @@ async function ensureDemoTenant(db: Database): Promise<void> {
     );
   }
   await db.query(`INSERT INTO crew_assignments (job_number, user_id, company_id) VALUES ('270101','user-casey',$1)`, [CO_DEMO]);
+  for (const load of DEMO_SHIPMENTS) {
+    await db.query(
+      `INSERT INTO shipments
+        (id, job_number, job_name, load_number, pieces, truck, driver, ship_date, status, delivery_note, source, weight_lb, notes, pieces_json, history_json, company_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'',$10,$11,$12,$13,$14,$15)`,
+      [load.id, load.jobNumber, load.jobName, load.loadNumber, load.pieces, load.truck, load.driver, load.shipDate, load.status, load.source, load.weightLb ?? null, load.notes ?? '', JSON.stringify(load.pieceList ?? []), JSON.stringify(load.history ?? []), CO_DEMO],
+    );
+  }
+  for (const row of SEED_RECEIPTS) {
+    await db.query(
+      `INSERT INTO shop_receipts (id, supplier, po_number, description, expected_on, received_on, status, notes, company_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'co-mull')`,
+      [row.id, row.supplier, row.poNumber, row.description, row.expectedOn, row.receivedOn, row.status, row.notes],
+    );
+  }
+  for (const row of DEMO_RECEIPTS) {
+    await db.query(
+      `INSERT INTO shop_receipts (id, supplier, po_number, description, expected_on, received_on, status, notes, company_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [row.id, row.supplier, row.poNumber, row.description, row.expectedOn, row.receivedOn, row.status, row.notes, CO_DEMO],
+    );
+  }
 }
 
 export async function seed(db: Database): Promise<boolean> {
