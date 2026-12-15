@@ -1,7 +1,9 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
+import { useDesktop } from '@/components/DesktopShell';
 import { Button, ErrorText, TextField, TopBar } from '@/components/ui';
+import { downloadExport, emailExport } from '@/lib/exportFile';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { localISODate } from '@/lib/domain';
@@ -30,6 +32,7 @@ type Person = {
 
 export default function CertificationsScreen() {
   const router = useRouter();
+  const desktop = useDesktop();
   const { ready, user, token, view } = useAuth();
   if (!ready) {
     return (
@@ -48,10 +51,10 @@ export default function CertificationsScreen() {
       </View>
     );
   }
-  return <Book token={token} userId={user.id} coordinator={isSafetyCoordinator(user) && (view === 'admin' || view === 'safetyCoordinator')} admin={user.role === 'admin' && view === 'admin'} showOnboarding={canSeeOnboarding(view ?? '')} />;
+  return <Book token={token} userId={user.id} coordinator={isSafetyCoordinator(user) && (view === 'admin' || view === 'safetyCoordinator')} admin={user.role === 'admin' && view === 'admin'} showOnboarding={canSeeOnboarding(view ?? '')} desktop={desktop && (view === 'admin' || view === 'safetyCoordinator')} />;
 }
 
-function Book({ token, userId, coordinator, admin, showOnboarding }: { token: string; userId: string; coordinator: boolean; admin: boolean; showOnboarding: boolean }) {
+function Book({ token, userId, coordinator, admin, showOnboarding, desktop }: { token: string; userId: string; coordinator: boolean; admin: boolean; showOnboarding: boolean; desktop: boolean }) {
   const today = localISODate(new Date());
   const [certs, setCerts] = useState<Certification[]>([]);
   const [windowDays, setWindowDays] = useState(30);
@@ -143,6 +146,7 @@ function Book({ token, userId, coordinator, admin, showOnboarding }: { token: st
       <TopBar title="Certifications" subtitle={coordinator ? 'Safety coordinator' : 'Your cards'} />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 48 }}>
         <ErrorText text={error} />
+        {desktop ? <CertTable token={token} certs={[...certs].sort((a, b) => a.personName.localeCompare(b.personName) || a.expiresOn.localeCompare(b.expiresOn))} /> : null}
         {showOnboarding ? (
           <View testID="onboarding-flag">
             <Text style={{ fontSize: 22, fontWeight: '800', color: theme.ink }}>Onboarding</Text>
@@ -252,6 +256,39 @@ function Book({ token, userId, coordinator, admin, showOnboarding }: { token: st
           </View>
         ) : null}
       </ScrollView>
+    </View>
+  );
+}
+
+function CertTable({ token, certs }: { token: string; certs: Certification[] }) {
+  const [note, setNote] = useState('');
+  async function exp(format: 'pdf' | 'xlsx') {
+    const file = await emailExport(token, 'expiring-certs', format);
+    if (file.base64) downloadExport(file);
+    setNote(file.message ?? `Sent to ${file.sentTo ?? 'you'}`);
+  }
+  return (
+    <View testID="cert-table" style={{ gap: 8 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Text style={{ fontSize: 22, fontWeight: '800' }}>Certifications</Text>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Button label="Export PDF" tone="outline" onPress={() => void exp('pdf')} />
+          <Button label="Export Excel" tone="outline" onPress={() => void exp('xlsx')} />
+        </View>
+      </View>
+      {note ? <Text style={{ color: theme.muted }}>{note}</Text> : null}
+      <View style={{ flexDirection: 'row' }}>
+        <Text style={{ width: 180, fontWeight: '800', color: theme.muted }}>Person</Text>
+        <Text style={{ width: 160, fontWeight: '800', color: theme.muted }}>Card</Text>
+        <Text style={{ width: 120, fontWeight: '800', color: theme.muted }}>Expires</Text>
+      </View>
+      {certs.map((cert) => (
+        <View key={cert.id} style={{ flexDirection: 'row', paddingVertical: 6, borderBottomWidth: 1, borderColor: theme.line }}>
+          <Text style={{ width: 180 }}>{cert.personName}</Text>
+          <Text style={{ width: 160 }}>{certLabel(cert.type, cert.otherLabel)}</Text>
+          <Text style={{ width: 120 }}>{cert.expiresOn}</Text>
+        </View>
+      ))}
     </View>
   );
 }

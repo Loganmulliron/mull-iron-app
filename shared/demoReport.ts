@@ -6,6 +6,7 @@ import { SEED_WEEKS } from '../content/timesheetSeed';
 import { certLabel, daysUntil } from './compliance';
 import { byPerson, countableLines, jobSnapshot, usedHours } from './jobHours';
 import { composeReport, type HoursJob, type ReportQuery } from './reports';
+import { SEED_NONCONFORMANCES } from '../content/nonconformanceSeed';
 import type { WorkMaxInjury, WorkMaxTimeEntry, WorkMaxTmTicket } from './workmax';
 import type { ViewRole } from './roles';
 import { localISODate } from './timesheet';
@@ -15,7 +16,7 @@ export function demoReport(
   userId: string,
   view: ViewRole,
   weather: { jobNumber: string; jobName: string; line: string }[] = [],
-  workmax: { time?: WorkMaxTimeEntry[]; tm?: WorkMaxTmTicket[]; injuries?: WorkMaxInjury[] } = {},
+  workmax: { time?: WorkMaxTimeEntry[]; tm?: WorkMaxTmTicket[]; injuries?: WorkMaxInjury[]; ncrs?: { jobNumber: string; description: string; reportedAt: string; reportedBy: string; closedAt?: string | null }[] } = {},
 ) {
   const user = SEED_USERS.find((item) => item.id === userId);
   const today = localISODate(new Date());
@@ -66,6 +67,7 @@ export function demoReport(
     weather: weather.length ? weather : jobs.map((job) => ({ jobNumber: job.jobNumber, jobName: job.jobName, line: 'Live speeds are on All jobs weather. Caution 20 mph, stop 30 mph.' })),
     tm: workmax.tm ?? [],
     injuries: workmax.injuries ?? [],
+    ncrs: workmax.ncrs ?? SEED_NONCONFORMANCES,
   });
 }
 

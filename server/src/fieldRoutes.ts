@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Express, Request } from 'express';
 import { companyDirectory } from '../../content/publicSeed';
+import { canCloseNcrs, jobsForOffice } from '../../shared/desktop';
 import { readNonconformanceInput, type Nonconformance } from '../../shared/nonconformance';
 import {
   readJhaInput,
@@ -15,7 +16,7 @@ import { canSeeJha, canSubmitJhaPhoto, readPhotoJha } from '../../shared/jhaPhot
 import type { User } from '../../shared/types';
 import type { Database, Row } from './db';
 import { HttpError } from './http';
-import { viewFrom } from './hoursRoutes';
+import { loadHoursContext, viewFrom } from './hoursRoutes';
 
 type Auth = {
   requireUser(req: Request): Promise<User>;
@@ -52,6 +53,7 @@ function mapNc(row: Row): Nonconformance {
     reportedById: row.reported_by_id == null ? null : String(row.reported_by_id),
     reportedAt: String(row.reported_at),
     notifyPm: 'later',
+    closedAt: row.closed_at == null || row.closed_at === '' ? null : String(row.closed_at),
   };
 }
 
@@ -134,6 +136,25 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
     );
     const rows = await db.query('SELECT * FROM nonconformances WHERE id = $1', [id]);
     res.status(201).json({ nonconformance: mapNc(rows[0]) });
+  });
+
+  app.post('/api/nonconformances/close', async (req, res) => {
+    const user = await auth.requireUser(req);
+    const view = viewFrom(req, user);
+    if (!canCloseNcrs(view)) throw new HttpError(403, 'You do not have access to that.');
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map((id: unknown) => String(id)) : [];
+    if (!ids.length) throw new HttpError(400, 'Select at least one nonconformance.');
+    const ctx = await loadHoursContext(db);
+    const allowed = new Set(jobsForOffice(view, user.id, ctx.budgets).map((job) => job.jobNumber));
+    const closedAt = new Date().toISOString();
+    let closed = 0;
+    for (const id of ids) {
+      const rows = await db.query(`SELECT job_number FROM nonconformances WHERE id = $1`, [id]);
+      if (!rows[0] || !allowed.has(String(rows[0].job_number))) continue;
+      await db.query(`UPDATE nonconformances SET closed_at = $1 WHERE id = $2`, [closedAt, id]);
+      closed += 1;
+    }
+    res.json({ ok: true, closed });
   });
 
   app.get('/api/crew-assignments', async (req, res) => {

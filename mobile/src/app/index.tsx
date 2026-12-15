@@ -5,12 +5,15 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AlertBell } from '@/components/AlertBell';
+import { useDesktop } from '@/components/DesktopShell';
+import { OfficeHome } from '@/components/OfficeHome';
 import { RoleStart } from '@/components/RoleStart';
 import { Button, Icon, Wordmark } from '@/components/ui';
 import { ViewBar } from '@/components/ViewBar';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { theme, type as font } from '@/lib/theme';
+import { isOfficeView } from '../../../shared/desktop';
 import { canUseAssistant, type ViewRole } from '../../../shared/roles';
 
 type Tile = {
@@ -118,7 +121,8 @@ export default function HomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const tablet = width >= 768;
+  const desktop = useDesktop();
+  const tablet = width >= 768 && !desktop;
   const { user, token, view, signOut } = useAuth();
   const [jobs, setJobs] = useState<JobRow[]>([]);
 
@@ -128,6 +132,7 @@ export default function HomeScreen() {
   }, [token, view]);
 
   if (!user || !view) return <RoleStart />;
+  if (desktop && isOfficeView(view)) return <OfficeHome />;
 
   const groups = tilesFor(view);
   const ask = canUseAssistant(view) ? (
@@ -177,6 +182,10 @@ export default function HomeScreen() {
       <Button label="Sign out" tone="outline" onPress={() => void signOut()} />
     </View>
   );
+
+  if (desktop) {
+    return <ScrollView contentContainerStyle={{ padding: 24, paddingBottom: 40 }}>{body}</ScrollView>;
+  }
 
   if (tablet) {
     return (

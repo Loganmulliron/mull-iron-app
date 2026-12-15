@@ -2,6 +2,8 @@ import type { ReactNode } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
+import { useDesktop } from '@/components/DesktopShell';
+import { OfficeJob } from '@/components/OfficeJob';
 import { Button, ErrorText, TopBar } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -11,6 +13,7 @@ import type { Inspection } from '../../../../shared/compliance';
 import type { Jha, Shipment, ToolboxTalk } from '../../../../shared/fieldOps';
 import { loadForecast } from '@/lib/weather';
 import type { JobForecast } from '../../../../shared/weather';
+import { isOfficeView } from '../../../../shared/desktop';
 import { canSeeTm, type WorkMaxTmTicket } from '../../../../shared/workmax';
 
 type Person = { id: string; name: string; role: string };
@@ -20,6 +23,7 @@ export default function JobScreen() {
   const jobNumber = Array.isArray(params.job) ? params.job[0] : params.job;
   const router = useRouter();
   const { ready, user, token, view } = useAuth();
+  const desktop = useDesktop();
   const { plans } = usePlans();
   const plan = plans.find((item) => item.jobNumber === jobNumber);
   const [people, setPeople] = useState<Person[]>([]);
@@ -110,6 +114,7 @@ export default function JobScreen() {
   }
 
   if (!ready || !jobNumber) return <View style={{ flex: 1, backgroundColor: theme.bg }} />;
+  if (desktop && view && isOfficeView(view) && user && token) return <OfficeJob jobNumber={jobNumber} />;
   if (!user || !token) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>

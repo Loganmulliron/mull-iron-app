@@ -1,16 +1,20 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Image, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { useDesktop } from '@/components/DesktopShell';
 import { Button, ErrorText, TextField, TopBar } from '@/components/ui';
+import { downloadExport, emailExport } from '@/lib/exportFile';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { localISODate } from '@/lib/domain';
 import { usePlans } from '@/lib/plans';
 import { theme, type as font } from '@/lib/theme';
+import { canCloseNcrs } from '../../../../shared/desktop';
 import type { Nonconformance } from '../../../../shared/nonconformance';
 
 export default function NonconformancesScreen() {
-  const { ready, user, token } = useAuth();
+  const desktop = useDesktop();
+  const { ready, user, token, view } = useAuth();
   if (!ready) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -20,7 +24,7 @@ export default function NonconformancesScreen() {
     );
   }
   if (!user || !token) return <NeedSignIn />;
-  return <Logbook token={token} name={user.name} />;
+  return <Logbook token={token} name={user.name} table={desktop && !!view && canCloseNcrs(view)} />;
 }
 
 function NeedSignIn() {
@@ -35,7 +39,7 @@ function NeedSignIn() {
   );
 }
 
-function Logbook({ token, name }: { token: string; name: string }) {
+function Logbook({ token, name, table }: { token: string; name: string; table: boolean }) {
   const { plans } = usePlans();
   const jobs = plans.filter((plan) => plan.kind === 'job' || plan.kind === 'shop');
   const [jobNumber, setJobNumber] = useState(jobs[0]?.jobNumber ?? '');
@@ -47,6 +51,8 @@ function Logbook({ token, name }: { token: string; name: string }) {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [note, setNote] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -137,6 +143,33 @@ function Logbook({ token, name }: { token: string; name: string }) {
             Email to the job's project manager, and a PM view in the app, are not built yet. Nothing is sent.
           </Text>
         </View>
+        {table ? (
+          <View testID="ncr-table" style={{ gap: 8 }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+              <Text style={{ fontSize: 22, fontWeight: '800' }}>Open nonconformances</Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <Button label="Export PDF" tone="outline" onPress={() => void emailExport(token, 'ncr', 'pdf').then((file) => { if (file.base64) downloadExport(file); setNote(file.message ?? 'Sent'); })} />
+                <Button label="Export Excel" tone="outline" onPress={() => void emailExport(token, 'ncr', 'xlsx').then((file) => { if (file.base64) downloadExport(file); setNote(file.message ?? 'Sent'); })} />
+              </View>
+            </View>
+            {items.filter((item) => !item.closedAt).map((item) => {
+              const on = picked.includes(item.id);
+              return (
+                <Pressable key={item.id} onPress={() => setPicked((current) => on ? current.filter((id) => id !== item.id) : [...current, item.id])} style={{ flexDirection: 'row', gap: 8, paddingVertical: 6 }}>
+                  <Text style={{ fontWeight: '800' }}>{on ? '☑' : '☐'}</Text>
+                  <Text style={{ flex: 1 }}>{item.jobNumber} · {item.reportedAt} · {item.description}</Text>
+                </Pressable>
+              );
+            })}
+            <Button label="Close selected" onPress={() => void api<{ closed: number }>('/api/nonconformances/close', { method: 'POST', token, body: { ids: picked } }).then(async () => {
+              const data = await api<{ nonconformances: Nonconformance[] }>('/api/nonconformances', { token });
+              setItems(data.nonconformances);
+              setPicked([]);
+              setNote('Closed.');
+            })} />
+            {note ? <Text>{note}</Text> : null}
+          </View>
+        ) : null}
         <Text style={{ fontSize: 22, fontWeight: '900', color: theme.ink }}>Log one</Text>
         <Text style={{ fontSize: font.label, fontWeight: '800' }}>Job</Text>
         <View style={{ gap: 8 }}>

@@ -1,7 +1,7 @@
 import type { ViewRole } from './roles';
 import { localISODate, mondayOf, round2, shiftWeek } from './timesheet';
 
-export type ReportKind = 'job-hours' | 'all-hours' | 'daily-compliance' | 'expiring-certs' | 'weather' | 'tm' | 'injury';
+export type ReportKind = 'job-hours' | 'all-hours' | 'daily-compliance' | 'expiring-certs' | 'weather' | 'tm' | 'injury' | 'ncr';
 export type ReportFormat = 'pdf' | 'xlsx';
 
 export type ReportQuery = {
@@ -44,6 +44,7 @@ export function exportAllowed(view: ViewRole, kind: ReportKind): boolean {
   if (kind === 'expiring-certs') return view === 'admin' || view === 'safetyCoordinator';
   if (kind === 'tm') return view === 'admin' || view === 'fieldSuperintendent' || view === 'projectManager';
   if (kind === 'injury') return view === 'admin' || view === 'fieldSuperintendent' || view === 'safetyCoordinator';
+  if (kind === 'ncr') return view === 'admin' || view === 'fieldSuperintendent' || view === 'projectManager';
   return false;
 }
 
@@ -113,6 +114,7 @@ export function composeReport(query: ReportQuery, input: {
   weather: { jobNumber: string; jobName: string; line: string }[];
   tm?: { jobNumber: string; ticketDate: string; description: string; hours: number; status: string }[];
   injuries?: { jobNumber: string; occurredOn: string; employeeName: string; summary: string }[];
+  ncrs?: { jobNumber: string; description: string; reportedAt: string; reportedBy: string; closedAt?: string | null }[];
 }): { ok: true; document: ReportDocument } | { ok: false; error: string } {
   if (!exportAllowed(input.view, query.kind)) return { ok: false, error: 'You do not have access to that report.' };
   const rangeLabel = query.from || query.to ? `${query.from ?? 'start'} to ${query.to ?? 'today'}` : 'All submitted and approved hours';
@@ -215,6 +217,22 @@ export function composeReport(query: ReportQuery, input: {
         columns: ['Job', 'Date', 'Description', 'Hours', 'Status'],
         rows: rows.map((row) => [row.jobNumber, row.ticketDate, row.description, row.hours, row.status]),
         numeric: [false, false, false, true, false],
+      },
+    };
+  }
+  if (query.kind === 'ncr') {
+    const allowed = new Set(visibleHourJobs(input.view, input.userId, input.jobs, input.foremanJobs).map((job) => job.jobNumber));
+    const rows = (input.ncrs ?? []).filter((row) => allowed.has(row.jobNumber) && !row.closedAt);
+    return {
+      ok: true,
+      document: {
+        ...base,
+        title: 'Open nonconformances',
+        filenameBase: 'nonconformances',
+        kpis: [{ label: 'Open', value: String(rows.length) }],
+        columns: ['Job', 'Date', 'Reported by', 'Description'],
+        rows: rows.map((row) => [row.jobNumber, row.reportedAt, row.reportedBy, row.description]),
+        numeric: [false, false, false, false],
       },
     };
   }

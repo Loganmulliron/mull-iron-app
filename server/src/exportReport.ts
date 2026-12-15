@@ -100,6 +100,13 @@ export async function exportReport(db: Database, user: User, view: ViewRole, bod
       hours: Number(row.hours),
       status: String(row.status),
     })),
+    ncrs: (query.kind === 'ncr' ? await db.query(`SELECT job_number, description, reported_at, reported_by, closed_at FROM nonconformances`) : []).map((row) => ({
+      jobNumber: String(row.job_number),
+      description: String(row.description),
+      reportedAt: String(row.reported_at),
+      reportedBy: String(row.reported_by),
+      closedAt: row.closed_at == null || row.closed_at === '' ? null : String(row.closed_at),
+    })),
     injuries: injuryRows.map((row) => ({
       jobNumber: String(row.job_number),
       occurredOn: String(row.occurred_on),

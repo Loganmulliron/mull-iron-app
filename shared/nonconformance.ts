@@ -9,6 +9,7 @@ export type Nonconformance = {
   reportedAt: string;
   /** Stub. Nothing is emailed. A project-manager view comes later. */
   notifyPm: 'later';
+  closedAt?: string | null;
 };
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;

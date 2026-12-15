@@ -12,6 +12,7 @@ import {
   type ToolboxTalk,
 } from '../../../shared/fieldOps';
 import { JOB_BUDGETS } from '../../../content/jobBudgetSeed';
+import { canCloseNcrs, jobsForOffice } from '../../../shared/desktop';
 import { canSeeJha, canSubmitJhaPhoto, readPhotoJha } from '../../../shared/jhaPhoto';
 import { defaultView, type ViewRole } from '../../../shared/roles';
 import type { Role } from '../../../shared/types';
@@ -103,6 +104,22 @@ export function routeField(
     const nonconformance = { id: nid(db, 'nc'), ...parsed.value };
     db.nonconformances.unshift(nonconformance);
     return { status: 201, json: { nonconformance } };
+  }
+  if (method === 'POST' && path === '/api/nonconformances/close') {
+    const user = userFrom(token);
+    const view = (getActiveView() as ViewRole | null) ?? defaultView(user);
+    if (!canCloseNcrs(view)) throw new FieldHttp(403, 'You do not have access to that.');
+    const ids = Array.isArray(body.ids) ? body.ids.map((id) => String(id)) : [];
+    const allowed = new Set(jobsForOffice(view, user.id, JOB_BUDGETS).map((job) => job.jobNumber));
+    const closedAt = new Date().toISOString();
+    let closed = 0;
+    for (const item of db.nonconformances) {
+      if (ids.includes(item.id) && allowed.has(item.jobNumber)) {
+        item.closedAt = closedAt;
+        closed += 1;
+      }
+    }
+    return { status: 200, json: { ok: true, closed } };
   }
 
   if (method === 'GET' && path === '/api/crew-assignments') {

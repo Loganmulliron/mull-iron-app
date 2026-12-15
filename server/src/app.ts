@@ -6,6 +6,7 @@ import type { Contact, JobSite } from '../../content/types';
 import type { ExportRow, HoursLine, TimesheetLine, TimesheetWeek, User, WeekStatus } from '../../shared/types';
 import { readPlanInput, type PlanStep, type SitePlan } from '../../shared/plans';
 import { holds, VIEW_ROLES, type ViewRole } from '../../shared/roles';
+import { viewFrom } from './hoursRoutes';
 import {
   canTransition,
   exportFilename,
@@ -24,6 +25,7 @@ import { mountFieldRoutes } from './fieldRoutes';
 import { mountHoursRoutes } from './hoursRoutes';
 import { mountReportRoutes } from './reports';
 import { mountWorkmaxRoutes } from './workmaxRoutes';
+import { mountOfficeRoutes } from './officeRoutes';
 import { HttpError } from './http';
 import { seed } from './seed';
 
@@ -357,6 +359,20 @@ export function buildApp(db: Database) {
     const salt = randomUUID();
     await db.query('UPDATE users SET pin_salt = $1, pin_hash = $2 WHERE id = $3', [salt, pinDigest(salt, pin), user.id]);
     pinAttempts.delete(user.id);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/people/:id/pin', async (req, res) => {
+    const user = await requireUser(req);
+    if (viewFrom(req, user) !== 'admin') throw new HttpError(403, 'You do not have access to that.');
+    const pin = String(req.body?.pin ?? '');
+    if (!/^\d{4}$/.test(pin)) throw new HttpError(400, 'Use a 4-digit PIN.');
+    const id = param(req.params.id);
+    const found = await db.query('SELECT id FROM users WHERE id = $1 AND active = TRUE', [id]);
+    if (!found[0]) throw new HttpError(404, 'Person not found.');
+    const salt = randomUUID();
+    await db.query('UPDATE users SET pin_salt = $1, pin_hash = $2 WHERE id = $3', [salt, pinDigest(salt, pin), id]);
+    pinAttempts.delete(id);
     res.json({ ok: true });
   });
 
@@ -843,6 +859,7 @@ export function buildApp(db: Database) {
   mountAssistant(app, db, { requireUser });
   mountHourAlertRoutes(app, db, { requireUser });
   mountWorkmaxRoutes(app, db, { requireUser });
+  mountOfficeRoutes(app, db, { requireUser });
 
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (error instanceof HttpError) {

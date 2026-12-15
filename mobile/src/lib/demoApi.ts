@@ -10,6 +10,9 @@ import { demoReport } from '../../../shared/demoReport';
 import { deliveryAddress, reportMessage, type ReportQuery } from '../../../shared/reports';
 import { renderReport } from '../../../server/src/reportFiles';
 import { canSeeInjury, canSeeOnboarding, canSeeTm, DemoWorkMaxAdapter, mergeById, parseWorkMaxCsv } from '../../../shared/workmax';
+import { composeOfficeBoard, isOfficeView, officeJobDetail, type OfficeBoardInput } from '../../../shared/desktop';
+import { isSafetyCoordinator } from '../../../shared/compliance';
+import { SEED_CERTS, SEED_DAILY, SEED_NEAR } from '../../../content/complianceSeed';
 import { byPerson, byWeek, countableLines, jobSnapshot, pacePerWeek, type JobBudget } from '../../../shared/jobHours';
 import { VIEW_ROLES, canEditHoursBudget, canSeeJobHours, canUseAssistant, defaultView, holds, seesEveryJob, seesHourSplit, type ViewRole } from '../../../shared/roles';
 import { hydrateFlags, permissionFlags, routeReport } from './reportDemo';
@@ -490,7 +493,60 @@ function presentJob(budget: ReturnType<typeof jobSnapshot>, view: ViewRole) {
   return { ...base, fieldHours: budget.fieldHours, shopHours: budget.shopHours };
 }
 
+function officeInput(db: DemoDb, user: User, view: ViewRole): OfficeBoardInput {
+  const lines = hourLines(db);
+  const certs = (db as DemoDb & { certs?: { personName: string; expiresOn: string }[] }).certs ?? SEED_CERTS;
+  const dailies = (db as DemoDb & { dailyReports?: typeof SEED_DAILY }).dailyReports ?? SEED_DAILY;
+  const nears = (db as DemoDb & { nearMisses?: typeof SEED_NEAR }).nearMisses ?? SEED_NEAR;
+  return {
+    today: localISODate(new Date()),
+    view,
+    userId: user.id,
+    people: SEED_USERS.map((person) => ({ id: person.id, name: person.name })),
+    budgets: budgetList(db),
+    lines,
+    ncrs: db.nonconformances.map((row) => ({
+      id: row.id,
+      jobNumber: row.jobNumber,
+      description: row.description,
+      reportedAt: row.reportedAt,
+      reportedBy: row.reportedBy,
+      closedAt: row.closedAt ?? null,
+    })),
+    dailies: dailies.map((row) => ({
+      id: row.id,
+      jobNumber: row.jobNumber,
+      reportDate: row.reportDate,
+      foremanName: row.foremanName,
+      workCompleted: row.workCompleted,
+      photoCount: row.photos?.length ?? 0,
+    })),
+    jhas: db.jhas.map((row) => ({ id: row.id, jobNumber: row.jobNumber, jhaDate: row.jhaDate, title: row.title, source: row.source })),
+    talks: db.talks.map((row) => ({ id: row.id, jobNumber: row.jobNumber, talkDate: row.talkDate, topic: row.topic })),
+    certs: certs.map((row) => ({ personName: row.personName, expiresOn: row.expiresOn })),
+    tm: (db.workmaxTm ?? []).map((row) => ({ jobNumber: row.jobNumber, ticketDate: row.ticketDate, description: row.description, hours: row.hours, status: row.status })),
+    injuries: (db.workmaxInjuries ?? []).map((row) => ({ jobNumber: row.jobNumber, occurredOn: row.occurredOn, employeeName: row.employeeName, summary: row.summary })),
+    nearMisses: nears.map((row) => ({ id: row.id, jobNumber: row.jobNumber, whatHappened: row.whatHappened })),
+    shipments: db.shipments.map((row) => ({ id: row.id, jobNumber: row.jobNumber, loadNumber: row.loadNumber, pieces: row.pieces, status: row.status })),
+    showNear: isSafetyCoordinator(user),
+  };
+}
+
 function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: Record<string, unknown>, token?: string | null): DemoResult | Promise<DemoResult> {
+  if (path.startsWith('/api/office/')) {
+    const user = requireUser(token);
+    const view = activeView(user);
+    if (!isOfficeView(view)) throw new DemoHttp(403, 'You do not have access to that.');
+    const input = officeInput(db, user, view);
+    if (method === 'GET' && path === '/api/office/dashboard') return json(200, composeOfficeBoard(input));
+    const job = path.match(/^\/api\/office\/jobs\/([^/]+)$/);
+    if (job && method === 'GET') {
+      const detail = officeJobDetail(input, decodeURIComponent(job[1]));
+      if (!detail) throw new DemoHttp(404, 'That job is not on your list.');
+      return json(200, detail);
+    }
+    throw new DemoHttp(404, 'Not found.');
+  }
   if (method === 'GET' && path === '/api/notifications') {
     const user = requireUser(token);
     if (!Array.isArray(db.notifications)) checkDemoHours(db);
@@ -569,7 +625,12 @@ function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: R
       days: body.days != null ? Number(body.days) : 60,
     };
     return (async () => {
-      const built = demoReport(query, user.id, view, [], { time: db.workmaxTime, tm: db.workmaxTm, injuries: db.workmaxInjuries });
+      const built = demoReport(query, user.id, view, [], {
+        time: db.workmaxTime,
+        tm: db.workmaxTm,
+        injuries: db.workmaxInjuries,
+        ncrs: db.nonconformances,
+      });
       if (!built.ok) throw new DemoHttp(403, built.error);
       const file = renderReport(built.document, query.format ?? 'pdf');
       const sentTo = deliveryAddress(user.email);
@@ -998,7 +1059,20 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     return json(200, { week: toWeek(next), alerts });
   }
 
-  if (path.startsWith('/api/job-hours') || path === '/api/assistant' || path === '/api/assistant/export' || path === '/api/assistant/log' || path === '/api/reports/job-hour-alerts' || path === '/api/notifications' || path.startsWith('/api/notifications/') || path === '/api/demo/log-hours') {
+  const pinReset = path.match(/^\/api\/people\/([^/]+)\/pin$/);
+  if (pinReset && method === 'POST') {
+    const user = requireUser(options.token);
+    if (user.role !== 'admin' || activeView(user) !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
+    const pin = String(body.pin ?? '');
+    if (!/^\d{4}$/.test(pin)) throw new DemoHttp(400, 'Use a 4-digit PIN.');
+    const id = decodeURIComponent(pinReset[1]);
+    if (!SEED_USERS.some((person) => person.id === id)) throw new DemoHttp(404, 'Person not found.');
+    pinOverrides.set(id, pin);
+    pinTries.delete(id);
+    return json(200, { ok: true });
+  }
+
+  if (path.startsWith('/api/office/') || path.startsWith('/api/job-hours') || path === '/api/assistant' || path === '/api/assistant/export' || path === '/api/assistant/log' || path === '/api/reports/job-hour-alerts' || path === '/api/notifications' || path.startsWith('/api/notifications/') || path === '/api/demo/log-hours') {
     return routeOffice(db, method, path, url, body, options.token);
   }
 
