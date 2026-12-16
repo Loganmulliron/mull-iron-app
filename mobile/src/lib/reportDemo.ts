@@ -58,7 +58,7 @@ function bag<T>(db: Store, key: 'certs' | 'dailyReports' | 'inspections' | 'near
 }
 
 function userFrom(token: string | null | undefined) {
-  const id = token?.startsWith('demo.') ? token.slice('demo.'.length) : '';
+  const id = token?.startsWith('demo.') ? token.slice('demo.'.length).split('.')[0] : '';
   const base = findTenantUser(id) ?? SEED_USERS.find((item) => item.id === id);
   if (!base) throw new FieldHttp(401, 'Sign in required.');
   const extra = permissionFlags[base.id] ?? {};

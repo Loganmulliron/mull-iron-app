@@ -1,4 +1,5 @@
 import { PRODUCT_NAME } from './product';
+import { DEFAULT_SECURITY, type SecuritySettings } from './security';
 
 export const CO_MULL = 'co-mull';
 export const CO_DEMO = 'co-demo';
@@ -28,6 +29,7 @@ export type Company = {
   /** Shop yard, used by the live board weather line. */
   latitude?: number;
   longitude?: number;
+  security?: SecuritySettings;
 };
 
 export type Brand = { name: string; color: string };
@@ -58,6 +60,7 @@ export const MULL_COMPANY: Company = {
   features: { weather: true, workmax: true, shop: true },
   latitude: 41.4993,
   longitude: -81.6944,
+  security: DEFAULT_SECURITY,
 };
 
 const DEMO_GREEN = '#0F6E56';
@@ -80,6 +83,7 @@ export const DEMO_COMPANY: Company = {
   features: { weather: true, workmax: false, shop: true },
   latitude: 40.4406,
   longitude: -79.9959,
+  security: DEFAULT_SECURITY,
 };
 
 export function companyByCode(code: string, companies: Company[] = [MULL_COMPANY, DEMO_COMPANY]): Company | null {

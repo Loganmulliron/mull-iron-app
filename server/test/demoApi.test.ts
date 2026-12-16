@@ -22,9 +22,9 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
     return result.json as { token: string; user: { id: string; role: string; name: string } };
   }
 
-  const foreman = login(DEMO_LOGINS.foreman.email);
-  const worker = login(DEMO_LOGINS.worker.email);
-  const admin = login(DEMO_LOGINS.admin.email);
+  let foreman = login(DEMO_LOGINS.foreman.email);
+  let worker = login(DEMO_LOGINS.worker.email);
+  let admin = login(DEMO_LOGINS.admin.email);
   assert.equal(foreman.user.role, 'foreman');
 
   const me = handleDemo('/api/me', { token: admin.token });
@@ -122,6 +122,9 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   assert.equal(workerCreate.status, 403);
 
   resetDemoStore();
+  foreman = login(DEMO_LOGINS.foreman.email);
+  worker = login(DEMO_LOGINS.worker.email);
+  admin = login(DEMO_LOGINS.admin.email);
   const reseeded = handleDemo('/api/contacts');
   assert.equal((reseeded.json as { contacts: unknown[] }).contacts.length, before);
 
@@ -254,5 +257,25 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   setActiveView(null);
   const back = handleDemo('/api/job-hours', { token: 'demo.user-morgan' });
   assert.equal((back.json as { jobs: { jobNumber: string }[] }).jobs.some((job) => job.jobNumber === '270101'), false);
+  for (let i = 0; i < 4; i += 1) {
+    const attempt = handleDemo('/api/auth/pin', { method: 'POST', body: { userId: 'user-parker', pin: '0000', view: 'shop', code: '1717' } });
+    assert.equal(attempt.status, 401);
+  }
+  const lockedPin = handleDemo('/api/auth/pin', { method: 'POST', body: { userId: 'user-parker', pin: '0000', view: 'shop', code: '1717' } });
+  assert.match(String((lockedPin.json as { error: string }).error), /locked/i);
+  setActiveView('admin');
+  const opened = handleDemo('/api/admin/unlock', { method: 'POST', token: admin.token, body: { account: 'user-parker' } });
+  assert.equal(opened.status, 200);
+  const activity = handleDemo('/api/admin/activity', { token: admin.token });
+  assert.equal(activity.status, 200);
+  assert.equal((activity.json as { events: { action: string }[] }).events.some((event) => event.action === 'auth.unlock'), true);
+  setActiveView('foreman');
+  const hiddenActivity = handleDemo('/api/admin/activity', { token: 'demo.user-dana' });
+  assert.equal(hiddenActivity.status, 403);
+  setActiveView('admin');
+  const revoke = handleDemo('/api/people/user-parker/sessions/revoke-all', { method: 'POST', token: admin.token, body: {} });
+  assert.equal(revoke.status, 200);
+  const ended = handleDemo('/api/me', { token: shop.token });
+  assert.equal(ended.status, 401);
   setActiveView(null);
 });

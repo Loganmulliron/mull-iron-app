@@ -21,6 +21,7 @@ export default function AdminScreen() {
   const [stop, setStop] = useState('30');
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
+  const [unlock, setUnlock] = useState('user-parker');
 
   useEffect(() => {
     if (!token || view !== 'admin') return;
@@ -68,6 +69,12 @@ export default function AdminScreen() {
     setNote('PIN reset to 1111.');
   }
 
+  async function unlockAccount() {
+    if (!token || !unlock.trim()) return;
+    await api('/api/admin/unlock', { method: 'POST', token, body: { account: unlock.trim() } });
+    setNote(`Unlocked ${unlock.trim()}.`);
+  }
+
   async function saveWind() {
     if (!token) return;
     await api('/api/settings/operations', { method: 'PUT', token, body: { cautionMph: Number(caution), stopMph: Number(stop), digestTime: '05:30', alertEnabled: true, alertThresholds: '90, 100', alertCc: '' } });
@@ -85,6 +92,10 @@ export default function AdminScreen() {
   return (
     <ScrollView testID="admin-page" contentContainerStyle={{ padding: 20, gap: 16, paddingBottom: 48 }}>
       <Text style={{ fontSize: 22, fontWeight: '800' }}>Admin</Text>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <Button testID="admin-activity" label="Activity" tone="outline" onPress={() => router.push('/admin/activity')} />
+        <Button testID="admin-devices" label="Devices" tone="outline" onPress={() => router.push('/admin/devices')} />
+      </View>
       <ErrorText text={error} />
       {note ? <Text style={{ fontWeight: '700' }}>{note}</Text> : null}
       <View testID="admin-people" style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 14, gap: 8 }}>
@@ -111,6 +122,12 @@ export default function AdminScreen() {
         <Text style={{ fontWeight: '800' }}>Job assignments</Text>
         <TextField label="Job number" value={job} onChangeText={setJob} />
         <Button label="Assign selected people" onPress={() => void assign().catch((err) => setError(errorText(err)))} />
+      </View>
+      <View testID="admin-unlock" style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 14, gap: 8 }}>
+        <Text style={{ fontWeight: '800' }}>Unlock an account</Text>
+        <Text style={{ color: theme.muted }}>Use the email or the user id. This clears the lock for this company.</Text>
+        <TextField label="Email or user id" value={unlock} onChangeText={setUnlock} testID="admin-unlock-account" />
+        <Button testID="admin-unlock-save" label="Unlock" onPress={() => void unlockAccount().catch((err) => setError(errorText(err)))} />
       </View>
       <View testID="admin-pin" style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 14, gap: 8 }}>
         <Text style={{ fontWeight: '800' }}>PIN reset</Text>

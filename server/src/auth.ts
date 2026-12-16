@@ -10,6 +10,9 @@ type TokenPayload = {
   email: string;
   name: string;
   companyId?: string;
+  sid?: string;
+  aat?: string;
+  typ?: string;
 };
 
 function secret(): string {
@@ -28,15 +31,18 @@ export async function checkPassword(password: string, hash: string): Promise<boo
   return bcrypt.compare(password, hash);
 }
 
-export function signToken(user: AuthUser): string {
+export function signToken(user: AuthUser, extra?: { sid?: string; authAt?: string }): string {
   const payload: TokenPayload = {
     sub: user.id,
     role: user.role,
     email: user.email,
     name: user.name,
     companyId: user.companyId,
+    sid: extra?.sid,
+    aat: extra?.authAt ?? new Date().toISOString(),
+    typ: 'access',
   };
-  return jwt.sign(payload, secret(), { expiresIn: '30d' });
+  return jwt.sign(payload, secret(), { expiresIn: '15m' });
 }
 
 export function readToken(token: string): TokenPayload {

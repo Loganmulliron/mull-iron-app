@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/auth';
 import { setActiveCompany, useCompany } from '@/lib/company';
 import { theme } from '@/lib/theme';
 import type { Company } from '../../../../shared/company';
+import { DEFAULT_SECURITY } from '../../../../shared/security';
 
 export default function CompanyScreen() {
   const { token, user, view } = useAuth();
@@ -73,6 +74,14 @@ export default function CompanyScreen() {
       <TextField label="Email from name" value={draft.emailFromName} onChangeText={(emailFromName) => patch({ emailFromName })} />
       <TextField label="Reply-to" value={draft.emailReplyTo} onChangeText={(emailReplyTo) => patch({ emailReplyTo })} />
       <TextField label="Tagline" value={draft.tagline} onChangeText={(tagline) => patch({ tagline })} />
+      <View testID="company-session-settings" style={{ gap: 8 }}>
+        <Text style={{ fontWeight: '800' }}>Sessions</Text>
+        <Text style={{ color: theme.muted }}>Idle time before a person must sign in again. Office roles are PM, superintendent, admin, and safety.</Text>
+        <TextField label="Field, shop, and foreman idle hours" value={String(draft.security?.fieldIdleHours ?? DEFAULT_SECURITY.fieldIdleHours)} onChangeText={(value) => patch({ security: { ...(draft.security ?? DEFAULT_SECURITY), fieldIdleHours: Number(value) || DEFAULT_SECURITY.fieldIdleHours } })} />
+        <TextField label="Office idle hours" value={String(draft.security?.officeIdleHours ?? DEFAULT_SECURITY.officeIdleHours)} onChangeText={(value) => patch({ security: { ...(draft.security ?? DEFAULT_SECURITY), officeIdleHours: Number(value) || DEFAULT_SECURITY.officeIdleHours } })} />
+        <TextField label="Remembered device, max days" value={String(draft.security?.absoluteDays ?? DEFAULT_SECURITY.absoluteDays)} onChangeText={(value) => patch({ security: { ...(draft.security ?? DEFAULT_SECURITY), absoluteDays: Number(value) || DEFAULT_SECURITY.absoluteDays } })} />
+        <TextField label="PIN again after minutes" value={String(draft.security?.stepUpMinutes ?? DEFAULT_SECURITY.stepUpMinutes)} onChangeText={(value) => patch({ security: { ...(draft.security ?? DEFAULT_SECURITY), stepUpMinutes: Number(value) || DEFAULT_SECURITY.stepUpMinutes } })} />
+      </View>
       <Text style={{ fontWeight: '800' }}>Features</Text>
       {(['weather', 'workmax', 'shop'] as const).map((key) => (
         <Pressable key={key} onPress={() => patch({ features: { ...draft.features, [key]: !draft.features[key] } })}>

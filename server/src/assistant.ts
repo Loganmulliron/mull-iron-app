@@ -11,6 +11,7 @@ import type { User } from '../../shared/types';
 import type { Database } from './db';
 import { HttpError } from './http';
 import { exportReport } from './exportReport';
+import { clientIp, deviceName, noteExport, writeAudit } from './security';
 import { loadHoursContext, viewFrom, visibleBudgets } from './hoursRoutes';
 import { jobSnapshot } from '../../shared/jobHours';
 
@@ -312,7 +313,10 @@ export function mountAssistant(app: Express, db: Database, auth: Auth) {
     const view = viewFrom(req, user);
     const assistantName = (companyById(user.companyId) ?? MULL_COMPANY).assistantName;
     if (!canUseAssistant(view) || !holds(user, view)) throw new HttpError(403, `You do not have access to ${assistantName}.`);
-    res.json(await exportReport(db, user, view, (req.body ?? {}) as Record<string, unknown>));
+    const file = await exportReport(db, user, view, (req.body ?? {}) as Record<string, unknown>);
+    await writeAudit({ companyId: user.companyId ?? 'co-mull', actorId: user.id, actorName: user.name, role: view, action: 'export', target: String(req.body?.kind ?? 'report'), ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: String(req.body?.jobNumber ?? ''), detail: 'Emailed report' });
+    await noteExport(user.companyId ?? 'co-mull', user.id, 0);
+    res.json(file);
   });
 
   app.get('/api/assistant/log', async (req, res) => {

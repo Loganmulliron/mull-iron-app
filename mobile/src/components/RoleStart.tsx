@@ -50,8 +50,8 @@ export function RoleStart() {
     setBusy(true);
     setError('');
     try {
-      await savePin(next);
       await signInWithPin(person.id, next, role.id);
+      await savePin(next);
     } catch (err) {
       setPin('');
       setError(errorText(err));

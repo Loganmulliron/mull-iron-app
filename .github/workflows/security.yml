@@ -1,0 +1,27 @@
+name: Security scan
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  schedule:
+    - cron: '0 6 * * 1'
+
+jobs:
+  npm-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Audit the app
+        run: npm audit --audit-level=high --prefix mobile
+
+      - name: Audit the API
+        run: npm audit --audit-level=high --prefix server

@@ -275,6 +275,57 @@ test('timesheet API: draft, submit, review, export', { timeout: 90_000 }, async 
     assert.equal(oldCode.status, 401);
     const newCode = await call('/api/access/verify', { method: 'POST', body: { code: 'new-gate' } });
     assert.equal(newCode.status, 200);
+
+    const healthHeaders = await fetch(`${base}/api/health`);
+    assert.equal(healthHeaders.headers.get('x-content-type-options'), 'nosniff');
+    assert.match(healthHeaders.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
+    assert.equal(healthHeaders.headers.get('referrer-policy'), 'no-referrer');
+    assert.match(healthHeaders.headers.get('strict-transport-security') ?? '', /max-age=/);
+
+    for (let i = 0; i < 4; i += 1) {
+      const attempt = await call('/api/auth/login', { method: 'POST', body: { email: DEMO_LOGINS.shop.email, password: 'nope' } });
+      assert.equal(attempt.status, 401);
+    }
+    const lockedOut = await call('/api/auth/login', { method: 'POST', body: { email: DEMO_LOGINS.shop.email, password: 'nope' } });
+    assert.equal(lockedOut.status, 401);
+    assert.match(String(lockedOut.data.error), /locked/i);
+    const still = await call('/api/auth/login', { method: 'POST', body: { email: 'nobody@example.com', password: 'nope' } });
+    assert.equal(still.status, 401);
+    assert.equal(String(still.data.error).includes('nobody'), false);
+    const unlocked = await call('/api/admin/unlock', { method: 'POST', token: admin.token, body: { account: DEMO_LOGINS.shop.email } });
+    assert.equal(unlocked.status, 200);
+    const after = await call('/api/auth/login', { method: 'POST', body: { email: DEMO_LOGINS.shop.email, password: 'nope' } });
+    assert.equal(String(after.data.error).includes('locked'), false);
+
+    const activity = await call('/api/admin/activity', { token: admin.token });
+    assert.equal(activity.status, 200);
+    assert.equal((activity.data.events as { action: string }[]).some((event) => event.action === 'auth.login'), true);
+    const hidden = await call('/api/admin/activity', { token: foreman.token });
+    assert.equal(hidden.status, 403);
+
+    const fieldUser = await login(DEMO_LOGINS.worker.email);
+    const sessions = await call('/api/me/sessions', { token: fieldUser.token });
+    const sessionId = (sessions.data.sessions as { id: string }[])[0]?.id;
+    const revoked = await call(`/api/me/sessions/${sessionId}`, { method: 'DELETE', token: fieldUser.token });
+    assert.equal(revoked.status, 200);
+    const ended = await call('/api/me', { token: fieldUser.token });
+    assert.equal(ended.status, 401);
+    assert.match(String(ended.data.error), /session has ended/i);
+
+    const { resetSecurityBuckets } = await import('../src/security');
+    process.env.SECURITY_LIMITS = 'strict';
+    process.env.RATE_IP_PER_MIN = '2';
+    resetSecurityBuckets();
+    const first = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'limit@example.com', password: 'nope' }) });
+    const second = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'limit@example.com', password: 'nope' }) });
+    const third = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'limit@example.com', password: 'nope' }) });
+    assert.equal(first.status, 401);
+    assert.equal(second.status, 401);
+    assert.equal(third.status, 429);
+    assert.ok(Number(third.headers.get('retry-after')) > 0);
+    delete process.env.SECURITY_LIMITS;
+    delete process.env.RATE_IP_PER_MIN;
+    resetSecurityBuckets();
   } finally {
     if (server) await new Promise((resolve) => server?.close(resolve));
     await shutdown();

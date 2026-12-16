@@ -19,6 +19,22 @@ import { isSafetyCoordinator } from '../../../shared/compliance';
 import { SEED_CERTS, SEED_DAILY, SEED_NEAR } from '../../../content/complianceSeed';
 import { byPerson, byWeek, countableLines, jobSnapshot, pacePerWeek, type JobBudget } from '../../../shared/jobHours';
 import { VIEW_ROLES, canEditHoursBudget, canSeeJobHours, canUseAssistant, defaultView, holds, seesEveryJob, seesHourSplit, type ViewRole } from '../../../shared/roles';
+import {
+  clearLock,
+  DEFAULT_SECURITY,
+  deviceName,
+  filterAudit,
+  GENERIC_AUTH_ERROR,
+  hitLimit,
+  limitFor,
+  lockMessage,
+  noteFailure,
+  sessionStatus,
+  type AuditEvent,
+  type LimitName,
+  type LockState,
+  type SecuritySettings,
+} from '../../../shared/security';
 import { hydrateFlags, permissionFlags, routeReport } from './reportDemo';
 import { checkDemoHours, seedHourAlerts, seedNotifications } from './hourAlertDemo';
 import { getActiveView } from './viewRole';
@@ -97,6 +113,10 @@ type DemoDb = {
   shipments: import('../../../shared/fieldOps').Shipment[];
   shopReceipts?: import('../../../shared/shop').ShopReceipt[];
   extraPeople?: import('./fieldDemo').ExtraPerson[];
+  lockouts?: Record<string, LockState>;
+  audit?: AuditEvent[];
+  sessions?: { id: string; userId: string; device: string; ip: string; createdAt: number; lastSeen: number; lastAuth: number; revoked: boolean }[];
+  securitySettings?: SecuritySettings;
 };
 
 export type DemoResult = {
@@ -159,6 +179,7 @@ export function resetDemoStore(): void {
     kv().removeItem(key);
     memory.delete(key);
   }
+  rateBuckets.clear();
 }
 
 function clone<T>(value: T): T {
@@ -279,12 +300,55 @@ function publicUser(user: { id: string; email: string; name: string; role: User[
   };
 }
 
-function requireUser(token: string | null | undefined): User {
+const rateBuckets = new Map<string, number[]>();
+
+function demoParts(token: string | null | undefined): { id: string; sessionId: string } {
   const raw = token?.trim() ?? '';
-  const id = raw.startsWith('demo.') ? raw.slice('demo.'.length) : '';
+  if (!raw.startsWith('demo.')) return { id: '', sessionId: '' };
+  const [id, sessionId = ''] = raw.slice('demo.'.length).split('.');
+  return { id, sessionId };
+}
+
+function requireUser(token: string | null | undefined): User {
+  const { id, sessionId } = demoParts(token);
   const user = findTenantUser(id);
   if (!user) throw new DemoHttp(401, 'Sign in required.');
+  if (sessionId) {
+    const session = (liveDb?.sessions ?? []).find((item) => item.id === sessionId && item.userId === id);
+    if (!session) throw new DemoHttp(401, 'This session has ended. Sign in again.');
+    const status = sessionStatus(session, Date.now(), user.role, liveDb?.securitySettings ?? DEFAULT_SECURITY);
+    if (status !== 'ok') throw new DemoHttp(401, 'This session has ended. Sign in again.');
+    session.lastSeen = Date.now();
+  }
   return publicUser(user);
+}
+
+let liveDb: DemoDb | null = null;
+
+function bindLive(db: DemoDb): void {
+  db.lockouts ??= {};
+  db.audit ??= [];
+  db.sessions ??= [];
+  db.securitySettings ??= { ...DEFAULT_SECURITY };
+  liveDb = db;
+}
+
+function demoLimit(name: LimitName, key: string): { allowed: boolean; retryAfter: number } {
+  const rule = limitFor(name);
+  const id = `${name}:${key}`;
+  const result = hitLimit(rateBuckets.get(id) ?? [], Date.now(), rule.windowMs, rule.limit);
+  rateBuckets.set(id, result.hits);
+  return result;
+}
+
+function pushAudit(db: DemoDb, event: Omit<AuditEvent, 'id' | 'at' | 'companyId'> & { companyId?: string }): void {
+  db.audit ??= [];
+  db.audit.unshift({
+    id: `audit-${db.audit.length + 1}`,
+    companyId: event.companyId ?? db.companyId ?? CO_MULL,
+    at: new Date().toISOString(),
+    ...event,
+  });
 }
 
 function requireRole(user: User, ...roles: User['role'][]) {
@@ -811,6 +875,7 @@ function routeWorkmax(db: DemoDb, method: string, path: string, url: URL, body: 
 }
 
 function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): DemoResult | Promise<DemoResult> {
+  bindLive(db);
   const path = url.pathname;
   const body = (options.body ?? {}) as Record<string, unknown>;
   if (method === 'GET' && path === '/api/shop/receipts') {
@@ -884,20 +949,30 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     const userId = String(body.userId ?? '');
     const pin = String(body.pin ?? '');
     const view = String(body.view ?? '') as ViewRole;
-    if ((pinTries.get(userId) ?? 0) >= 5) throw new DemoHttp(429, 'Too many tries. Sign in with email to reset your PIN.');
+    const limited = demoLimit('account', `pin:${userId || 'unknown'}`);
+    if (!limited.allowed) throw new DemoHttp(429, 'Too many requests. Try again shortly.');
     const user = findTenantUser(userId);
-    if (!user) throw new DemoHttp(401, 'That PIN is not right.');
+    const companyId = user?.companyId ?? 'unknown';
+    const key = `pin:${userId || 'missing'}`;
+    const existing = db.lockouts?.[key];
+    if (existing?.lockedUntil && existing.lockedUntil > Date.now()) throw new DemoHttp(401, lockMessage(existing.lockedUntil, 'America/New_York'));
     const code = String(body.code ?? '');
-    if (code && companyByCode(code)?.id !== user.companyId) throw new DemoHttp(401, 'That PIN is not right.');
-    const person = publicUser(user);
-    if (!holds(person, view)) throw new DemoHttp(403, 'That person does not hold this role.');
     const expected = pinOverrides.get(userId) ?? DEMO_PIN;
-    if (pin !== expected) {
-      pinTries.set(userId, (pinTries.get(userId) ?? 0) + 1);
-      throw new DemoHttp(401, 'That PIN is not right.');
+    const ok = Boolean(user) && (!code || companyByCode(code)?.id === user?.companyId) && pin === expected;
+    if (!ok) {
+      const failed = noteFailure(existing ?? null, Date.now());
+      db.lockouts![key] = failed.state;
+      pushAudit(db, { companyId, actorId: userId, actorName: '', role: '', action: 'auth.login', target: userId, ip: 'local', device: 'Web', userAgent: '', outcome: 'denied', jobNumber: '', detail: failed.locked ? 'PIN lockout' : 'PIN rejected' });
+      throw new DemoHttp(401, failed.locked && failed.state.lockedUntil ? lockMessage(failed.state.lockedUntil, 'America/New_York') : GENERIC_AUTH_ERROR);
     }
-    pinTries.delete(userId);
-    return json(200, { token: `demo.${user.id}`, user: person, view });
+    const person = publicUser(user!);
+    if (!holds(person, view)) throw new DemoHttp(403, 'That person does not hold this role.');
+    db.lockouts![key] = clearLock(existing ?? null);
+    const sessionId = `s-${(db.sessions?.length ?? 0) + 1}`;
+    const now = Date.now();
+    db.sessions!.unshift({ id: sessionId, userId: user!.id, device: 'Web', ip: 'local', createdAt: now, lastSeen: now, lastAuth: now, revoked: false });
+    pushAudit(db, { companyId, actorId: user!.id, actorName: user!.name, role: user!.role, action: 'auth.login', target: user!.id, ip: 'local', device: 'Web', userAgent: '', outcome: 'ok', jobNumber: '', detail: 'PIN sign-in' });
+    return json(200, { token: `demo.${user!.id}.${sessionId}`, refreshToken: `refresh.${sessionId}`, user: person, view });
   }
 
   if (method === 'POST' && path === '/api/me/pin') {
@@ -912,15 +987,74 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
   if (method === 'POST' && path === '/api/auth/login') {
     const email = String(body.email ?? '').trim().toLowerCase();
     const password = String(body.password ?? '');
+    const limited = demoLimit('account', email || 'unknown');
+    if (!limited.allowed) throw new DemoHttp(429, 'Too many requests. Try again shortly.');
     const user = findTenantUserByEmail(email);
+    const companyId = user?.companyId ?? db.companyId ?? 'unknown';
+    const existing = db.lockouts?.[email];
+    if (existing?.lockedUntil && existing.lockedUntil > Date.now()) throw new DemoHttp(401, lockMessage(existing.lockedUntil, 'America/New_York'));
     if (!user || password !== DEMO_PASSWORD) {
-      throw new DemoHttp(401, 'Those credentials were not recognized.');
+      const failed = noteFailure(existing ?? null, Date.now());
+      db.lockouts![email || 'missing'] = failed.state;
+      pushAudit(db, { companyId, actorId: user?.id ?? '', actorName: '', role: '', action: 'auth.login', target: email, ip: 'local', device: 'Web', userAgent: '', outcome: 'denied', jobNumber: '', detail: failed.locked ? 'Password lockout' : 'Password rejected' });
+      throw new DemoHttp(401, failed.locked && failed.state.lockedUntil ? lockMessage(failed.state.lockedUntil, 'America/New_York') : GENERIC_AUTH_ERROR);
     }
-    return json(200, { token: `demo.${user.id}`, user: publicUser(user) });
+    db.lockouts![email] = clearLock(existing ?? null);
+    const sessionId = `s-${(db.sessions?.length ?? 0) + 1}`;
+    const now = Date.now();
+    db.sessions!.unshift({ id: sessionId, userId: user.id, device: deviceName('demo'), ip: 'local', createdAt: now, lastSeen: now, lastAuth: now, revoked: false });
+    pushAudit(db, { companyId, actorId: user.id, actorName: user.name, role: user.role, action: 'auth.login', target: user.id, ip: 'local', device: 'Web', userAgent: '', outcome: 'ok', jobNumber: '', detail: 'Password sign-in' });
+    return json(200, { token: `demo.${user.id}.${sessionId}`, refreshToken: `refresh.${sessionId}`, user: publicUser(user) });
   }
 
   if (method === 'GET' && path === '/api/me') {
     return json(200, { user: requireUser(options.token) });
+  }
+
+  if (method === 'GET' && path === '/api/admin/activity') {
+    const user = requireUser(options.token);
+    if (activeView(user) !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
+    const events = filterAudit(db.audit ?? [], {
+      person: url.searchParams.get('person') ?? '',
+      action: url.searchParams.get('action') ?? '',
+      from: url.searchParams.get('from') ?? '',
+      to: url.searchParams.get('to') ?? '',
+      job: url.searchParams.get('job') ?? '',
+      q: url.searchParams.get('q') ?? '',
+    });
+    return json(200, { events, alerts: events.filter((event) => event.action === 'security.alert').slice(0, 8) });
+  }
+
+  if (method === 'POST' && path === '/api/admin/unlock') {
+    const user = requireUser(options.token);
+    if (activeView(user) !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
+    const account = String(body.account ?? '').trim().toLowerCase();
+    db.lockouts![account] = clearLock(db.lockouts?.[account] ?? null);
+    db.lockouts![`pin:${account}`] = clearLock(db.lockouts?.[`pin:${account}`] ?? null);
+    pushAudit(db, { actorId: user.id, actorName: user.name, role: user.role, action: 'auth.unlock', target: account, ip: 'local', device: 'Web', userAgent: '', outcome: 'ok', jobNumber: '', detail: 'Account unlocked' });
+    return json(200, { ok: true });
+  }
+
+  const personSessions = path.match(/^\/api\/people\/([^/]+)\/sessions$/);
+  if (personSessions && method === 'GET') {
+    const user = requireUser(options.token);
+    if (activeView(user) !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
+    const id = decodeURIComponent(personSessions[1]);
+    return json(200, { sessions: (db.sessions ?? []).filter((item) => item.userId === id) });
+  }
+  const revokeAll = path.match(/^\/api\/people\/([^/]+)\/sessions\/revoke-all$/);
+  if (revokeAll && method === 'POST') {
+    const user = requireUser(options.token);
+    if (activeView(user) !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
+    const id = decodeURIComponent(revokeAll[1]);
+    for (const session of db.sessions ?? []) if (session.userId === id) session.revoked = true;
+    pushAudit(db, { actorId: user.id, actorName: user.name, role: user.role, action: 'session.revoke', target: id, ip: 'local', device: 'Web', userAgent: '', outcome: 'ok', jobNumber: '', detail: 'Admin signed out every session' });
+    return json(200, { ok: true });
+  }
+  if (method === 'POST' && path === '/api/me/sessions/revoke-all') {
+    const user = requireUser(options.token);
+    for (const session of db.sessions ?? []) if (session.userId === user.id) session.revoked = true;
+    return json(200, { ok: true });
   }
 
   if (method === 'GET' && path === '/api/sites') {
@@ -1199,7 +1333,7 @@ export function handleDemo(path: string, options: DemoOptions = {}): DemoResult 
   const body = (options.body ?? {}) as Record<string, unknown>;
   let companyId = CO_MULL;
   if (options.token?.startsWith('demo.')) {
-    companyId = findTenantUser(options.token.slice('demo.'.length))?.companyId ?? CO_MULL;
+    companyId = findTenantUser(demoParts(options.token).id)?.companyId ?? CO_MULL;
   } else if (body.code) {
     companyId = companyByCode(String(body.code))?.id ?? CO_MULL;
   }
@@ -1214,6 +1348,7 @@ export function handleDemo(path: string, options: DemoOptions = {}): DemoResult 
           return value;
         })
         .catch((error: unknown) => {
+          save(db);
           const mapped = asDemoError(error);
           if (mapped) return mapped;
           throw error;
@@ -1222,6 +1357,7 @@ export function handleDemo(path: string, options: DemoOptions = {}): DemoResult 
     save(db);
     return result;
   } catch (error) {
+    save(db);
     const mapped = asDemoError(error);
     if (mapped) return mapped;
     throw error;

@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS companies (
   email_from_name TEXT NOT NULL,
   email_reply_to TEXT NOT NULL,
   tagline TEXT NOT NULL DEFAULT '',
-  features_json TEXT NOT NULL DEFAULT '{}'
+  features_json TEXT NOT NULL DEFAULT '{}',
+  security_json TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE TABLE IF NOT EXISTS users (
@@ -108,6 +109,48 @@ CREATE TABLE IF NOT EXISTS timesheet_lines (
   regular_hours DOUBLE PRECISION NOT NULL,
   overtime_hours DOUBLE PRECISION NOT NULL,
   notes TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS auth_lockouts (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL,
+  account_key TEXT NOT NULL,
+  failures INTEGER NOT NULL DEFAULT 0,
+  window_start TEXT NOT NULL,
+  locked_until TEXT,
+  lock_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  refresh_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  last_seen TEXT NOT NULL,
+  last_auth TEXT NOT NULL,
+  device TEXT NOT NULL DEFAULT '',
+  platform TEXT NOT NULL DEFAULT '',
+  ip TEXT NOT NULL DEFAULT '',
+  user_agent TEXT NOT NULL DEFAULT '',
+  revoked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS audit_events (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL,
+  actor_id TEXT NOT NULL DEFAULT '',
+  actor_name TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL,
+  target TEXT NOT NULL DEFAULT '',
+  ip TEXT NOT NULL DEFAULT '',
+  device TEXT NOT NULL DEFAULT '',
+  user_agent TEXT NOT NULL DEFAULT '',
+  at TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  job_number TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_lines_week ON timesheet_lines(week_id);
@@ -411,6 +454,7 @@ export async function migrate(db: Database): Promise<void> {
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS pieces_json TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS history_json TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS ship_time TEXT NOT NULL DEFAULT '';
+    ALTER TABLE companies ADD COLUMN IF NOT EXISTS security_json TEXT NOT NULL DEFAULT '{}';
   `);
   const tenantTables = [
     'users', 'job_sites', 'contacts', 'timesheet_weeks', 'timesheet_lines', 'site_plans', 'nonconformances',

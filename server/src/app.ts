@@ -17,6 +17,32 @@ import {
   validateWeek,
 } from '../../shared/timesheet';
 import { checkPassword, readToken, signToken } from './auth';
+import {
+  applySecurityHeaders,
+  bindSecurity,
+  clientIp,
+  companySecurity,
+  createSession,
+  deviceName,
+  GENERIC_AUTH_ERROR,
+  lockMessage,
+  hashPin,
+  listSessions,
+  markAuthed,
+  pinMatches,
+  readLock,
+  registerFailure,
+  resetSecurityBuckets,
+  revokeSession,
+  revokeUserSessions,
+  rotateRefresh,
+  sessionAuthAt,
+  takeLimit,
+  touchSession,
+  unlockAccount,
+  writeAudit,
+} from './security';
+import { filterAudit, needsStepUp, readSecuritySettings, type AuditEvent } from '../../shared/security';
 import { companyStore, wrapCompany } from './companyScope';
 import { CO_MULL, type Company } from '../../shared/company';
 import type { Database, Row } from './db';
@@ -191,14 +217,41 @@ function mapCompany(row: Row): Company {
       workmax: features.workmax !== false,
       shop: features.shop !== false,
     },
+    security: readSecuritySettings(JSON.parse(String(row.security_json || '{}'))),
   };
 }
 
 export function buildApp(rawDb: Database) {
+  bindSecurity(rawDb);
   const db = wrapCompany(rawDb);
   const app = express();
-  app.use(cors());
+  const origins = (process.env.CORS_ORIGINS ?? '').split(',').map((item) => item.trim()).filter(Boolean);
+  app.use(cors({ origin: origins.length ? origins : true, allowedHeaders: ['Content-Type', 'Authorization', 'x-view-as', 'x-step-up-pin'] }));
   app.use(express.json({ limit: '1mb' }));
+  app.use((req, res, next) => {
+    applySecurityHeaders(req, res);
+    const path = req.path;
+    const method = req.method.toUpperCase();
+    const kind = method === 'POST' && (path === '/api/auth/login' || path === '/api/auth/pin' || path === '/api/access/verify')
+      ? 'ip'
+      : path.startsWith('/api/assistant')
+        ? 'assistant'
+        : path.includes('/pin')
+          ? 'pinReset'
+          : path.includes('/export')
+            ? 'export'
+            : path.includes('/photo')
+              ? 'photo'
+              : null;
+    if (!kind) return next();
+    const limit = takeLimit(kind, clientIp(req));
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfter));
+      res.status(429).json({ error: 'Too many requests. Try again shortly.' });
+      return;
+    }
+    next();
+  });
   app.use((req, _res, next) => {
     let companyId = '';
     const header = String(req.headers.authorization ?? '');
@@ -217,15 +270,51 @@ export function buildApp(rawDb: Database) {
     const header = String(req.headers.authorization ?? '');
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
     if (!token) throw new HttpError(401, 'Sign in required.');
-    let userId = '';
+    let payload: ReturnType<typeof readToken>;
     try {
-      userId = readToken(token).sub;
+      payload = readToken(token);
     } catch {
       throw new HttpError(401, 'Sign in required.');
     }
-    const rows = await db.query('SELECT * FROM users WHERE id = $1 AND active = TRUE', [userId]);
+    const rows = await db.query('SELECT * FROM users WHERE id = $1 AND active = TRUE', [payload.sub]);
     if (!rows[0]) throw new HttpError(401, 'Sign in required.');
-    return mapUser(rows[0]);
+    const user = mapUser(rows[0]);
+    if (payload.sid) {
+      const settings = await companySecurity(user.companyId ?? CO_MULL);
+      const office = user.role === 'admin' || user.role === 'pm' || user.projectManager || user.fieldSuperintendent || user.safetyCoordinator;
+      const status = await touchSession(payload.sid, office ? 'admin' : user.role, settings);
+      if (status !== 'ok') throw new HttpError(401, 'This session has ended. Sign in again.');
+    }
+    return user;
+  }
+
+  async function issueSession(req: Request, user: User) {
+    const settings = await companySecurity(user.companyId ?? CO_MULL);
+    const created = await createSession({
+      companyId: user.companyId ?? CO_MULL,
+      userId: user.id,
+      role: user.role,
+      device: deviceName(String(req.headers['user-agent'] ?? '')),
+      ip: clientIp(req),
+      userAgent: String(req.headers['user-agent'] ?? ''),
+    });
+    const authAt = new Date().toISOString();
+    return { token: signToken(user, { sid: created.id, authAt }), refreshToken: created.refreshToken, sessionId: created.id, settings };
+  }
+
+  async function assertStepUp(req: Request, user: User) {
+    const header = String(req.headers.authorization ?? '');
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    const payload = readToken(token);
+    if (!payload.sid) return;
+    const settings = await companySecurity(user.companyId ?? CO_MULL);
+    const at = await sessionAuthAt(payload.sid);
+    if (at == null || !needsStepUp(at, Date.now(), settings)) return;
+    const pin = String(req.headers['x-step-up-pin'] ?? req.body?.stepUpPin ?? '');
+    const rows = await db.query('SELECT pin_salt, pin_hash FROM users WHERE id = $1', [user.id]);
+    const ok = await pinMatches(pin, String(rows[0]?.pin_salt ?? ''), String(rows[0]?.pin_hash ?? ''));
+    if (!ok) throw new HttpError(401, 'Confirm with your PIN. The last sign-in is older than the step-up window.');
+    await markAuthed(payload.sid);
   }
 
   function requireRole(user: User, ...roles: User['role'][]) {
@@ -314,11 +403,14 @@ export function buildApp(rawDb: Database) {
       workmax: req.body?.features?.workmax !== false,
       shop: req.body?.features?.shop !== false,
     };
+    await assertStepUp(req, user);
+    const security = readSecuritySettings(req.body?.security);
     await db.query(
-      `UPDATE companies SET display_name=$1, short_name=$2, logo_full=$3, logo_mark=$4, primary_color=$5, accent_color=$6, timezone=$7, address=$8, assistant_name=$9, email_from_name=$10, email_reply_to=$11, tagline=$12, features_json=$13 WHERE id=$14`,
-      [displayName, shortName, logoFull, logoMark, primaryColor, accentColor, timezone, address, assistantName, emailFromName, emailReplyTo, tagline, JSON.stringify(features), user.companyId],
+      `UPDATE companies SET display_name=$1, short_name=$2, logo_full=$3, logo_mark=$4, primary_color=$5, accent_color=$6, timezone=$7, address=$8, assistant_name=$9, email_from_name=$10, email_reply_to=$11, tagline=$12, features_json=$13, security_json=$14 WHERE id=$15`,
+      [displayName, shortName, logoFull, logoMark, primaryColor, accentColor, timezone, address, assistantName, emailFromName, emailReplyTo, tagline, JSON.stringify(features), JSON.stringify(security), user.companyId],
     );
     const saved = await db.query(`SELECT * FROM companies WHERE id = $1`, [user.companyId]);
+    await writeAudit({ companyId: user.companyId ?? CO_MULL, actorId: user.id, actorName: user.name, role: user.role, action: 'company.settings', target: user.companyId ?? '', ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'Company settings saved' });
     res.json({ company: mapCompany(saved[0]) });
   });
 
@@ -405,31 +497,37 @@ export function buildApp(rawDb: Database) {
     const userId = String(req.body?.userId ?? '');
     const pin = String(req.body?.pin ?? '');
     const view = String(req.body?.view ?? '') as ViewRole;
-    if ((pinAttempts.get(userId) ?? 0) >= 5) throw new HttpError(429, 'Too many tries. Sign in with email to reset your PIN.');
+    const accountLimit = takeLimit('account', `pin:${userId || 'unknown'}`);
+    if (!accountLimit.allowed) {
+      res.setHeader('Retry-After', String(accountLimit.retryAfter));
+      throw new HttpError(429, 'Too many requests. Try again shortly.');
+    }
     const rows = await db.query('SELECT * FROM users WHERE id = $1 AND active = TRUE', [userId]);
     const row = rows[0];
-    if (!row) throw new HttpError(401, 'That PIN is not right.');
-    const user = mapUser(row);
-    if (!holds(user, view)) throw new HttpError(403, 'That person does not hold this role.');
-    const salt = String(row.pin_salt ?? '');
-    const hash = String(row.pin_hash ?? '');
-    const digest = pinDigest(salt, pin);
-    const same = salt && hash.length === digest.length && timingSafeEqual(Buffer.from(hash), Buffer.from(digest));
-    if (!same) {
-      pinAttempts.set(userId, (pinAttempts.get(userId) ?? 0) + 1);
-      throw new HttpError(401, 'That PIN is not right.');
+    const companyId = row ? String(row.company_id ?? CO_MULL) : 'unknown';
+    const key = `pin:${userId || 'missing'}`;
+    const existing = await readLock(companyId, key);
+    if (existing?.lockedUntil && existing.lockedUntil > Date.now()) throw new HttpError(401, lockMessage(existing.lockedUntil));
+    const ok = row ? await pinMatches(pin, String(row.pin_salt ?? ''), String(row.pin_hash ?? '')) : false;
+    if (!ok) {
+      const failed = await registerFailure(companyId, key, 'America/New_York');
+      await writeAudit({ companyId, actorId: userId, actorName: '', role: '', action: 'auth.login', target: userId, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'denied', jobNumber: '', detail: failed.locked ? 'PIN lockout' : 'PIN rejected' });
+      throw new HttpError(401, failed.locked ? failed.message : GENERIC_AUTH_ERROR);
     }
-    pinAttempts.delete(userId);
-    res.json({ token: signToken(user), user, view });
+    const user = mapUser(row!);
+    if (!holds(user, view)) throw new HttpError(403, 'That person does not hold this role.');
+    await unlockAccount(companyId, key);
+    const session = await issueSession(req, user);
+    await writeAudit({ companyId, actorId: user.id, actorName: user.name, role: user.role, action: 'auth.login', target: user.id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'PIN sign-in' });
+    res.json({ token: session.token, refreshToken: session.refreshToken, user, view });
   });
 
   app.post('/api/me/pin', async (req, res) => {
     const user = await requireUser(req);
     const pin = String(req.body?.pin ?? '');
     if (!/^\d{4}$/.test(pin)) throw new HttpError(400, 'Use a 4-digit PIN.');
-    const salt = randomUUID();
-    await db.query('UPDATE users SET pin_salt = $1, pin_hash = $2 WHERE id = $3', [salt, pinDigest(salt, pin), user.id]);
-    pinAttempts.delete(user.id);
+    const next = await hashPin(pin);
+    await db.query('UPDATE users SET pin_salt = $1, pin_hash = $2 WHERE id = $3', [next.salt, next.hash, user.id]);
     res.json({ ok: true });
   });
 
@@ -441,22 +539,142 @@ export function buildApp(rawDb: Database) {
     const id = param(req.params.id);
     const found = await db.query('SELECT id FROM users WHERE id = $1 AND active = TRUE', [id]);
     if (!found[0]) throw new HttpError(404, 'Person not found.');
-    const salt = randomUUID();
-    await db.query('UPDATE users SET pin_salt = $1, pin_hash = $2 WHERE id = $3', [salt, pinDigest(salt, pin), id]);
-    pinAttempts.delete(id);
+    await assertStepUp(req, user);
+    const next = await hashPin(pin);
+    await db.query('UPDATE users SET pin_salt = $1, pin_hash = $2 WHERE id = $3', [next.salt, next.hash, id]);
+    await unlockAccount(String(found[0] ? user.companyId : CO_MULL), `pin:${id}`);
+    await writeAudit({ companyId: user.companyId ?? CO_MULL, actorId: user.id, actorName: user.name, role: user.role, action: 'pin.reset', target: id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'PIN reset' });
     res.json({ ok: true });
   });
 
   app.post('/api/auth/login', async (req, res) => {
     const email = String(req.body?.email ?? '').trim().toLowerCase();
     const password = String(req.body?.password ?? '');
+    const accountLimit = takeLimit('account', email || 'unknown');
+    if (!accountLimit.allowed) {
+      res.setHeader('Retry-After', String(accountLimit.retryAfter));
+      throw new HttpError(429, 'Too many requests. Try again shortly.');
+    }
     const rows = await db.query('SELECT * FROM users WHERE lower(email) = $1 AND active = TRUE', [email]);
     const row = rows[0];
-    if (!row || !(await checkPassword(password, String(row.password_hash)))) {
-      throw new HttpError(401, 'Those credentials were not recognized.');
+    const companyId = row ? String(row.company_id ?? CO_MULL) : 'unknown';
+    const existing = await readLock(companyId, email || 'missing');
+    if (existing?.lockedUntil && existing.lockedUntil > Date.now()) throw new HttpError(401, lockMessage(existing.lockedUntil));
+    const ok = row ? await checkPassword(password, String(row.password_hash)) : false;
+    if (!ok) {
+      const failed = await registerFailure(companyId, email || 'missing', 'America/New_York');
+      await writeAudit({ companyId, actorId: row ? String(row.id) : '', actorName: '', role: '', action: 'auth.login', target: email, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'denied', jobNumber: '', detail: failed.locked ? 'Password lockout' : 'Password rejected' });
+      throw new HttpError(401, failed.locked ? failed.message : GENERIC_AUTH_ERROR);
     }
-    const user = mapUser(row);
-    res.json({ token: signToken(user), user });
+    const user = mapUser(row!);
+    await unlockAccount(companyId, email);
+    const session = await issueSession(req, user);
+    await writeAudit({ companyId, actorId: user.id, actorName: user.name, role: user.role, action: 'auth.login', target: user.id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'Password sign-in' });
+    res.json({ token: session.token, refreshToken: session.refreshToken, user });
+  });
+
+  app.post('/api/auth/refresh', async (req, res) => {
+    const refreshToken = String(req.body?.refreshToken ?? '');
+    const companyId = String(req.body?.companyId ?? '');
+    const rotated = await rotateRefresh(companyId, refreshToken);
+    if (!rotated) throw new HttpError(401, 'This session has ended. Sign in again.');
+    const rows = await db.query('SELECT * FROM users WHERE id = $1 AND active = TRUE', [rotated.userId]);
+    if (!rows[0]) throw new HttpError(401, 'This session has ended. Sign in again.');
+    const user = mapUser(rows[0]);
+    const authAt = new Date().toISOString();
+    res.json({ token: signToken(user, { sid: rotated.sessionId, authAt }), refreshToken: rotated.refreshToken, user });
+  });
+
+  app.post('/api/auth/logout', async (req, res) => {
+    const user = await requireUser(req);
+    const header = String(req.headers.authorization ?? '');
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    const sid = readToken(token).sid;
+    if (sid) await revokeSession(user.companyId ?? CO_MULL, sid);
+    await writeAudit({ companyId: user.companyId ?? CO_MULL, actorId: user.id, actorName: user.name, role: user.role, action: 'auth.logout', target: user.id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'Signed out' });
+    res.json({ ok: true });
+  });
+
+  app.get('/api/me/sessions', async (req, res) => {
+    const user = await requireUser(req);
+    res.json({ sessions: await listSessions(user.companyId ?? CO_MULL, user.id) });
+  });
+
+  app.delete('/api/me/sessions/:id', async (req, res) => {
+    const user = await requireUser(req);
+    const id = param(req.params.id);
+    const ok = await revokeSession(user.companyId ?? CO_MULL, id);
+    if (!ok) throw new HttpError(404, 'Session not found.');
+    await writeAudit({ companyId: user.companyId ?? CO_MULL, actorId: user.id, actorName: user.name, role: user.role, action: 'session.revoke', target: id, ip: clientIp(req), device: '', userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'Signed out a device' });
+    res.json({ ok: true });
+  });
+
+  app.post('/api/me/sessions/revoke-all', async (req, res) => {
+    const user = await requireUser(req);
+    const count = await revokeUserSessions(user.companyId ?? CO_MULL, user.id);
+    await writeAudit({ companyId: user.companyId ?? CO_MULL, actorId: user.id, actorName: user.name, role: user.role, action: 'session.revoke', target: user.id, ip: clientIp(req), device: '', userAgent: '', outcome: 'ok', jobNumber: '', detail: 'Signed out everywhere' });
+    res.json({ ok: true, count });
+  });
+
+  app.get('/api/admin/activity', async (req, res) => {
+    const user = await requireUser(req);
+    if (viewFrom(req, user) !== 'admin') throw new HttpError(403, 'You do not have access to that.');
+    const rows = await rawDb.query(
+      `SELECT * FROM audit_events WHERE company_id = $1 ORDER BY at DESC LIMIT 500`,
+      [user.companyId ?? CO_MULL],
+    );
+    const events: AuditEvent[] = rows.map((row) => ({
+      id: String(row.id),
+      companyId: String(row.company_id),
+      actorId: String(row.actor_id ?? ''),
+      actorName: String(row.actor_name ?? ''),
+      role: String(row.role ?? ''),
+      action: String(row.action),
+      target: String(row.target ?? ''),
+      ip: String(row.ip ?? ''),
+      device: String(row.device ?? ''),
+      userAgent: String(row.user_agent ?? ''),
+      at: String(row.at),
+      outcome: row.outcome === 'denied' ? 'denied' : 'ok',
+      jobNumber: String(row.job_number ?? ''),
+      detail: String(row.detail ?? ''),
+    }));
+    const filtered = filterAudit(events, {
+      person: queryValue(req.query.person),
+      action: queryValue(req.query.action),
+      from: queryValue(req.query.from),
+      to: queryValue(req.query.to),
+      job: queryValue(req.query.job),
+      q: queryValue(req.query.q),
+    });
+    res.json({ events: filtered, alerts: filtered.filter((event) => event.action === 'security.alert').slice(0, 8) });
+  });
+
+  app.get('/api/people/:id/sessions', async (req, res) => {
+    const user = await requireUser(req);
+    if (viewFrom(req, user) !== 'admin') throw new HttpError(403, 'You do not have access to that.');
+    const id = param(req.params.id);
+    res.json({ sessions: await listSessions(user.companyId ?? CO_MULL, id) });
+  });
+
+  app.post('/api/people/:id/sessions/revoke-all', async (req, res) => {
+    const user = await requireUser(req);
+    if (viewFrom(req, user) !== 'admin') throw new HttpError(403, 'You do not have access to that.');
+    const id = param(req.params.id);
+    const count = await revokeUserSessions(user.companyId ?? CO_MULL, id);
+    await writeAudit({ companyId: user.companyId ?? CO_MULL, actorId: user.id, actorName: user.name, role: user.role, action: 'session.revoke', target: id, ip: clientIp(req), device: '', userAgent: '', outcome: 'ok', jobNumber: '', detail: 'Admin signed out every session' });
+    res.json({ ok: true, count });
+  });
+
+  app.post('/api/admin/unlock', async (req, res) => {
+    const user = await requireUser(req);
+    if (viewFrom(req, user) !== 'admin') throw new HttpError(403, 'You do not have access to that.');
+    const account = String(req.body?.account ?? '').trim().toLowerCase();
+    if (!account) throw new HttpError(400, 'Name the account to unlock.');
+    await unlockAccount(user.companyId ?? CO_MULL, account);
+    await unlockAccount(user.companyId ?? CO_MULL, `pin:${account}`);
+    await writeAudit({ companyId: user.companyId ?? CO_MULL, actorId: user.id, actorName: user.name, role: user.role, action: 'auth.unlock', target: account, ip: clientIp(req), device: '', userAgent: '', outcome: 'ok', jobNumber: '', detail: 'Account unlocked' });
+    res.json({ ok: true });
   });
 
   app.get('/api/me', async (req, res) => {

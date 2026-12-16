@@ -67,7 +67,7 @@ function allPeople(db: FieldState) {
 }
 
 function userFrom(token?: string | null) {
-  const id = token?.startsWith('demo.') ? token.slice('demo.'.length) : '';
+  const id = token?.startsWith('demo.') ? token.slice('demo.'.length).split('.')[0] : '';
   const user = findTenantUser(id) ?? SEED_USERS.find((item) => item.id === id);
   if (!user) throw new FieldHttp(401, 'Sign in required.');
   return user;

@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { useAccess } from '@/lib/access';
 import { api, ApiError } from '@/lib/api';
-import { clearAuth, loadAuth, saveAuth } from '@/lib/storage';
+import { clearAuth, clearOfflineCache, loadAuth, saveAuth } from '@/lib/storage';
 import { setActiveView } from '@/lib/viewRole';
 import type { User } from '@/lib/domain';
 import { defaultView, holds, type ViewRole } from '../../../shared/roles';
@@ -115,7 +115,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   async function signOut() {
+    try {
+      if (token) await api('/api/auth/logout', { method: 'POST', token });
+    } catch {
+      /* a dead session still clears this device */
+    }
     await clearAuth();
+    await clearOfflineCache();
     setToken(null);
     setUser(null);
     setViewState(null);

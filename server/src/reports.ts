@@ -138,6 +138,8 @@ export function mountReportRoutes(app: Express, db: Database, auth: Auth) {
       [safety, field, manager, id],
     );
     if (!updated[0]) throw new HttpError(404, 'Person not found.');
+    const { writeAudit, clientIp, deviceName } = await import('./security');
+    await writeAudit({ companyId: user.companyId ?? 'co-mull', actorId: user.id, actorName: user.name, role: user.role, action: 'role.change', target: id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'Role flags updated' });
     res.json({ ok: true, permissions: { safetyCoordinator: safety, fieldSuperintendent: field, projectManager: manager } });
   });
 

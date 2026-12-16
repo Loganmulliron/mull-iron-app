@@ -15,6 +15,7 @@ import {
 import { canSeeJha, canSubmitJhaPhoto, readPhotoJha } from '../../shared/jhaPhoto';
 import { companyById, MULL_COMPANY } from '../../shared/company';
 import { applyBoardChange, canEditDeliveries, canSeeDeliveries, readBoardCreate, visibleJobNumbers } from '../../shared/shop';
+import { clientIp, deviceName, writeAudit } from './security';
 import type { User } from '../../shared/types';
 import type { Database, Row } from './db';
 import { HttpError } from './http';
@@ -159,6 +160,7 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
       const rows = await db.query(`SELECT job_number FROM nonconformances WHERE id = $1`, [id]);
       if (!rows[0] || !allowed.has(String(rows[0].job_number))) continue;
       await db.query(`UPDATE nonconformances SET closed_at = $1 WHERE id = $2`, [closedAt, id]);
+      await writeAudit({ companyId: user.companyId ?? 'co-mull', actorId: user.id, actorName: user.name, role: user.role, action: 'ncr.status', target: id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: closedAt ? 'NCR closed' : 'NCR reopened' });
       closed += 1;
     }
     res.json({ ok: true, closed });
@@ -396,7 +398,11 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
       `UPDATE shipments SET load_number=$1, pieces=$2, truck=$3, driver=$4, ship_date=$5, ship_time=$6, status=$7, notes=$8, weight_lb=$9, history_json=$10 WHERE id=$11 RETURNING *`,
       [next.loadNumber, next.pieces, next.truck, next.driver, next.shipDate, next.shipTime ?? '', next.status, next.notes ?? '', next.weightLb ?? null, JSON.stringify(next.history ?? []), id],
     );
-    res.json({ shipment: mapShipment(rows[0]) });
+    const shipment = mapShipment(rows[0]);
+    if (shipment.status !== current.status) {
+      await writeAudit({ companyId: user.companyId ?? 'co-mull', actorId: user.id, actorName: user.name, role: user.role, action: 'load.status', target: shipment.id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: shipment.jobNumber, detail: shipment.status });
+    }
+    res.json({ shipment });
   });
 
   app.get('/api/shop/receipts', async (req, res) => {

@@ -1,6 +1,7 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { handleDemo, isDemoMode } from '@/lib/demoApi';
+import { clearAuth, clearOfflineCache } from '@/lib/storage';
 import { PRODUCT_NAME } from '../../../shared/product';
 import { getActiveView } from '@/lib/viewRole';
 
@@ -59,6 +60,10 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
   if (isDemoMode()) {
     const result = await Promise.resolve(handleDemo(path, options));
     const data = (result.json ?? {}) as { error?: string; errors?: string[] };
+    if (result.status === 401 && String(data.error ?? '').includes('session has ended')) {
+      await clearAuth();
+      await clearOfflineCache();
+    }
     if (result.status >= 400 || result.json == null) {
       throw new ApiError(result.status, data.error || `Request failed (${result.status}).`, data.errors);
     }
