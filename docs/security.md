@@ -4,7 +4,7 @@
 
 The first time a device opens FieldOps, it asks for an email and password, or Sign in with Microsoft for an office account. It does not show a company list, and a short company code alone does not open a company's people. A successful sign-in links the device to that user's company and stores the company branding.
 
-After the device is linked, the next open shows that company's PIN screen for the person who linked it. Field, shop, and foreman use that PIN every day. On a phone, Face ID or fingerprint can unlock when the device supports it. The web demo falls back to the PIN. Switch company / Unlink device clears the link.
+After the device is linked, the next open shows that company's PIN screen for the person who linked it. Field, shop, and foreman use that PIN every day. On a phone, Face ID or fingerprint can unlock when the device supports it. The web demo falls back to the PIN. On a desktop browser, the number row and the number pad both enter digits without clicking a field first. Backspace or Delete removes the last digit, Escape clears the PIN, and Enter submits a full PIN. The on-screen keypad still works. Switch company / Unlink device clears the link.
 
 Admin, Devices, Sign out everywhere revokes that person's sessions and unlinks their paired devices. The next check on the phone returns to the first sign-in screen.
 
@@ -76,7 +76,7 @@ The demo keeps the same rows in localStorage for that company.
 
 ## Sessions
 
-Access tokens last 15 minutes. A refresh token rotates on each refresh. Idle time is 12 hours for field, shop, and foreman, and 8 hours for office roles (project manager, superintendent, admin, safety). A remembered device ends after 30 days. Company settings can change the idle hours, the day cap, and how long until a sensitive action asks for the PIN again. The PIN step-up default is 15 minutes and covers company settings and PIN reset.
+Access tokens last 15 minutes. A refresh token rotates on each refresh. Idle time is 12 hours for field, shop, and foreman, and 8 hours for office roles (project manager, superintendent, admin, safety). A remembered device ends after 30 days. Company settings can change the idle hours, the day cap, and how long until a sensitive action asks for the PIN again. The PIN step-up default is 15 minutes and covers company settings and PIN reset. When that window has passed, the app asks for the PIN again on the same keypad, including keyboard and number-pad entry.
 
 Sign out everywhere, and an admin sign-out of another person, revokes those sessions. The next request returns 401 and the device clears its token and offline cache.
 

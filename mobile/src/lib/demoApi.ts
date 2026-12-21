@@ -29,6 +29,7 @@ import {
   limitFor,
   lockMessage,
   noteFailure,
+  needsStepUp,
   sessionStatus,
   type AuditEvent,
   type LimitName,
@@ -131,6 +132,7 @@ type DemoOptions = {
   body?: unknown;
   token?: string | null;
   pairingToken?: string | null;
+  stepUpPin?: string;
 };
 
 class DemoHttp extends Error {
@@ -323,6 +325,19 @@ function requireUser(token: string | null | undefined): User {
     session.lastSeen = Date.now();
   }
   return publicUser(user);
+}
+
+function assertDemoStepUp(token: string | null | undefined, user: User, stepUpPin?: string): void {
+  const { sessionId } = demoParts(token);
+  const session = (liveDb?.sessions ?? []).find((item) => item.id === sessionId && item.userId === user.id);
+  if (!session) return;
+  const settings = liveDb?.securitySettings ?? DEFAULT_SECURITY;
+  if (!needsStepUp(session.lastAuth, Date.now(), settings)) return;
+  const expected = pinOverrides.get(user.id) ?? DEMO_PIN;
+  if (String(stepUpPin ?? '') !== expected) {
+    throw new DemoHttp(401, 'Confirm with your PIN. The last sign-in is older than the step-up window.');
+  }
+  session.lastAuth = Date.now();
 }
 
 let liveDb: DemoDb | null = null;
@@ -928,6 +943,7 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
   if (method === 'PUT' && path === '/api/company') {
     const user = requireUser(options.token);
     if (user.role !== 'admin' || activeView(user) !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
+    assertDemoStepUp(options.token, user, options.stepUpPin ?? String(body.stepUpPin ?? ''));
     const current = companyById(user.companyId ?? CO_MULL);
     if (!current) throw new DemoHttp(404, 'Company not found.');
     const next = { ...current, ...body, id: current.id, code: current.code, features: { ...current.features, ...(body.features as object) } };
@@ -1325,6 +1341,7 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
   if (pinReset && method === 'POST') {
     const user = requireUser(options.token);
     if (user.role !== 'admin' || activeView(user) !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
+    assertDemoStepUp(options.token, user, options.stepUpPin ?? String(body.stepUpPin ?? ''));
     const pin = String(body.pin ?? '');
     if (!/^\d{4}$/.test(pin)) throw new DemoHttp(400, 'Use a 4-digit PIN.');
     const id = decodeURIComponent(pinReset[1]);

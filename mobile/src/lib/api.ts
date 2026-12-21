@@ -2,6 +2,7 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { handleDemo, isDemoMode } from '@/lib/demoApi';
 import { clearAuth, clearOfflineCache } from '@/lib/storage';
+import { requestStepUpPin } from '@/lib/stepUp';
 import { PRODUCT_NAME } from '../../../shared/product';
 import { getActiveView } from '@/lib/viewRole';
 
@@ -32,6 +33,7 @@ type Options = {
   method?: string;
   body?: unknown;
   token?: string | null;
+  stepUpPin?: string;
 };
 
 async function request(path: string, options: Options = {}): Promise<Response> {
@@ -44,6 +46,7 @@ async function request(path: string, options: Options = {}): Promise<Response> {
         Accept: 'application/json',
         ...(options.body ? { 'Content-Type': 'application/json' } : {}),
         ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+        ...(options.stepUpPin ? { 'x-step-up-pin': options.stepUpPin } : {}),
         ...(getActiveView() ? { 'x-view-as': getActiveView() as string } : {}),
       },
       body: options.body ? JSON.stringify(options.body) : undefined,
@@ -56,6 +59,10 @@ async function request(path: string, options: Options = {}): Promise<Response> {
   }
 }
 
+function needsPinConfirm(status: number, message: string): boolean {
+  return status === 401 && message.includes('Confirm with your PIN');
+}
+
 export async function api<T>(path: string, options: Options = {}): Promise<T> {
   if (isDemoMode()) {
     const result = await Promise.resolve(handleDemo(path, options));
@@ -63,6 +70,11 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
     if (result.status === 401 && String(data.error ?? '').includes('session has ended')) {
       await clearAuth();
       await clearOfflineCache();
+    }
+    if (needsPinConfirm(result.status, String(data.error ?? '')) && !options.stepUpPin) {
+      const pin = await requestStepUpPin();
+      if (!pin) throw new ApiError(401, data.error || 'Confirm with your PIN.');
+      return api<T>(path, { ...options, stepUpPin: pin });
     }
     if (result.status >= 400 || result.json == null) {
       throw new ApiError(result.status, data.error || `Request failed (${result.status}).`, data.errors);
@@ -78,6 +90,11 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
     } catch {
       throw new ApiError(response.status, 'The server sent a response the app could not read.');
     }
+  }
+  if (needsPinConfirm(response.status, data.error || '') && !options.stepUpPin) {
+    const pin = await requestStepUpPin();
+    if (!pin) throw new ApiError(401, data.error || 'Confirm with your PIN.');
+    return api<T>(path, { ...options, stepUpPin: pin });
   }
   if (!response.ok) {
     throw new ApiError(response.status, data.error || `Request failed (${response.status}).`, data.errors);

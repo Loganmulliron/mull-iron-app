@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { applyPinKey, typingInField } from '../../../shared/pinKeys';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, ErrorText, TextField, Wordmark } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
@@ -71,6 +72,22 @@ export function RoleStart() {
       setBusy(false);
     }
   }
+
+  useEffect(() => {
+    if (!person || Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onKey = (event: KeyboardEvent) => {
+      const next = applyPinKey(pin, event, {
+        disabled: busy,
+        typingElsewhere: typingInField(document.activeElement as HTMLElement | null),
+      });
+      if (!next) return;
+      event.preventDefault();
+      if (next.submit) void enterPin(pin);
+      else if (next.value !== pin) void enterPin(next.value);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [person, pin, busy]);
 
   const names = (role?.people ?? []).filter((item) => item.name.toLowerCase().includes(query.trim().toLowerCase()));
 

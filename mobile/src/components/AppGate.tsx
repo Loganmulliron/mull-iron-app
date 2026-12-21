@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BrandMark, Button, ErrorText, Icon, TextField } from '@/components/ui';
+import { PinPad } from '@/components/PinPad';
+import { StepUpPin } from '@/components/StepUpPin';
 import { useAccess } from '@/lib/access';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -93,7 +95,12 @@ export function AppGate({ children }: { children: React.ReactNode }) {
       />
     );
   }
-  return children;
+  return (
+    <View style={{ flex: 1 }}>
+      {children}
+      <StepUpPin />
+    </View>
+  );
 }
 
 function Screen({ title, subtitle, children, mark = true }: { title: string; subtitle: string; children: React.ReactNode; mark?: boolean }) {
@@ -182,9 +189,11 @@ function EasyPinScreen() {
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const lockedOut = /locked/i.test(error);
 
   useEffect(() => {
-    if (pin.length < 4 || busy || !pairing) return;
+    if (pin.length < 4 || busy || !pairing || lockedOut) return;
     setBusy(true);
     void signInWithPin(pairing.userId, pin, (pairing.view || 'worker') as import('../../../shared/roles').ViewRole)
       .catch((err) => {
@@ -192,64 +201,18 @@ function EasyPinScreen() {
         setError(err instanceof Error ? err.message : 'That PIN is not right.');
       })
       .finally(() => setBusy(false));
-  }, [pin, busy, pairing, signInWithPin]);
+  }, [pin, busy, pairing, lockedOut, attempt, signInWithPin]);
 
   return (
     <Screen title={company?.shortName ?? PRODUCT_NAME} subtitle={`Enter the PIN for ${pairing?.name ?? 'this device'}.`}>
       <View testID="linked-pin">
-        <PinPad value={pin} onChange={setPin} />
+        <PinPad value={pin} onChange={setPin} disabled={busy || lockedOut} onSubmit={() => setAttempt((value) => value + 1)} />
       </View>
       <ErrorText text={error} />
       {isDemoMode() ? <Text style={{ color: theme.muted }}>Demo PIN 1111</Text> : null}
       <Button testID="unlink-device" label="Switch company / Unlink device" tone="outline" onPress={() => void unlinkDevice()} />
       <Button testID="lock-emergency" label="Emergency — Call 911" tone="red" onPress={() => void callNumber('911')} />
     </Screen>
-  );
-}
-
-function PinDots({ length }: { length: number }) {
-  return (
-    <View style={{ flexDirection: 'row', gap: 14, justifyContent: 'center', marginVertical: 8 }}>
-      {[0, 1, 2, 3].map((index) => (
-        <View
-          key={index}
-          style={{
-            width: 14,
-            height: 14,
-            borderRadius: 7,
-            borderWidth: 1.5,
-            borderColor: theme.blue,
-            backgroundColor: index < length ? theme.blue : 'transparent',
-          }}
-        />
-      ))}
-    </View>
-  );
-}
-
-function PinPad({ value, onChange }: { value: string; onChange: (next: string) => void }) {
-  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'];
-  return (
-    <View style={{ alignItems: 'center', gap: 18 }}>
-      <PinDots length={value.length} />
-      <View style={{ width: 276, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' }}>
-        {keys.map((key) =>
-          key === '' ? (
-            <View key="gap" style={{ width: 92, height: 64 }} />
-          ) : (
-            <Pressable
-              key={key}
-              testID={`pin-${key}`}
-              accessibilityLabel={key === 'del' ? 'Delete' : key}
-              onPress={() => onChange(key === 'del' ? value.slice(0, -1) : value.length < 4 ? value + key : value)}
-              style={{ width: 92, height: 64, alignItems: 'center', justifyContent: 'center' }}
-            >
-              {key === 'del' ? <Icon name="backspace-outline" color={theme.ink} size={26} /> : <Text style={{ fontSize: 24, fontWeight: '600', color: theme.ink }}>{key}</Text>}
-            </Pressable>
-          ),
-        )}
-      </View>
-    </View>
   );
 }
 
@@ -325,6 +288,7 @@ function LockScreen({
   const [tries, setTries] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const unlockRef = useRef(onUnlock);
   unlockRef.current = onUnlock;
 
@@ -359,11 +323,11 @@ function LockScreen({
       setTries(next);
       setError(`${5 - next} tries left.`);
     })();
-  }, [pin, busy, tries, onUnlock, onTooMany, wipeCachedData]);
+  }, [pin, busy, tries, attempt, onUnlock, onTooMany, wipeCachedData]);
 
   return (
     <Screen title="Locked" subtitle={`Enter your PIN to open ${useCompany()?.shortName ?? PRODUCT_NAME}.`}>
-      <PinPad value={pin} onChange={setPin} />
+      <PinPad value={pin} onChange={setPin} disabled={busy} onSubmit={() => setAttempt((value) => value + 1)} />
       <ErrorText text={error} />
       {bioOn ? <Button label="Use Face ID / fingerprint" tone="outline" onPress={() => void promptBiometrics().then((ok) => ok && onUnlock())} /> : null}
       <Button label="Forgot PIN" tone="outline" onPress={() => void onForgot()} />
