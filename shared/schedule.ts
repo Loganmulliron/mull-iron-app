@@ -31,6 +31,8 @@ export type ScheduleTask = {
   percentDone: number;
   priority: SchedulePriority;
   notes: string;
+  hidden?: boolean;
+  hiddenAt?: string;
 };
 
 export type ScheduleHoliday = { date: string; name: string };
@@ -246,7 +248,8 @@ export function scheduleCycle(tasks: ScheduleTask[]): string | null {
   return null;
 }
 
-export function recalculateSchedule(tasks: ScheduleTask[], holidays: ScheduleHoliday[]): { ok: true; tasks: ScheduleTask[] } | { ok: false; error: string } {
+export function recalculateSchedule(tasks: ScheduleTask[], holidays: ScheduleHoliday[], keepStartIds: Iterable<string> = []): { ok: true; tasks: ScheduleTask[] } | { ok: false; error: string } {
+  const keepStart = keepStartIds instanceof Set ? keepStartIds : new Set(keepStartIds);
   const cycle = scheduleCycle(tasks);
   if (cycle) return { ok: false, error: `Predecessor cycle at ${cycle}.` };
   const holidaySet = new Set(holidays.map((item) => item.date));
@@ -275,7 +278,7 @@ export function recalculateSchedule(tasks: ScheduleTask[], holidays: ScheduleHol
   children.forEach(visit);
   for (const task of ordered) {
     const preds = predecessorKeys(task.predecessors).map((key) => byKey.get(key)).filter((item): item is ScheduleTask => Boolean(item));
-    if (preds.length) {
+    if (preds.length && !keepStart.has(task.id)) {
       const latest = preds.map((item) => item.endDate).sort().at(-1) as string;
       const start = shiftWorkDays(nextWorkday(addCalendarDays(latest, 1), holidaySet), task.leadLagDays, holidaySet);
       task.startDate = nextWorkday(start, holidaySet);
@@ -300,6 +303,83 @@ export function recalculateSchedule(tasks: ScheduleTask[], holidays: ScheduleHol
   return { ok: true, tasks: next };
 }
 
+function predecessorList(value: string): string[] {
+  return value.split(/[,;]/).map((part) => part.trim()).filter(Boolean);
+}
+
+export function activeScheduleRows(tasks: ScheduleTask[]): ScheduleTask[] {
+  const hiddenJobs = new Set(tasks.filter((task) => task.level === 1 && task.hidden).map((task) => task.jobNumber));
+  return tasks.filter((task) => !task.hidden && !hiddenJobs.has(task.jobNumber));
+}
+
+export function setScheduleHidden(tasks: ScheduleTask[], id: string, hidden: boolean, at = new Date().toISOString()): ScheduleTask[] {
+  const target = tasks.find((task) => task.id === id);
+  if (!target) return tasks;
+  return tasks.map((task) => {
+    const jobHidden = target.level === 1 && task.jobNumber === target.jobNumber;
+    const self = task.id === id;
+    const parent = !hidden && target.level === 2 && task.level === 1 && task.jobNumber === target.jobNumber;
+    if (!jobHidden && !self && !parent) return task;
+    return { ...task, hidden, hiddenAt: hidden ? at : undefined };
+  });
+}
+
+export function deleteScheduleRows(tasks: ScheduleTask[], id: string): ScheduleTask[] {
+  const target = tasks.find((task) => task.id === id);
+  if (!target) return tasks;
+  const removed = target.level === 1 ? tasks.filter((task) => task.jobNumber === target.jobNumber) : [target];
+  const removedKeys = new Set(removed.flatMap((task) => [task.id, task.wbs]));
+  const kept = tasks.filter((task) => !removedKeys.has(task.id)).map((task) => ({
+    ...task,
+    predecessors: predecessorList(task.predecessors).filter((key) => !removedKeys.has(key)).join(', '),
+  }));
+  return renumberWbs(kept);
+}
+
+export function moveScheduleRow(tasks: ScheduleTask[], movingId: string, targetId: string): ScheduleTask[] {
+  if (movingId === targetId) return tasks;
+  const moving = tasks.find((task) => task.id === movingId);
+  const target = tasks.find((task) => task.id === targetId);
+  if (!moving || !target) return tasks;
+  if (moving.level === 1) {
+    const jobs = [...new Set(tasks.map((task) => task.jobNumber))].filter((job) => job !== moving.jobNumber);
+    const targetJob = target.jobNumber;
+    const at = Math.max(0, jobs.indexOf(targetJob));
+    jobs.splice(at, 0, moving.jobNumber);
+    const next: ScheduleTask[] = [];
+    for (const job of jobs) next.push(...tasks.filter((task) => task.jobNumber === job));
+    return renumberWbs(next);
+  }
+  const without = tasks.filter((task) => task.id !== moving.id);
+  const moved = { ...moving, jobNumber: target.jobNumber, level: 2 as const };
+  const index = without.findIndex((task) => task.id === target.id);
+  if (target.level === 1) {
+    let insertAt = index + 1;
+    while (insertAt < without.length && without[insertAt].jobNumber === target.jobNumber) insertAt += 1;
+    without.splice(insertAt, 0, moved);
+  } else {
+    without.splice(index, 0, moved);
+  }
+  return renumberWbs(without);
+}
+
+export function insertScheduleTask(tasks: ScheduleTask[], task: ScheduleTask, afterId?: string): ScheduleTask[] {
+  const next = [...tasks];
+  const after = afterId ? next.findIndex((item) => item.id === afterId) : -1;
+  if (after >= 0) next.splice(after + 1, 0, task);
+  else {
+    let insertAt = next.length;
+    for (let index = next.length - 1; index >= 0; index -= 1) {
+      if (next[index].jobNumber === task.jobNumber) {
+        insertAt = index + 1;
+        break;
+      }
+    }
+    next.splice(insertAt, 0, task);
+  }
+  return renumberWbs(next);
+}
+
 export function renumberWbs(tasks: ScheduleTask[]): ScheduleTask[] {
   const jobs = [...new Set(tasks.map((task) => task.jobNumber))];
   const next: ScheduleTask[] = [];
@@ -310,7 +390,11 @@ export function renumberWbs(tasks: ScheduleTask[]): ScheduleTask[] {
     if (summary) next.push({ ...summary, wbs: String(jobIndex + 1), level: 1 });
     kids.forEach((task, index) => next.push({ ...task, wbs: `${jobIndex + 1}.${index + 1}`, level: 2 }));
   });
-  return next;
+  const renamed = new Map(tasks.map((task) => [task.wbs, next.find((item) => item.id === task.id)?.wbs ?? task.wbs]));
+  return next.map((task) => ({
+    ...task,
+    predecessors: predecessorList(task.predecessors).map((key) => renamed.get(key) ?? key).join(', '),
+  }));
 }
 
 export function isOverdue(task: ScheduleTask, today: string): boolean {

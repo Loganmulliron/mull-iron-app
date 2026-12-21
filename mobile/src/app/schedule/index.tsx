@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { Button, ErrorText, TopBar } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
@@ -8,6 +8,7 @@ import { localISODate } from '@/lib/domain';
 import { theme } from '@/lib/theme';
 import {
   barColor,
+  activeScheduleRows,
   canonicalCategory,
   categoryCode,
   categoryColor,
@@ -26,8 +27,9 @@ import {
 import { usePermissions } from '@/lib/permissions';
 import { allows } from '../../../../shared/permissions';
 
-const ROW = 36;
-const LEFT = 560;
+const ROW = 38;
+const LEFT = 720;
+type EditField = 'task' | 'tons' | 'assignedTo' | 'startDate' | 'workDays' | 'percentDone';
 
 export default function ScheduleScreen() {
   const { token, view } = useAuth();
@@ -46,6 +48,12 @@ export default function ScheduleScreen() {
   const [category, setCategory] = useState('');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<ScheduleTask | null>(null);
+  const [draft, setDraft] = useState<Partial<ScheduleTask> & { level: 1 | 2; afterId?: string } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; field: EditField; value: string } | null>(null);
+  const [confirm, setConfirm] = useState<ScheduleTask | null>(null);
+  const [hiddenOpen, setHiddenOpen] = useState(false);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropId, setDropId] = useState<string | null>(null);
   const [picker, setPicker] = useState<string | null>(null);
   const [hover, setHover] = useState<ScheduleTask | null>(null);
   const [holidayOpen, setHolidayOpen] = useState(false);
@@ -70,8 +78,61 @@ export default function ScheduleScreen() {
     void reload().catch((err) => setError(errorText(err)));
   }, [token, view]);
 
+  const dragRef = useRef<string | null>(null);
+  const dropRef = useRef<string | null>(null);
+  dragRef.current = dragId;
+  dropRef.current = dropId;
+
+  useEffect(() => {
+    if (!dragId || typeof window === 'undefined') return;
+    const move = (event: PointerEvent) => {
+      const node = document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null;
+      const row = node?.closest?.('[data-schedule-id]') as HTMLElement | null;
+      const id = row?.getAttribute('data-schedule-id') ?? null;
+      dropRef.current = id;
+      setDropId(id);
+    };
+    const up = () => {
+      const moving = dragRef.current;
+      const target = dropRef.current;
+      setDragId(null);
+      setDropId(null);
+      if (moving && target) void reorder(moving, target);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    return () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+  }, [dragId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && editing) setEditing(null);
+      if (!selected || !event.altKey) return;
+      if (event.key === 'ArrowUp') void moveBy(selected, -1);
+      if (event.key === 'ArrowDown') void moveBy(selected, 1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [editing, selected, tasks]);
+
+  const active = useMemo(() => activeScheduleRows(tasks), [tasks]);
+  const hiddenRows = useMemo(() => tasks.filter((task) => task.hidden || (task.level === 2 && tasks.some((job) => job.level === 1 && job.jobNumber === task.jobNumber && job.hidden))), [tasks]);
+  const displayWbs = useMemo(() => {
+    const map = new Map<string, string>();
+    const jobs = [...new Set(active.map((task) => task.jobNumber))];
+    jobs.forEach((jobNumber, jobIndex) => {
+      const summary = active.find((task) => task.level === 1 && task.jobNumber === jobNumber);
+      if (summary) map.set(summary.id, String(jobIndex + 1));
+      active.filter((task) => task.level === 2 && task.jobNumber === jobNumber).forEach((task, index) => map.set(task.id, `${jobIndex + 1}.${index + 1}`));
+    });
+    return map;
+  }, [active]);
   const visible = useMemo(() => {
-    const matched = new Set(tasks.filter((task) => {
+    const matched = new Set(active.filter((task) => {
       if (task.level !== 2) return false;
       if (job && task.jobNumber !== job) return false;
       if (pm && task.assignedTo !== pm) return false;
@@ -80,7 +141,7 @@ export default function ScheduleScreen() {
       if (overdueOnly && !isOverdue(task, today)) return false;
       return true;
     }).map((task) => task.jobNumber));
-    return tasks.filter((task) => {
+    return active.filter((task) => {
       if (job && task.jobNumber !== job) return false;
       if (pm && task.level === 2 && task.assignedTo !== pm) return false;
       if (task.level === 1) return matched.has(task.jobNumber) || (!category && !overdueOnly && !query && !pm);
@@ -90,7 +151,7 @@ export default function ScheduleScreen() {
       if (collapsed[task.jobNumber]) return false;
       return true;
     });
-  }, [tasks, job, pm, category, query, overdueOnly, collapsed, today, categories]);
+  }, [active, job, pm, category, query, overdueOnly, collapsed, today, categories]);
 
   const span = useMemo(() => {
     const dates = visible.flatMap((task) => [task.startDate, task.endDate, contract ? task.contractStart : '', contract ? task.contractEnd : '']).filter(Boolean).sort();
@@ -118,11 +179,66 @@ export default function ScheduleScreen() {
     }
   }
 
-  async function add(level: 1 | 2) {
+  async function add(level: 1 | 2, jobNumber?: string, afterId?: string) {
     if (!token) return;
-    const jobNumber = job || tasks.find((task) => task.level === 1)?.jobNumber || '';
-    const data = await api<{ tasks: ScheduleTask[] }>('/api/schedule/tasks', { method: 'POST', token, body: { level, jobNumber, task: level === 1 ? `${jobNumber} New job` : 'New task', startDate: today, workDays: 3, category: 'Shop' } });
+    const targetJob = jobNumber || job || tasks.find((task) => task.level === 1)?.jobNumber || '';
+    const data = await api<{ tasks: ScheduleTask[] }>('/api/schedule/tasks', { method: 'POST', token, body: { level, jobNumber: targetJob, afterId, task: level === 1 ? `${targetJob} New job` : 'New task', startDate: today, workDays: 3, category: 'Shop' } });
     setTasks(data.tasks);
+  }
+
+  async function hideRow(task: ScheduleTask, hidden: boolean) {
+    if (!token || !editable) return;
+    try {
+      const data = await api<{ tasks: ScheduleTask[] }>(`/api/schedule/tasks/${task.id}/hidden`, { method: 'POST', token, body: { hidden } });
+      setTasks(data.tasks);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  async function remove(task: ScheduleTask) {
+    if (!token || !editable) return;
+    try {
+      const data = await api<{ tasks: ScheduleTask[] }>(`/api/schedule/tasks/${task.id}`, { method: 'DELETE', token });
+      setTasks(data.tasks);
+      setConfirm(null);
+      setSelected(null);
+      setDraft(null);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  async function reorder(movingId: string, targetId: string) {
+    if (!token || !editable || movingId === targetId) return;
+    try {
+      const data = await api<{ tasks: ScheduleTask[] }>('/api/schedule/reorder', { method: 'POST', token, body: { movingId, targetId } });
+      setTasks(data.tasks);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  async function moveBy(task: ScheduleTask, delta: number) {
+    const rows = tasks.filter((item) => task.level === 1 ? item.level === 1 : item.jobNumber === task.jobNumber && item.level === 2);
+    const index = rows.findIndex((item) => item.id === task.id);
+    const target = rows[index + delta];
+    if (target) await reorder(task.id, target.id);
+  }
+
+  async function saveCell() {
+    if (!editing) return;
+    const task = tasks.find((item) => item.id === editing.id);
+    const current = editing;
+    setEditing(null);
+    if (!task) return;
+    const raw = current.value.trim();
+    if (current.field === 'task') await patch(task, { task: raw || task.task });
+    else if (current.field === 'tons') await patch(task, { tons: raw === '' ? undefined : Number(raw) });
+    else if (current.field === 'assignedTo') await patch(task, { assignedTo: raw });
+    else if (current.field === 'startDate') await patch(task, { startDate: raw });
+    else if (current.field === 'workDays') await patch(task, { workDays: Number(raw) || task.workDays });
+    else await patch(task, { percentDone: Number(raw) || 0 });
   }
 
   async function exportFile(format: 'xlsx' | 'pdf') {
@@ -176,6 +292,7 @@ export default function ScheduleScreen() {
           {(['day', 'week', 'month', 'quarter'] as ScheduleZoom[]).map((item) => <Chip key={item} testID={`schedule-zoom-${item}`} label={item === 'day' ? 'Daily' : item === 'week' ? 'Weekly' : item === 'month' ? 'Monthly' : 'Quarterly'} active={zoom === item} onPress={() => setZoom(item)} />)}
           <Chip testID="schedule-overdue" label={overdueOnly ? 'Show Overdue: on' : 'Show Overdue'} active={overdueOnly} onPress={() => setOverdueOnly((value) => !value)} />
           <Chip testID="schedule-contract" label={contract ? 'Display Contract: on' : 'Display Contract'} active={contract} onPress={() => setContract((value) => !value)} />
+          <Chip testID="schedule-hidden" label={`Hidden (${hiddenRows.length})`} active={hiddenOpen} onPress={() => setHiddenOpen(true)} />
           {jobs.map((item) => <Chip key={item} label={item} active={job === item} onPress={() => setJob(job === item ? '' : item)} />)}
           {pms.map((item) => <Chip key={item} label={item} active={pm === item} onPress={() => setPm(pm === item ? '' : item)} />)}
         </View>
@@ -195,8 +312,8 @@ export default function ScheduleScreen() {
           </View>
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {editable ? <Button testID="schedule-add-job" label="+ Add Job" onPress={() => void add(1)} /> : null}
-          {editable ? <Button testID="schedule-add-task" label="+ Add Task" onPress={() => void add(2)} /> : null}
+          {editable ? <Button testID="schedule-add-job" label="+ Add Job" onPress={() => setDraft({ level: 1, jobNumber: '', task: '', startDate: today, workDays: 1, category: 'Shop' })} /> : null}
+          {editable ? <Button testID="schedule-add-task" label="+ Add Task" onPress={() => setDraft({ level: 2, jobNumber: job || tasks.find((task) => task.level === 1)?.jobNumber || '', task: '', startDate: today, workDays: 3, category: 'Shop' })} /> : null}
           <Button testID="schedule-holidays" label="Holidays" tone="outline" onPress={() => setHolidayOpen((value) => !value)} />
           <Button label="Export Excel" tone="outline" onPress={() => void exportFile('xlsx')} />
           <Button label="Export PDF" tone="outline" onPress={() => void exportFile('pdf')} />
@@ -241,26 +358,56 @@ export default function ScheduleScreen() {
               <View style={{ flexDirection: 'row' }}>
                 <View style={{ width: LEFT }}>
                   <View style={{ height: headerHeight, flexDirection: 'row', alignItems: 'flex-end', backgroundColor: '#F3F4F6', borderBottomWidth: 1, borderColor: theme.line, paddingBottom: 4 }}>
-                    {[['WBS', 44], ['Task', 148], ['Color', 58], ['Tons', 40], ['PM', 52], ['Start', 62], ['Days', 40], ['End', 62], ['%', 36]].map(([label, size]) => (
-                      <Text key={String(label)} style={{ width: Number(size), fontWeight: '800', fontSize: 11, paddingLeft: 4 }}>{label}</Text>
+                    {[['', 22], ['', 22], ['WBS', 40], ['Task', 128], ['Color', 52], ['Tons', 40], ['PM', 56], ['Start', 62], ['Days', 40], ['End', 62], ['%', 32], ['', 92]].map(([label, size], index) => (
+                      <Text key={`${label}-${index}`} style={{ width: Number(size), fontWeight: '800', fontSize: 11, paddingLeft: 2 }}>{label}</Text>
                     ))}
                   </View>
                   {visible.map((task) => (
-                    <View key={task.id} style={{ height: ROW, flexDirection: 'row', alignItems: 'center', backgroundColor: task.level === 1 ? '#F3F4F6' : theme.white, borderBottomWidth: 1, borderColor: theme.line }}>
-                      <Pressable testID={`schedule-row-${task.wbs}`} onPress={() => task.level === 1 ? setCollapsed((current) => ({ ...current, [task.jobNumber]: !current[task.jobNumber] })) : setSelected(task)} style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
-                        <Text style={{ width: 44, paddingLeft: 4, fontWeight: task.level === 1 ? '800' : '600', fontSize: 12 }}>{task.wbs}</Text>
-                        <Text style={{ width: 148, fontSize: 12 }} numberOfLines={1}>{task.task}</Text>
+                    <View
+                      key={task.id}
+                      testID={`schedule-line-${task.id}`}
+                      // @ts-expect-error web data attribute for drag targets
+                      dataSet={{ scheduleId: task.id }}
+                      style={{ height: ROW, flexDirection: 'row', alignItems: 'center', backgroundColor: dropId === task.id ? '#DBEAFE' : task.level === 1 ? '#F3F4F6' : theme.white, borderBottomWidth: dropId === task.id ? 2 : 1, borderColor: dropId === task.id ? theme.blue : theme.line }}
+                    >
+                      <View
+                        testID={`schedule-grip-${displayWbs.get(task.id) ?? task.wbs}`}
+                        ref={(node) => {
+                          if (!editable || !node || typeof window === 'undefined') return;
+                          const el = node as unknown as HTMLElement;
+                          el.style.cursor = 'grab';
+                          el.onpointerdown = (event) => {
+                            event.preventDefault();
+                            dragRef.current = task.id;
+                            setDragId(task.id);
+                          };
+                        }}
+                        style={{ width: 22, alignItems: 'center' }}
+                      >
+                        <Text style={{ fontSize: 12, color: theme.muted }}>⋮⋮</Text>
+                      </View>
+                      <Pressable testID={task.level === 1 ? `schedule-collapse-${task.jobNumber}` : undefined} disabled={task.level !== 1} onPress={() => setCollapsed((current) => ({ ...current, [task.jobNumber]: !current[task.jobNumber] }))} style={{ width: 22, alignItems: 'center' }}>
+                        <Text style={{ fontSize: 12 }}>{task.level === 1 ? (collapsed[task.jobNumber] ? '▸' : '▾') : ''}</Text>
                       </Pressable>
-                      <Pressable testID={`schedule-color-${task.wbs}`} disabled={!editable || task.level === 1} onPress={() => setPicker(picker === task.id ? null : task.id)} style={{ width: 58, flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: 4 }}>
+                      <Text testID={`schedule-row-${displayWbs.get(task.id) ?? task.wbs}`} style={{ width: 40, fontWeight: task.level === 1 ? '800' : '600', fontSize: 12 }}>{displayWbs.get(task.id) ?? task.wbs}</Text>
+                      <EditableCell task={{ ...task, wbs: displayWbs.get(task.id) ?? task.wbs }} field="task" width={128} display={task.task} editable={editable && task.level === 2} editing={editing} setEditing={setEditing} onSave={() => void saveCell()} onCancel={() => setEditing(null)} />
+                      <Pressable testID={`schedule-color-${displayWbs.get(task.id) ?? task.wbs}`} disabled={!editable || task.level === 1} onPress={() => setPicker(picker === task.id ? null : task.id)} style={{ width: 52, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                         <View style={{ width: 14, height: 14, borderRadius: 3, backgroundColor: barColor(task, categories) }} />
                         <Text style={{ fontWeight: '800', fontSize: 12 }}>{task.level === 1 ? 'K' : categoryCode(task.category, categories)}</Text>
                       </Pressable>
-                      <Text style={{ width: 40, fontSize: 12 }}>{task.tons ?? ''}</Text>
-                      <Text style={{ width: 52, fontSize: 12 }} numberOfLines={1}>{task.assignedTo.split(' ')[0]}</Text>
-                      <Text style={{ width: 62, fontSize: 11 }}>{formatShortDate(task.startDate)}</Text>
-                      <Text style={{ width: 40, fontSize: 12 }}>{task.workDays}</Text>
+                      <EditableCell task={{ ...task, wbs: displayWbs.get(task.id) ?? task.wbs }} field="tons" width={40} display={task.tons == null ? '' : String(task.tons)} editable={editable && task.level === 2} editing={editing} setEditing={setEditing} onSave={() => void saveCell()} onCancel={() => setEditing(null)} />
+                      <EditableCell task={{ ...task, wbs: displayWbs.get(task.id) ?? task.wbs }} field="assignedTo" width={56} display={task.assignedTo.split(' ')[0]} editable={editable && task.level === 2} editing={editing} setEditing={setEditing} onSave={() => void saveCell()} onCancel={() => setEditing(null)} />
+                      <EditableCell task={{ ...task, wbs: displayWbs.get(task.id) ?? task.wbs }} field="startDate" width={62} display={formatShortDate(task.startDate)} editValue={task.startDate} editable={editable && task.level === 2} editing={editing} setEditing={setEditing} onSave={() => void saveCell()} onCancel={() => setEditing(null)} />
+                      <EditableCell task={{ ...task, wbs: displayWbs.get(task.id) ?? task.wbs }} field="workDays" width={40} display={String(task.workDays)} editable={editable && task.level === 2} editing={editing} setEditing={setEditing} onSave={() => void saveCell()} onCancel={() => setEditing(null)} />
                       <Text style={{ width: 62, fontSize: 11, color: isOverdue(task, today) ? theme.red : theme.ink }}>{formatShortDate(task.endDate)}</Text>
-                      <Text style={{ width: 36, fontSize: 12 }}>{task.percentDone}</Text>
+                      <EditableCell task={{ ...task, wbs: displayWbs.get(task.id) ?? task.wbs }} field="percentDone" width={32} display={String(task.percentDone)} editable={editable && task.level === 2} editing={editing} setEditing={setEditing} onSave={() => void saveCell()} onCancel={() => setEditing(null)} />
+                      {editable ? (
+                        <View style={{ width: 92, flexDirection: 'row', gap: 2 }}>
+                          <Pressable testID={`schedule-insert-${displayWbs.get(task.id) ?? task.wbs}`} onPress={() => void add(2, task.jobNumber, task.id)} style={iconBtn}><Text style={iconText}>+</Text></Pressable>
+                          {task.level === 2 ? <Pressable testID={`schedule-edit-${displayWbs.get(task.id) ?? task.wbs}`} onPress={() => { setSelected(task); setDraft({ ...task }); }} style={iconBtn}><Text style={iconText}>✎</Text></Pressable> : null}
+                          <Pressable testID={`schedule-hide-${displayWbs.get(task.id) ?? task.wbs}`} onPress={() => void hideRow(task, true)} style={hideBtn}><Text style={iconText}>Hide</Text></Pressable>
+                        </View>
+                      ) : <View style={{ width: 92 }} />}
                     </View>
                   ))}
                 </View>
@@ -328,8 +475,10 @@ export default function ScheduleScreen() {
             </View>
           </Pressable>
         ))}
-        {picker && editable ? (
-          <View testID="schedule-color-picker" style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 10, padding: 10, gap: 6 }}>
+      </ScrollView>
+      {picker && editable ? (
+        <View testID="schedule-color-picker" style={overlay}>
+          <View style={modalCard}>
             <Text style={{ fontWeight: '800' }}>Color</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
               {categories.map((item) => {
@@ -344,28 +493,83 @@ export default function ScheduleScreen() {
                 );
               })}
             </View>
+            <Button label="Close" tone="outline" onPress={() => setPicker(null)} />
           </View>
-        ) : null}
-        {selected && editable ? (
-          <View testID="schedule-edit" style={{ backgroundColor: theme.white, padding: 12, borderRadius: 12, gap: 6 }}>
-            <Text style={{ fontWeight: '800' }}>{selected.task}</Text>
-            <TextInput defaultValue={String(selected.percentDone)} keyboardType="number-pad" onEndEditing={(event) => void patch(selected, { percentDone: Number(event.nativeEvent.text) })} style={field} />
-            <TextInput defaultValue={selected.startDate} onEndEditing={(event) => void patch(selected, { startDate: event.nativeEvent.text })} style={field} />
-            <TextInput defaultValue={String(selected.workDays)} keyboardType="number-pad" onEndEditing={(event) => void patch(selected, { workDays: Number(event.nativeEvent.text) })} style={field} />
-            <TextInput defaultValue={selected.predecessors} onEndEditing={(event) => void patch(selected, { predecessors: event.nativeEvent.text })} style={field} />
-            <TextInput defaultValue={selected.assignedTo} onEndEditing={(event) => void patch(selected, { assignedTo: event.nativeEvent.text })} style={field} />
+        </View>
+      ) : null}
+      {draft && editable ? (
+        <View testID="schedule-edit" style={overlay}>
+          <ScrollView style={modalCard} contentContainerStyle={{ gap: 8, paddingBottom: 8 }}>
+            <Text style={{ fontWeight: '800', fontSize: 18 }}>{draft.id ? 'Edit details' : draft.level === 1 ? 'Add job' : 'Add task'}</Text>
+            {draft.level === 1 && !draft.id ? <TextInput testID="schedule-draft-job" value={draft.jobNumber ?? ''} onChangeText={(jobNumber) => setDraft({ ...draft, jobNumber })} placeholder="Job #" placeholderTextColor={theme.muted} style={modalField} /> : null}
+            <TextInput testID="schedule-draft-task" value={draft.task ?? ''} onChangeText={(task) => setDraft({ ...draft, task })} placeholder="Task" placeholderTextColor={theme.muted} style={modalField} />
+            <TextInput value={draft.assignedTo ?? ''} onChangeText={(assignedTo) => setDraft({ ...draft, assignedTo })} placeholder="PM" placeholderTextColor={theme.muted} style={modalField} />
+            <TextInput value={draft.startDate ?? ''} onChangeText={(startDate) => setDraft({ ...draft, startDate })} placeholder="Start YYYY-MM-DD" placeholderTextColor={theme.muted} style={modalField} />
+            <TextInput value={String(draft.workDays ?? 1)} onChangeText={(workDays) => setDraft({ ...draft, workDays: Number(workDays) || 1 })} placeholder="Work days" placeholderTextColor={theme.muted} style={modalField} />
+            <TextInput value={String(draft.percentDone ?? 0)} onChangeText={(percentDone) => setDraft({ ...draft, percentDone: Number(percentDone) || 0 })} placeholder="% Done" placeholderTextColor={theme.muted} style={modalField} />
+            <TextInput value={draft.predecessors ?? ''} onChangeText={(predecessors) => setDraft({ ...draft, predecessors })} placeholder="Predecessors" placeholderTextColor={theme.muted} style={modalField} />
+            <TextInput value={String(draft.leadLagDays ?? 0)} onChangeText={(leadLagDays) => setDraft({ ...draft, leadLagDays: Number(leadLagDays) || 0 })} placeholder="Lead / Lag" placeholderTextColor={theme.muted} style={modalField} />
+            <TextInput value={draft.priority ?? 'Normal'} onChangeText={(priority) => setDraft({ ...draft, priority: priority as ScheduleTask['priority'] })} placeholder="Priority" placeholderTextColor={theme.muted} style={modalField} />
+            <TextInput value={draft.contractStart ?? ''} onChangeText={(contractStart) => setDraft({ ...draft, contractStart })} placeholder="Contract start" placeholderTextColor={theme.muted} style={modalField} />
+            <TextInput value={draft.contractEnd ?? ''} onChangeText={(contractEnd) => setDraft({ ...draft, contractEnd })} placeholder="Contract end" placeholderTextColor={theme.muted} style={modalField} />
+            <TextInput value={draft.notes ?? ''} onChangeText={(notes) => setDraft({ ...draft, notes })} placeholder="Notes" placeholderTextColor={theme.muted} style={modalField} />
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
               {categories.map((item) => (
-                <Pressable key={item.id} testID={`schedule-edit-color-${item.code}`} onPress={() => void patch(selected, { category: item.label })} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: selected.category === item.label ? theme.blue : theme.line, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6 }}>
+                <Pressable key={item.id} testID={`schedule-edit-color-${item.code}`} onPress={() => setDraft({ ...draft, category: item.label })} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: draft.category === item.label ? theme.blue : theme.line, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6 }}>
                   <View style={{ width: 12, height: 12, borderRadius: 2, backgroundColor: item.color }} />
                   <Text style={{ fontWeight: '800', fontSize: 12 }}>{item.code}</Text>
                   <Text style={{ fontSize: 12 }}>{item.label}</Text>
                 </Pressable>
               ))}
             </View>
+            {draft.id ? (
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <Button testID="schedule-move-up" label="Move up" tone="outline" onPress={() => selected && void moveBy(selected, -1)} />
+                <Button testID="schedule-move-down" label="Move down" tone="outline" onPress={() => selected && void moveBy(selected, 1)} />
+              </View>
+            ) : null}
+            <Button testID="schedule-draft-save" label="Save" onPress={() => {
+              if (!token || !draft) return;
+              if (draft.id && selected) {
+                void patch(selected, draft).then(() => setDraft(null));
+                return;
+              }
+              void api<{ tasks: ScheduleTask[] }>('/api/schedule/tasks', { method: 'POST', token, body: { ...draft, jobNumber: draft.jobNumber, task: draft.task || (draft.level === 1 ? `${draft.jobNumber} New job` : 'New task') } }).then((data) => {
+                setTasks(data.tasks);
+                setDraft(null);
+              }).catch((err) => setError(errorText(err)));
+            }} />
+            {draft.id && selected ? <Button testID="schedule-modal-delete" label="Delete" tone="outline" onPress={() => setConfirm(selected)} /> : null}
+            <Button label="Cancel" tone="outline" onPress={() => { setDraft(null); setSelected(null); }} />
+          </ScrollView>
+        </View>
+      ) : null}
+      {hiddenOpen ? (
+        <View testID="schedule-hidden-modal" style={overlay}>
+          <ScrollView style={modalCard} contentContainerStyle={{ gap: 8 }}>
+            <Text style={{ fontWeight: '800', fontSize: 18 }}>Hidden</Text>
+            {hiddenRows.length ? hiddenRows.filter((task) => task.level === 1 || !tasks.some((job) => job.level === 1 && job.jobNumber === task.jobNumber && job.hidden)).map((task) => (
+              <View key={task.id} testID={`schedule-hidden-${task.id}`} style={{ borderWidth: 1, borderColor: theme.line, borderRadius: 8, padding: 8, gap: 4 }}>
+                <Text style={{ fontWeight: '800' }}>{task.level === 1 ? 'Job' : 'Line'} · {task.task}</Text>
+                <Text style={{ fontSize: 12 }}>{task.level === 1 ? `${tasks.filter((item) => item.jobNumber === task.jobNumber && item.level === 2).length} tasks` : task.jobNumber} · {formatShortDate(task.startDate)} – {formatShortDate(task.endDate)}</Text>
+                {editable ? <Button testID={`schedule-unhide-${task.id}`} label="Unhide" onPress={() => void hideRow(task, false)} /> : null}
+                {editable ? <Button testID={`schedule-hidden-delete-${task.id}`} label="Delete" tone="outline" onPress={() => { setHiddenOpen(false); setConfirm(task); }} /> : null}
+              </View>
+            )) : <Text>Nothing is hidden.</Text>}
+            <Button label="Close" tone="outline" onPress={() => setHiddenOpen(false)} />
+          </ScrollView>
+        </View>
+      ) : null}
+      {confirm ? (
+        <View testID="schedule-delete-modal" style={overlay}>
+          <View style={modalCard}>
+            <Text style={{ fontWeight: '800' }}>Delete {confirm.level === 1 ? 'job' : 'task'}?</Text>
+            <Text>{confirm.level === 1 ? `${tasks.filter((task) => task.jobNumber === confirm.jobNumber && task.level === 2).length} tasks will be removed with this job.` : `${confirm.wbs} ${confirm.task} will be removed and the WBS will renumber.`}</Text>
+            <Button testID="schedule-delete-confirm" label="Delete" onPress={() => void remove(confirm)} />
+            <Button label="Cancel" tone="outline" onPress={() => setConfirm(null)} />
           </View>
-        ) : null}
-      </ScrollView>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -408,6 +612,48 @@ function Band({ bands, dayWidth, height, holidays, days, zoom }: { bands: { labe
 }
 
 const field = { height: 40, borderWidth: 1, borderColor: theme.line, borderRadius: 8, paddingHorizontal: 10, backgroundColor: theme.white } as const;
+const modalField = { height: 32, borderWidth: 1, borderColor: theme.line, borderRadius: 8, paddingHorizontal: 10, backgroundColor: theme.white } as const;
+const iconBtn = { width: 22, height: 22, alignItems: 'center', justifyContent: 'center', borderRadius: 4, backgroundColor: '#EEF2FF' } as const;
+const hideBtn = { height: 22, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', borderRadius: 4, backgroundColor: '#EEF2FF' } as const;
+const iconText = { fontSize: 12, fontWeight: '800' } as const;
+const overlay = { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.45)', alignItems: 'center', justifyContent: 'center', padding: 24 } as const;
+const modalCard = { width: '100%', maxWidth: 460, maxHeight: '90%', backgroundColor: theme.white, borderRadius: 16, padding: 16, gap: 8 } as const;
+
+function EditableCell({ task, field, width, display, editValue, editable, editing, setEditing, onSave, onCancel }: {
+  task: ScheduleTask;
+  field: EditField;
+  width: number;
+  display: string;
+  editValue?: string;
+  editable: boolean;
+  editing: { id: string; field: EditField; value: string } | null;
+  setEditing: (next: { id: string; field: EditField; value: string } | null) => void;
+  onSave: () => void;
+  onCancel: () => void;
+}) {
+  const active = editing?.id === task.id && editing.field === field;
+  if (active) {
+    return (
+      <TextInput
+        testID={`schedule-cell-${task.wbs}-${field}`}
+        autoFocus
+        value={editing.value}
+        onChangeText={(value) => setEditing({ id: task.id, field, value })}
+        onBlur={onSave}
+        onSubmitEditing={onSave}
+        onKeyPress={(event) => {
+          if (event.nativeEvent.key === 'Escape') onCancel();
+        }}
+        style={{ width, height: 28, borderWidth: 1, borderColor: theme.blue, borderRadius: 4, paddingHorizontal: 4, fontSize: 12, backgroundColor: theme.white }}
+      />
+    );
+  }
+  return (
+    <Pressable testID={`schedule-cell-${task.wbs}-${field}`} disabled={!editable} onPress={() => editable && setEditing({ id: task.id, field, value: editValue ?? display })} style={{ width, justifyContent: 'center' }}>
+      <Text style={{ fontSize: 12 }} numberOfLines={1}>{display}</Text>
+    </Pressable>
+  );
+}
 
 function Chip({ label, onPress, active, testID }: { label: string; onPress: () => void; active?: boolean; testID?: string }) {
   return (
