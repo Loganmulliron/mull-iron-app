@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/auth';
 import { setActiveCompany, useCompany } from '@/lib/company';
 import { theme } from '@/lib/theme';
 import type { Company } from '../../../../shared/company';
+import { DEFAULT_CATEGORIES, type ScheduleCategory } from '../../../../shared/schedule';
 import { DEFAULT_SECURITY } from '../../../../shared/security';
 
 export default function CompanyScreen() {
@@ -14,10 +15,12 @@ export default function CompanyScreen() {
   const [draft, setDraft] = useState<Company | null>(current);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
+  const [colors, setColors] = useState<ScheduleCategory[]>(DEFAULT_CATEGORIES);
 
   useEffect(() => {
     if (!token) return;
     void api<{ company: Company }>('/api/company', { token }).then((data) => setDraft(data.company)).catch((err) => setError(errorText(err)));
+    void api<{ categories: ScheduleCategory[] }>('/api/schedule', { token }).then((data) => setColors(data.categories)).catch(() => undefined);
   }, [token]);
 
   if (!user || view !== 'admin') {
@@ -100,6 +103,26 @@ export default function CompanyScreen() {
         <Text style={{ color: theme.muted }}>Shippers and outside-vendor pickup statuses. These are for truck routing.</Text>
         <TextField label="Shippers, comma separated" value={(draft.delivery?.shippers ?? [draft.shortName, 'Regional Freight', 'Other']).join(', ')} onChangeText={(shippers) => patch({ delivery: { vendorStatuses: draft.delivery?.vendorStatuses ?? ['At Galvanizer', 'To Pick Up - Galvanizer', 'To Pick Up - Coater'], shippers: shippers.split(',').map((item) => item.trim()).filter(Boolean) } })} />
         <TextField label="Vendor pickup statuses, comma separated" value={(draft.delivery?.vendorStatuses ?? ['At Galvanizer', 'To Pick Up - Galvanizer', 'To Pick Up - Coater']).join(', ')} onChangeText={(vendorStatuses) => patch({ delivery: { shippers: draft.delivery?.shippers ?? [draft.shortName, 'Regional Freight', 'Other'], vendorStatuses: vendorStatuses.split(',').map((item) => item.trim()).filter(Boolean) } })} />
+      </View>
+      <View testID="company-schedule-colors" style={{ gap: 8 }}>
+        <Text style={{ fontWeight: '800' }}>Schedule colors</Text>
+        <Text style={{ color: theme.muted }}>Letter codes stay the same. Change a label or hex color for this company.</Text>
+        {colors.filter((item) => item.code !== 'M' && item.code !== 'X').map((item) => (
+          <View key={item.id} style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+            <View style={{ width: 18, height: 18, borderRadius: 4, backgroundColor: item.color }} />
+            <Text style={{ width: 18, fontWeight: '800' }}>{item.code}</Text>
+            <View style={{ flex: 1 }}>
+              <TextField label={item.label} value={item.color} onChangeText={(color) => setColors((rows) => rows.map((row) => row.id === item.id ? { ...row, color } : row))} />
+            </View>
+          </View>
+        ))}
+        <Button label="Save schedule colors" tone="outline" onPress={() => {
+          if (!token) return;
+          void api<{ categories: ScheduleCategory[] }>('/api/schedule/categories', { method: 'PUT', token, body: { categories: colors } }).then((data) => {
+            setColors(data.categories);
+            setNote('Schedule colors saved for this company.');
+          }).catch((err) => setError(errorText(err)));
+        }} />
       </View>
       <Text style={{ fontWeight: '800' }}>Features</Text>
       {(['weather', 'workmax', 'shop', 'schedule'] as const).map((key) => (
