@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SEED_SCHEDULE } from '../content/scheduleSeed';
-import { addWorkDays, canEditSchedule, canSeeSchedule, defaultHolidays, isOverdue, recalculateSchedule, scheduleSheetRows, tasksFromSheet, visibleScheduleJobs } from './schedule';
+import { addWorkDays, canEditSchedule, canSeeSchedule, canonicalCategory, categoryCode, categoryColor, DEFAULT_CATEGORIES, defaultHolidays, ganttHeader, isOverdue, readScheduleCategories, recalculateSchedule, scheduleSheetRows, tasksFromSheet, visibleScheduleJobs } from './schedule';
 import { readXlsxTable, writeXlsxTable } from './xlsxTable';
 
 test('schedule math, rollups, overdue filter, roles, and workbook round trip', () => {
@@ -45,7 +45,39 @@ test('schedule math, rollups, overdue filter, roles, and workbook round trip', (
   assert.equal(parsed.ok, true);
   if (parsed.ok) {
     assert.equal(parsed.tasks.some((task) => task.jobNumber === '260149' && task.level === 2), true);
-    assert.equal(parsed.tasks.some((task) => task.category === 'Field - Misc'), true);
+    assert.equal(parsed.tasks.some((task) => task.category === 'Field - Misc. Metal'), true);
   }
+  assert.equal(categoryColor('G'), '#92D050');
+  assert.equal(categoryColor('O'), '#FFC000');
+  assert.equal(categoryColor('K'), '#1F2937');
+  assert.equal(categoryColor('R'), '#E52521');
+  assert.equal(categoryColor('B'), '#0070C0');
+  assert.equal(categoryColor('P'), '#7030A0');
+  assert.equal(categoryColor('Y'), '#FFC000');
+  assert.equal(categoryColor('X'), '#6B7280');
+  assert.equal(canonicalCategory('M'), 'Milestone');
+  assert.equal(categoryCode('Drawings / Submittals'), 'G');
+  assert.equal(categoryCode('Field - Misc'), 'B');
+  assert.equal(readScheduleCategories([{ id: 'shop', color: '#112233', label: 'Yard' }]).find((item) => item.code === 'O')?.color, '#112233');
+  const imported = tasksFromSheet([
+    ['WBS', 'Task', 'Color'],
+    ['1', '260149 North yard steel (example)', 'K'],
+    ['1.1', 'Drawings and submittals', 'G'],
+    ['1.2', 'Shop fabrication', 'Y'],
+    ['1.3', 'Kickoff', 'M'],
+    ['1.4', 'Hold', 'X'],
+  ]);
+  assert.equal(imported.ok, true);
+  if (imported.ok) {
+    assert.deepEqual(imported.tasks.map((task) => task.category), ['Sub Fab', 'Drawings', 'Shop', 'Milestone', 'Neutral']);
+  }
+  const daily = ganttHeader('2026-12-14', '2026-12-16', 'day');
+  assert.equal(daily.top[0]?.label, 'Week 1 · Dec 14');
+  assert.deepEqual(daily.mid.map((item) => item.label), ['14', '15', '16']);
+  assert.deepEqual(daily.bottom.map((item) => item.label), ['M', 'T', 'W']);
+  assert.equal(ganttHeader('2026-12-14', '2026-12-28', 'week').bottom[0]?.label, 'Dec 14');
+  assert.equal(ganttHeader('2026-12-14', '2027-01-10', 'month').bottom.map((item) => item.label).includes('Jan'), true);
+  assert.equal(ganttHeader('2026-12-14', '2027-04-02', 'quarter').bottom.map((item) => item.label).includes('Q1'), true);
+  assert.equal(DEFAULT_CATEGORIES.find((item) => item.code === 'P')?.label, 'Delivery');
   assert.equal(SEED_SCHEDULE.some((task) => isOverdue(task, '2026-12-21')), true);
 });

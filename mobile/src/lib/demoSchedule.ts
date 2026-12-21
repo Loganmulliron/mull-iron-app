@@ -4,13 +4,16 @@ import { DEMO_BUDGETS } from '../../../content/demoSteel';
 import {
   canEditSchedule,
   canSeeSchedule,
+  canonicalCategory,
   DEFAULT_CATEGORIES,
   holidaysFromSheet,
+  readScheduleCategories,
   recalculateSchedule,
   renumberWbs,
   scheduleSheetRows,
   tasksFromSheet,
   visibleScheduleJobs,
+  type ScheduleCategory,
   type ScheduleHoliday,
   type ScheduleTask,
 } from '../../../shared/schedule';
@@ -27,6 +30,7 @@ type Db = {
   crew: { jobNumber: string; userId: string }[];
   scheduleTasks?: ScheduleTask[];
   scheduleHolidays?: ScheduleHoliday[];
+  scheduleCategories?: ScheduleCategory[];
 };
 
 export class DemoScheduleHttp extends Error {
@@ -40,6 +44,8 @@ export class DemoScheduleHttp extends Error {
 function ensure(db: Db) {
   if (!db.scheduleTasks) db.scheduleTasks = JSON.parse(JSON.stringify(db.companyId === 'co-demo' ? DEMO_SCHEDULE : SEED_SCHEDULE));
   if (!db.scheduleHolidays) db.scheduleHolidays = JSON.parse(JSON.stringify(SEED_HOLIDAYS));
+  db.scheduleCategories = readScheduleCategories(db.scheduleCategories ?? DEFAULT_CATEGORIES);
+  db.scheduleTasks = (db.scheduleTasks ?? []).map((task) => ({ ...task, category: canonicalCategory(task.category, db.scheduleCategories) }));
 }
 
 export function routeDemoSchedule(db: Db, method: string, path: string, body: Record<string, unknown>, token: string | null | undefined, requireUser: (token: string | null | undefined) => User, format = '') {
@@ -58,7 +64,7 @@ export function routeDemoSchedule(db: Db, method: string, path: string, body: Re
   const visible = () => (db.scheduleTasks ?? []).filter((task) => allowed.has(task.jobNumber));
 
   if (method === 'GET' && path === '/api/schedule') {
-    return { status: 200, json: { tasks: visible(), holidays: db.scheduleHolidays, categories: DEFAULT_CATEGORIES, jobs: [...allowed] } };
+    return { status: 200, json: { tasks: visible(), holidays: db.scheduleHolidays, categories: db.scheduleCategories, jobs: [...allowed] } };
   }
   if (method === 'POST' && path === '/api/schedule/tasks') {
     const jobNumber = String(body.jobNumber ?? '');
@@ -80,7 +86,7 @@ export function routeDemoSchedule(db: Db, method: string, path: string, body: Re
       endDate: '',
       contractStart: '',
       contractEnd: '',
-      category: String(body.category ?? 'Shop'),
+      category: canonicalCategory(String(body.category ?? 'Shop'), db.scheduleCategories),
       percentDone: 0,
       priority: 'Normal',
       notes: '',
@@ -95,11 +101,16 @@ export function routeDemoSchedule(db: Db, method: string, path: string, body: Re
     const id = decodeURIComponent(patch[1]);
     const current = (db.scheduleTasks ?? []).find((task) => task.id === id && allowed.has(task.jobNumber));
     if (!current) throw new DemoScheduleHttp(404, 'Task not found.');
-    const updated = (db.scheduleTasks ?? []).map((task) => task.id === id ? { ...task, ...body, id: task.id, jobNumber: task.jobNumber, level: task.level } : task);
+    const updated = (db.scheduleTasks ?? []).map((task) => task.id === id ? { ...task, ...body, id: task.id, jobNumber: task.jobNumber, level: task.level, category: canonicalCategory(String(body.category ?? task.category), db.scheduleCategories) } : task);
     const next = recalculateSchedule(updated, db.scheduleHolidays ?? []);
     if (!next.ok) throw new DemoScheduleHttp(400, next.error);
     db.scheduleTasks = next.tasks;
     return { status: 200, json: { tasks: visible() } };
+  }
+  if (method === 'PUT' && path === '/api/schedule/categories') {
+    if (view !== 'admin') throw new DemoScheduleHttp(403, 'You do not have access to that.');
+    db.scheduleCategories = readScheduleCategories(body.categories);
+    return { status: 200, json: { categories: db.scheduleCategories } };
   }
   if (method === 'PUT' && path === '/api/schedule/holidays') {
     const holidays = Array.isArray(body.holidays) ? body.holidays as ScheduleHoliday[] : [];
@@ -122,7 +133,8 @@ export function routeDemoSchedule(db: Db, method: string, path: string, body: Re
     if (body.preview) return { status: 200, json: { preview } };
     for (const task of parsed.tasks) if (task.jobNumber && !allowed.has(task.jobNumber)) throw new DemoScheduleHttp(403, 'You do not have access to that job.');
     const nextHolidays = holidays.length ? holidays : db.scheduleHolidays ?? [];
-    const next = recalculateSchedule(renumberWbs(parsed.tasks), nextHolidays);
+    const imported = parsed.tasks.map((task) => ({ ...task, category: canonicalCategory(task.category, db.scheduleCategories) }));
+    const next = recalculateSchedule(renumberWbs(imported), nextHolidays);
     if (!next.ok) throw new DemoScheduleHttp(400, next.error);
     db.scheduleTasks = next.tasks;
     db.scheduleHolidays = nextHolidays;

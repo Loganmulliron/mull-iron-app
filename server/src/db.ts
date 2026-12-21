@@ -492,6 +492,7 @@ export async function migrate(db: Database): Promise<void> {
       tasks_json TEXT NOT NULL DEFAULT '[]',
       holidays_json TEXT NOT NULL DEFAULT '[]'
     );
+    ALTER TABLE schedule_books ADD COLUMN IF NOT EXISTS categories_json TEXT NOT NULL DEFAULT '[]';
     CREATE TABLE IF NOT EXISTS api_tokens (
       id TEXT PRIMARY KEY,
       company_id TEXT NOT NULL,
