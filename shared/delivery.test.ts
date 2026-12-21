@@ -1,19 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bulkTargets, defaultDeliverySettings, fillFromJob, filterDeliveries, hideDelivered, parseDeliveryCsv, readDeliverySettings, rowsFromDeliveryTable, toDeliveryCsv } from './delivery';
+import { allStatuses, boardColumn, bulkTargets, defaultDeliverySettings, fillFromJob, filterDeliveries, hideDelivered, nextDeliveryStatus, normalizeStatus, parseDeliveryCsv, readDeliverySettings, rowsFromDeliveryTable, toDeliveryCsv } from './delivery';
 import { readXlsxTable, writeXlsxTable } from './xlsxTable';
 import { DELIVERY_COLUMNS } from './delivery';
 
 test('delivery schedule keeps company statuses, hide delivered, autofill, and sheet round trip', () => {
   const mull = defaultDeliverySettings('Mull Iron');
   const demo = readDeliverySettings({ vendorStatuses: ['At Painter'], shippers: ['Demo Steel Co.', 'Regional Freight'] }, 'Demo Steel Co.');
+  assert.deepEqual(allStatuses(mull), ['Not started', 'Fabrication', 'At Galvanizer', 'To Pick Up - Galvanizer', 'To Pick Up - Coater', 'Loading', 'Ready to Ship', 'Delivered']);
+  assert.equal(normalizeStatus('Fabrication'), 'Fabrication');
+  assert.equal(normalizeStatus('Scheduled'), 'Not started');
+  assert.equal(boardColumn('Fabrication', mull), 'fabrication');
+  assert.equal(nextDeliveryStatus('Not started', mull), 'Fabrication');
+  assert.equal(nextDeliveryStatus('Fabrication', mull), 'Loading');
   assert.equal(mull.vendorStatuses.includes('At Galvanizer'), true);
   assert.equal(mull.shippers[0], 'Mull Iron');
   assert.deepEqual(demo.vendorStatuses, ['At Painter']);
   assert.equal(demo.vendorStatuses.includes('At Galvanizer'), false);
 
   const rows = [
-    { id: '1', jobNumber: '260149', status: 'Scheduled', shipper: 'Mull Iron', shipDate: '2026-12-21' },
+    { id: '1', jobNumber: '260149', status: 'Not started', shipper: 'Mull Iron', shipDate: '2026-12-21' },
     { id: '2', jobNumber: '260149', status: 'Delivered', shipper: 'Mull Iron', shipDate: '2026-12-11' },
   ];
   assert.equal(hideDelivered(rows, true).length, 1);
@@ -33,7 +39,7 @@ test('delivery schedule keeps company statuses, hide delivered, autofill, and sh
     jobName: 'North yard steel (example)',
     loadNumber: '101-A',
     trailer: 'SB01',
-    status: 'Loading',
+    status: 'Fabrication',
     shipper: 'Mull Iron',
     truckType: 'Trailer',
     shipDate: '2026-12-21',
@@ -48,6 +54,7 @@ test('delivery schedule keeps company statuses, hide delivered, autofill, and sh
   if (parsed.ok) {
     assert.equal(parsed.rows[0]?.loadNumber, '101-A');
     assert.equal(parsed.rows[0]?.truckType, 'Trailer');
+    assert.equal(parsed.rows[0]?.status, 'Fabrication');
   }
   const book = writeXlsxTable([[...DELIVERY_COLUMNS], ['260149', 'North yard steel (example)', '101-A', 'SB01', 'Loading', 'Mull Iron', 'Trailer', '2026-12-21', '7:30 AM', 'EXAMPLE — 100 North Yard Road', 'Alex Quinn', '(216) 555-0144', 'Jordan Reyes']]);
   const again = rowsFromDeliveryTable(readXlsxTable(book));

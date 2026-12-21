@@ -18,6 +18,7 @@ import {
   boardEditable,
   dropStatus,
   loadColumn,
+  nextStatus,
   companyClock,
   isLate,
   onBoard,
@@ -198,7 +199,7 @@ export default function LiveBoard() {
           shipTime: form.shipTime || '15:00',
           weightLb: form.weight ? Number(form.weight) : undefined,
           notes: form.notes,
-          status: 'Scheduled',
+          status: 'Not started',
           deliveryTime: form.shipTime || 'TBD',
         },
       });
@@ -407,7 +408,7 @@ function Card({
   onEdit: (active: boolean) => void;
   onDrag: (x: number, y: number) => void;
 }) {
-  const next = load.status === 'Scheduled' ? 'Loading' : load.status === 'Loading' ? 'Ready to Ship' : load.status === 'Ready to Ship' ? 'Delivered' : load.status === 'Delivered' ? null : 'Loading';
+  const next = nextStatus(load.status);
   return (
     <View
       testID={`board-card-${load.loadNumber}`}

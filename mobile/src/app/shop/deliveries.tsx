@@ -48,7 +48,7 @@ export default function DeliveriesScreen() {
   const [bucket, setBucket] = useState<DeliverySection | ''>('');
   const [selected, setSelected] = useState<Shipment | null>(null);
   const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState<Partial<Shipment>>({ status: 'Scheduled', deliveryTime: 'TBD', truckType: 'Trailer' });
+  const [draft, setDraft] = useState<Partial<Shipment>>({ status: 'Not started', deliveryTime: 'TBD', truckType: 'Trailer' });
   const [error, setError] = useState('');
   const today = localISODate(new Date());
   const permissions = usePermissions();
@@ -182,7 +182,7 @@ export default function DeliveriesScreen() {
               <Button label="Export CSV" tone="outline" onPress={() => void exportSheet('csv')} />
               <Button label="Export Excel" tone="outline" onPress={() => void exportSheet('xlsx')} />
               {editable ? <Button testID="deliveries-import" label="Import from Excel/CSV" tone="outline" onPress={() => void importSheet()} /> : null}
-              {editable ? <Button testID="deliveries-add" label="+ Load" onPress={() => { setDraft({ status: 'Scheduled', deliveryTime: 'TBD', truckType: 'Trailer', shipDate: today }); setAdding(true); }} /> : null}
+              {editable ? <Button testID="deliveries-add" label="+ Load" onPress={() => { setDraft({ status: 'Not started', deliveryTime: 'TBD', truckType: 'Trailer', shipDate: today }); setAdding(true); }} /> : null}
             </View>
             {adding ? (
               <View testID="load-form" style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 12, gap: 8 }}>
@@ -193,7 +193,7 @@ export default function DeliveriesScreen() {
                 <Field label="Project Name" value={draft.jobName ?? ''} onChange={(jobName) => setDraft({ ...draft, jobName })} />
                 <Field label="Load" value={draft.loadNumber ?? ''} onChange={(loadNumber) => setDraft({ ...draft, loadNumber })} />
                 <Field label="Trailer #" value={draft.trailer ?? ''} onChange={(trailer) => setDraft({ ...draft, trailer })} />
-                <Choice label="Status" testID="load-status" values={options?.statuses ?? []} value={draft.status ?? 'Scheduled'} onChange={(next) => setDraft({ ...draft, status: next })} />
+                <Choice label="Status" testID="load-status" values={options?.statuses ?? []} value={draft.status ?? 'Not started'} onChange={(next) => setDraft({ ...draft, status: next })} />
                 <Choice label="Shipper" testID="load-shipper" values={options?.shippers ?? []} value={draft.shipper ?? ''} onChange={(next) => setDraft({ ...draft, shipper: next })} />
                 <Choice label="Truck Type" testID="load-truck-type" values={options?.truckTypes ?? []} value={draft.truckType ?? ''} onChange={(next) => setDraft({ ...draft, truckType: next })} />
                 <Field label="Due Date" value={draft.shipDate ?? ''} onChange={(shipDate) => setDraft({ ...draft, shipDate })} />

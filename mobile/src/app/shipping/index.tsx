@@ -62,7 +62,7 @@ export default function ShippingScreen() {
       const data = await api<{ shipment: Shipment }>('/api/shipments', {
         method: 'POST',
         token,
-        body: { jobNumber, jobName, loadNumber, pieces: pieces || 'TBD', truck, trailer: truck, driver, shipDate, status: 'Scheduled' },
+        body: { jobNumber, jobName, loadNumber, pieces: pieces || 'TBD', truck, trailer: truck, driver, shipDate, status: 'Not started' },
       });
       setLoads((current) => [data.shipment, ...current]);
       setLoadNumber('');

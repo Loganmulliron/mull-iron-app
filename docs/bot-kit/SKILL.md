@@ -9,11 +9,11 @@ Use this skill when the user asks to look up or change delivery loads.
 
 ## App overview
 
-Shop → Deliveries is the schedule. Shop → Live board shows the same loads in Scheduled, At Vendor / Pick Up, Loading, Ready to Ship, and Delivered. A job Shipping tab uses the same records. Admin and Company are admin screens.
+Shop → Deliveries is the schedule. Shop → Live board shows the same loads in Not started, Fabrication, At Vendor / Pick Up, Loading, Ready to Ship, and Delivered. A job Shipping tab uses the same records. Admin and Company are admin screens.
 
 The 13 columns are Job #, Project Name, Load, Trailer #, Status, Shipper / Carrier, Truck Type, Due Date, Delivery Time, Delivery Address, Site Contact(s), Site Contact Number(s), and PM.
 
-This is a delivery schedule. Statuses are Scheduled, Loading, Ready to Ship, Delivered, and the company's vendor pickup statuses. Hide Delivered is the normal view. Job pick fills address, contact, phone, and PM. A vendor stop can override those fields.
+This is a delivery schedule. Statuses are Not started, Fabrication, Loading, Ready to Ship, Delivered, and the company's vendor pickup statuses. Hide Delivered is the normal view. Job pick fills address, contact, phone, and PM. A vendor stop can override those fields.
 
 ## Authentication
 

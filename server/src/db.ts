@@ -484,6 +484,7 @@ export async function migrate(db: Database): Promise<void> {
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS site_contact_phones TEXT NOT NULL DEFAULT '';
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS pm_name TEXT NOT NULL DEFAULT '';
     UPDATE shipments SET status = 'Ready to Ship' WHERE status IN ('scheduled', 'in_transit');
+    UPDATE shipments SET status = 'Not started' WHERE status = 'Scheduled';
     UPDATE shipments SET status = 'Loading' WHERE status = 'loaded';
     UPDATE shipments SET status = 'Delivered' WHERE status = 'delivered';
     UPDATE shipments SET trailer = truck WHERE trailer = '' AND truck <> '';

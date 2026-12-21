@@ -96,7 +96,8 @@ export type LoadPiece = { mark: string; qty: number; weightLb: number };
 export type LoadEvent = { status: ShipmentStatus; at: string; by: string; note?: string };
 
 export const SHIPMENT_STATUSES: { id: ShipmentStatus; label: string }[] = [
-  { id: 'Scheduled', label: 'Scheduled' },
+  { id: 'Not started', label: 'Not started' },
+  { id: 'Fabrication', label: 'Fabrication' },
   { id: 'Loading', label: 'Loading' },
   { id: 'Ready to Ship', label: 'Ready to Ship' },
   { id: 'Delivered', label: 'Delivered' },
@@ -129,7 +130,7 @@ export function statusLabel(status: ShipmentStatus): string {
   if (status === 'loaded') return 'Loading';
   if (status === 'in_transit') return 'Ready to Ship';
   if (status === 'delivered') return 'Delivered';
-  if (status === 'Not started' || status === 'Fabrication') return 'Scheduled';
+  if (status === 'Scheduled') return 'Not started';
   return SHIPMENT_STATUSES.find((item) => item.id === status)?.label ?? status;
 }
 
@@ -194,7 +195,7 @@ export function readShipmentInput(body: unknown): { ok: true; value: Omit<Shipme
   const loadNumber = text(raw.loadNumber, 40);
   const pieces = text(raw.pieces, 400);
   const shipDate = text(raw.shipDate, 10);
-  const status = statusLabel(String(raw.status ?? 'Scheduled'));
+  const status = statusLabel(String(raw.status ?? 'Not started'));
   if (!jobNumber) return { ok: false, error: 'Pick a job.' };
   if (loadNumber.length < 1) return { ok: false, error: 'Enter a load number.' };
   if (!DATE_RE.test(shipDate)) return { ok: false, error: 'Enter the due date as YYYY-MM-DD.' };

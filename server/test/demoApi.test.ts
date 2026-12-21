@@ -186,7 +186,7 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   const load = handleDemo('/api/shipments', {
     method: 'POST',
     token: shop.token,
-    body: { jobNumber: '260149', loadNumber: '260149-99', pieces: 'X1', shipDate: '2026-12-10', status: 'Scheduled' },
+    body: { jobNumber: '260149', loadNumber: '260149-99', pieces: 'X1', shipDate: '2026-12-10', status: 'Fabrication' },
   });
   assert.equal(load.status, 201);
   const delivered = handleDemo(`/api/shipments/${(load.json as { shipment: { id: string } }).shipment.id}/deliver`, {

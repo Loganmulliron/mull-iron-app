@@ -1,7 +1,7 @@
 import type { JobSite } from '../content/types';
 import { findPhones } from './phoneText';
 
-export const CORE_STATUSES = ['Scheduled', 'Loading', 'Ready to Ship', 'Delivered'] as const;
+export const CORE_STATUSES = ['Not started', 'Fabrication', 'Loading', 'Ready to Ship', 'Delivered'] as const;
 export const TRUCK_TYPES = ['Trailer', 'Stake Bed', 'Pickup', 'Boom Truck'] as const;
 export const DEFAULT_VENDOR_STATUSES = ['At Galvanizer', 'To Pick Up - Galvanizer', 'To Pick Up - Coater'];
 
@@ -57,16 +57,17 @@ function list(value: unknown, fallback: string[]): string[] {
 }
 
 export function allStatuses(settings: DeliverySettings): string[] {
-  return ['Scheduled', ...settings.vendorStatuses, 'Loading', 'Ready to Ship', 'Delivered'];
+  return ['Not started', 'Fabrication', ...settings.vendorStatuses, 'Loading', 'Ready to Ship', 'Delivered'];
 }
 
 export function normalizeStatus(value: unknown): string {
   const raw = String(value ?? '').trim();
-  if (raw === 'scheduled' || raw === 'Not started' || raw === 'Fabrication') return raw === 'scheduled' ? 'Ready to Ship' : 'Scheduled';
+  if (raw === 'scheduled') return 'Ready to Ship';
+  if (raw === 'Scheduled') return 'Not started';
   if (raw === 'loaded') return 'Loading';
   if (raw === 'in_transit') return 'Ready to Ship';
   if (raw === 'delivered') return 'Delivered';
-  return raw || 'Scheduled';
+  return raw || 'Not started';
 }
 
 export function isCoreStatus(status: string): boolean {
@@ -81,13 +82,15 @@ export function boardColumn(status: string, settings: DeliverySettings): string 
   if (status === 'Delivered') return 'delivered';
   if (status === 'Ready to Ship') return 'ready';
   if (status === 'Loading') return 'loading';
-  if (status === 'Scheduled') return 'scheduled';
+  if (status === 'Not started' || status === 'Scheduled') return 'not_started';
+  if (status === 'Fabrication') return 'fabrication';
   if (isVendorStatus(status, settings)) return 'vendor';
-  return 'scheduled';
+  return 'not_started';
 }
 
 export function nextDeliveryStatus(status: string, settings: DeliverySettings): string | null {
-  if (status === 'Scheduled') return 'Loading';
+  if (status === 'Not started' || status === 'Scheduled') return 'Fabrication';
+  if (status === 'Fabrication') return 'Loading';
   if (isVendorStatus(status, settings)) {
     const index = settings.vendorStatuses.indexOf(status);
     if (index >= 0 && index < settings.vendorStatuses.length - 1) return settings.vendorStatuses[index + 1];
