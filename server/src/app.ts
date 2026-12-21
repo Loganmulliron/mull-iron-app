@@ -203,7 +203,7 @@ function cleanText(value: unknown, label: string, max: number): string {
 }
 
 function mapCompany(row: Row): Company {
-  const features = JSON.parse(String(row.features_json ?? '{}')) as Company['features'];
+  const features = JSON.parse(String(row.features_json ?? '{}')) as Company['features'] & { assistantEnabled?: boolean; assistantInstructions?: string };
   return {
     id: String(row.id),
     displayName: String(row.display_name),
@@ -216,6 +216,8 @@ function mapCompany(row: Row): Company {
     timezone: String(row.timezone),
     address: String(row.address ?? ''),
     assistantName: String(row.assistant_name),
+    assistantEnabled: features.assistantEnabled !== false,
+    assistantInstructions: String(features.assistantInstructions ?? ''),
     emailFromName: String(row.email_from_name),
     emailReplyTo: String(row.email_reply_to),
     tagline: String(row.tagline ?? ''),
@@ -430,6 +432,8 @@ export function buildApp(rawDb: Database) {
       workmax: req.body?.features?.workmax !== false,
       shop: req.body?.features?.shop !== false,
       schedule: req.body?.features?.schedule !== false,
+      assistantEnabled: req.body?.assistantEnabled !== false,
+      assistantInstructions: String(req.body?.assistantInstructions ?? '').slice(0, 500),
     };
     await assertStepUp(req, user);
     const security = readSecuritySettings(req.body?.security);

@@ -142,7 +142,7 @@ export default function HomeScreen() {
   if (desktop && isOfficeView(view)) return <OfficeHome />;
 
   const groups = tilesFor(view);
-  const ask = canUseAssistant(view) ? (
+  const ask = canUseAssistant(view) && company?.assistantEnabled !== false ? (
     <Pressable
       testID="ask-bar"
       onPress={() => router.push('/assistant')}

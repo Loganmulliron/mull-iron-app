@@ -25,6 +25,9 @@ export type Company = {
   timezone: string;
   address: string;
   assistantName: string;
+  /** When false, Ask is hidden and the assistant endpoints refuse questions. */
+  assistantEnabled?: boolean;
+  assistantInstructions?: string;
   emailFromName: string;
   emailReplyTo: string;
   tagline: string;

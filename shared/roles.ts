@@ -48,7 +48,7 @@ export function defaultView(user: Pick<User, 'role' | 'safetyCoordinator' | 'fie
 }
 
 export function canUseAssistant(view: ViewRole): boolean {
-  return view === 'admin' || view === 'fieldSuperintendent' || view === 'projectManager' || view === 'safetyCoordinator';
+  return view === 'admin' || view === 'fieldSuperintendent' || view === 'projectManager' || view === 'safetyCoordinator' || view === 'foreman' || view === 'shop' || view === 'worker';
 }
 
 export function canSeeJobHours(view: ViewRole): boolean {
