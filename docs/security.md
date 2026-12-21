@@ -1,5 +1,44 @@
 # Security
 
+## Two-stage device pairing
+
+The first time a device opens FieldOps, it asks for an email and password, or Sign in with Microsoft for an office account. It does not show a company list, and a short company code alone does not open a company's people. A successful sign-in links the device to that user's company and stores the company branding.
+
+After the device is linked, the next open shows that company's PIN screen for the person who linked it. Field, shop, and foreman use that PIN every day. On a phone, Face ID or fingerprint can unlock when the device supports it. The web demo falls back to the PIN. Switch company / Unlink device clears the link.
+
+Admin, Devices, Sign out everywhere revokes that person's sessions and unlinks their paired devices. The next check on the phone returns to the first sign-in screen.
+
+The browser demo keeps the pairing in this browser. Demo credentials are listed on the first sign-in screen only when the demo build is on.
+
+## Microsoft 365 for office roles
+
+Company settings has a Microsoft 365 / Entra ID section: enable, tenant ID, client ID, allowed email domains, and Require Microsoft 365 for office roles. Field, shop, and foreman keep the PIN.
+
+IT registration, about five minutes:
+
+1. In Microsoft Entra admin center, open App registrations and create an app for this company.
+2. Add a Web redirect URI of `https://YOUR-API-HOST/api/auth/microsoft/callback`. For a local API that is `http://localhost:4000/api/auth/microsoft/callback`.
+3. Under Token configuration, the ID token needs the email claim. API permissions stay at the default `openid`, `profile`, and `email`.
+4. Copy the Directory (tenant) ID and the Application (client) ID into Company settings. Add the email domain if only company addresses should sign in.
+5. Set `APP_ORIGIN` on the API to the site people open, so the callback can return there.
+
+The API starts the sign-in with PKCE, checks the ID token against that tenant's signing keys, and matches an existing user in the same company. It does not create an account. A token for another tenant, app, or domain is rejected.
+
+The GitHub Pages demo uses a Microsoft simulator for Avery Chen, Jordan Reyes, Morgan Blake, and Riley Brooks. It is off when demo mode is off.
+
+## Production mode
+
+Demo shortcuts, seeded sample companies, and the Microsoft simulator stay off when `DEMO_MODE=false`, or when `NODE_ENV=production` unless `DEMO_MODE=true`.
+
+Before a production start, the API stops if any of these are missing or still the development default:
+
+- `DATABASE_URL`
+- `JWT_SECRET` of at least 32 characters, not `mull-iron-dev-only-change-me`
+- `APP_ORIGIN`
+- `CORS_ORIGINS` for the browser origins that may call the API
+
+The GitHub Pages build sets `EXPO_PUBLIC_DEMO=1`, so the public demo keeps both sample companies.
+
 These controls run in the API. The browser demo uses the same rules in localStorage. A few pieces stay simulated there, and this page says which ones.
 
 ## Lockouts

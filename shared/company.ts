@@ -1,5 +1,6 @@
 import { PRODUCT_NAME } from './product';
 import { DEFAULT_SECURITY, type SecuritySettings } from './security';
+import type { MicrosoftConfig } from './entra';
 
 export const CO_MULL = 'co-mull';
 export const CO_DEMO = 'co-demo';
@@ -30,6 +31,7 @@ export type Company = {
   latitude?: number;
   longitude?: number;
   security?: SecuritySettings;
+  microsoft?: MicrosoftConfig;
 };
 
 export type Brand = { name: string; color: string };

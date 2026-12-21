@@ -32,7 +32,18 @@ CREATE TABLE IF NOT EXISTS companies (
   email_reply_to TEXT NOT NULL,
   tagline TEXT NOT NULL DEFAULT '',
   features_json TEXT NOT NULL DEFAULT '{}',
-  security_json TEXT NOT NULL DEFAULT '{}'
+  security_json TEXT NOT NULL DEFAULT '{}',
+  microsoft_json TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS device_pairings (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  token_hash TEXT NOT NULL,
+  device TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  revoked_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS users (
@@ -455,6 +466,7 @@ export async function migrate(db: Database): Promise<void> {
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS history_json TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS ship_time TEXT NOT NULL DEFAULT '';
     ALTER TABLE companies ADD COLUMN IF NOT EXISTS security_json TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE companies ADD COLUMN IF NOT EXISTS microsoft_json TEXT NOT NULL DEFAULT '{}';
   `);
   const tenantTables = [
     'users', 'job_sites', 'contacts', 'timesheet_weeks', 'timesheet_lines', 'site_plans', 'nonconformances',

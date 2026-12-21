@@ -237,6 +237,8 @@ async function ensureDemoTenant(db: Database): Promise<void> {
 }
 
 export async function seed(db: Database): Promise<boolean> {
+  const { demoModeEnabled } = await import('../../shared/entra');
+  if (!demoModeEnabled()) return false;
   await ensureCompanies(db);
   await ensurePlans(db);
   await ensureField(db);

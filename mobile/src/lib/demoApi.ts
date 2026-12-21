@@ -112,6 +112,7 @@ type DemoDb = {
   jhas: import('../../../shared/fieldOps').Jha[];
   shipments: import('../../../shared/fieldOps').Shipment[];
   shopReceipts?: import('../../../shared/shop').ShopReceipt[];
+  pairings?: { token: string; userId: string; revoked: boolean }[];
   extraPeople?: import('./fieldDemo').ExtraPerson[];
   lockouts?: Record<string, LockState>;
   audit?: AuditEvent[];
@@ -129,6 +130,7 @@ type DemoOptions = {
   method?: string;
   body?: unknown;
   token?: string | null;
+  pairingToken?: string | null;
 };
 
 class DemoHttp extends Error {
@@ -1004,7 +1006,45 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     const now = Date.now();
     db.sessions!.unshift({ id: sessionId, userId: user.id, device: deviceName('demo'), ip: 'local', createdAt: now, lastSeen: now, lastAuth: now, revoked: false });
     pushAudit(db, { companyId, actorId: user.id, actorName: user.name, role: user.role, action: 'auth.login', target: user.id, ip: 'local', device: 'Web', userAgent: '', outcome: 'ok', jobNumber: '', detail: 'Password sign-in' });
-    return json(200, { token: `demo.${user.id}.${sessionId}`, refreshToken: `refresh.${sessionId}`, user: publicUser(user) });
+    const company = companyById(user.companyId ?? CO_MULL);
+    const pairingToken = `pair.${user.id}.${sessionId}`;
+    db.pairings = [...(db.pairings ?? []).filter((item) => item.token !== pairingToken), { token: pairingToken, userId: user.id, revoked: false }];
+    pushAudit(db, { companyId, actorId: user.id, actorName: user.name, role: user.role, action: 'device.pair', target: user.id, ip: 'local', device: 'Web', userAgent: '', outcome: 'ok', jobNumber: '', detail: 'Device linked' });
+    return json(200, { token: `demo.${user.id}.${sessionId}`, refreshToken: `refresh.${sessionId}`, user: publicUser(user), pairingToken, company });
+  }
+
+  if (method === 'GET' && path === '/api/auth/pairing') {
+    const token = url.searchParams.get('token') ?? '';
+    const pairing = (db.pairings ?? []).find((item) => item.token === token && !item.revoked);
+    if (!pairing) throw new DemoHttp(401, 'This device is not linked.');
+    const user = findTenantUser(pairing.userId);
+    const company = companyById(user?.companyId ?? db.companyId ?? CO_MULL);
+    if (!user || !company) throw new DemoHttp(401, 'This device is not linked.');
+    return json(200, { company, userId: user.id, name: user.name });
+  }
+
+  if (method === 'POST' && path === '/api/auth/unlink') {
+    const token = String(body.pairingToken ?? '');
+    const pairing = (db.pairings ?? []).find((item) => item.token === token);
+    if (pairing) pairing.revoked = true;
+    pushAudit(db, { actorId: pairing?.userId ?? '', actorName: '', role: '', action: 'device.unlink', target: pairing?.userId ?? '', ip: 'local', device: 'Web', userAgent: '', outcome: 'ok', jobNumber: '', detail: 'Device unlinked' });
+    return json(200, { ok: true });
+  }
+
+  if (method === 'POST' && path === '/api/auth/microsoft/demo') {
+    const email = String(body.email ?? '').trim().toLowerCase();
+    const user = findTenantUserByEmail(email);
+    if (!user) throw new DemoHttp(401, GENERIC_AUTH_ERROR);
+    const person = publicUser(user);
+    const office = person.role === 'admin' || person.role === 'pm' || person.projectManager || person.fieldSuperintendent || person.safetyCoordinator;
+    if (!office) throw new DemoHttp(403, 'Microsoft sign-in is for office roles.');
+    const sessionId = `s-${(db.sessions?.length ?? 0) + 1}`;
+    const now = Date.now();
+    db.sessions!.unshift({ id: sessionId, userId: user.id, device: 'Web', ip: 'local', createdAt: now, lastSeen: now, lastAuth: now, revoked: false });
+    const pairingToken = `pair.${user.id}.${sessionId}`;
+    db.pairings = [...(db.pairings ?? []), { token: pairingToken, userId: user.id, revoked: false }];
+    pushAudit(db, { actorId: user.id, actorName: user.name, role: user.role, action: 'auth.microsoft', target: user.id, ip: 'local', device: 'Web', userAgent: '', outcome: 'ok', jobNumber: '', detail: 'Demo Microsoft sign-in' });
+    return json(200, { token: `demo.${user.id}.${sessionId}`, user: person, pairingToken, company: companyById(user.companyId ?? CO_MULL) });
   }
 
   if (method === 'GET' && path === '/api/me') {
@@ -1048,7 +1088,8 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     if (activeView(user) !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
     const id = decodeURIComponent(revokeAll[1]);
     for (const session of db.sessions ?? []) if (session.userId === id) session.revoked = true;
-    pushAudit(db, { actorId: user.id, actorName: user.name, role: user.role, action: 'session.revoke', target: id, ip: 'local', device: 'Web', userAgent: '', outcome: 'ok', jobNumber: '', detail: 'Admin signed out every session' });
+    for (const pairing of db.pairings ?? []) if (pairing.userId === id) pairing.revoked = true;
+    pushAudit(db, { actorId: user.id, actorName: user.name, role: user.role, action: 'session.revoke', target: id, ip: 'local', device: 'Web', userAgent: '', outcome: 'ok', jobNumber: '', detail: 'Admin signed out every session and unlinked devices' });
     return json(200, { ok: true });
   }
   if (method === 'POST' && path === '/api/me/sessions/revoke-all') {
@@ -1336,6 +1377,8 @@ export function handleDemo(path: string, options: DemoOptions = {}): DemoResult 
     companyId = findTenantUser(demoParts(options.token).id)?.companyId ?? CO_MULL;
   } else if (body.code) {
     companyId = companyByCode(String(body.code))?.id ?? CO_MULL;
+  } else if (body.email) {
+    companyId = findTenantUserByEmail(String(body.email).trim().toLowerCase())?.companyId ?? CO_MULL;
   }
   const db = load(companyId);
   hydrateFlags(db);

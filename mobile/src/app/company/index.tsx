@@ -82,6 +82,19 @@ export default function CompanyScreen() {
         <TextField label="Remembered device, max days" value={String(draft.security?.absoluteDays ?? DEFAULT_SECURITY.absoluteDays)} onChangeText={(value) => patch({ security: { ...(draft.security ?? DEFAULT_SECURITY), absoluteDays: Number(value) || DEFAULT_SECURITY.absoluteDays } })} />
         <TextField label="PIN again after minutes" value={String(draft.security?.stepUpMinutes ?? DEFAULT_SECURITY.stepUpMinutes)} onChangeText={(value) => patch({ security: { ...(draft.security ?? DEFAULT_SECURITY), stepUpMinutes: Number(value) || DEFAULT_SECURITY.stepUpMinutes } })} />
       </View>
+      <View testID="company-microsoft" style={{ gap: 8 }}>
+        <Text style={{ fontWeight: '800' }}>Microsoft 365 / Entra ID</Text>
+        <Pressable testID="microsoft-enabled" onPress={() => patch({ microsoft: { ...(draft.microsoft ?? { enabled: false, tenantId: '', clientId: '', domains: [], requireOffice: false }), enabled: !(draft.microsoft?.enabled) } })}>
+          <Text style={{ fontWeight: '700' }}>{draft.microsoft?.enabled ? 'On' : 'Off'} · Microsoft sign-in</Text>
+        </Pressable>
+        <TextField label="Tenant ID" value={draft.microsoft?.tenantId ?? ''} onChangeText={(tenantId) => patch({ microsoft: { enabled: draft.microsoft?.enabled === true, tenantId, clientId: draft.microsoft?.clientId ?? '', domains: draft.microsoft?.domains ?? [], requireOffice: draft.microsoft?.requireOffice === true } })} />
+        <TextField label="Client ID" value={draft.microsoft?.clientId ?? ''} onChangeText={(clientId) => patch({ microsoft: { enabled: draft.microsoft?.enabled === true, tenantId: draft.microsoft?.tenantId ?? '', clientId, domains: draft.microsoft?.domains ?? [], requireOffice: draft.microsoft?.requireOffice === true } })} />
+        <TextField label="Allowed email domains" value={(draft.microsoft?.domains ?? []).join(', ')} onChangeText={(domains) => patch({ microsoft: { enabled: draft.microsoft?.enabled === true, tenantId: draft.microsoft?.tenantId ?? '', clientId: draft.microsoft?.clientId ?? '', domains: domains.split(',').map((item) => item.trim()).filter(Boolean), requireOffice: draft.microsoft?.requireOffice === true } })} />
+        <Pressable testID="microsoft-require-office" onPress={() => patch({ microsoft: { enabled: draft.microsoft?.enabled === true, tenantId: draft.microsoft?.tenantId ?? '', clientId: draft.microsoft?.clientId ?? '', domains: draft.microsoft?.domains ?? [], requireOffice: !(draft.microsoft?.requireOffice) } })}>
+          <Text style={{ fontWeight: '700' }}>{draft.microsoft?.requireOffice ? 'On' : 'Off'} · Require Microsoft 365 for office roles</Text>
+        </Pressable>
+        <Text style={{ color: theme.muted }}>Field, shop, and foreman keep the easy PIN. Office roles are admin, PM, superintendent, and safety.</Text>
+      </View>
       <Text style={{ fontWeight: '800' }}>Features</Text>
       {(['weather', 'workmax', 'shop'] as const).map((key) => (
         <Pressable key={key} onPress={() => patch({ features: { ...draft.features, [key]: !draft.features[key] } })}>

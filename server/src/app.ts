@@ -1,6 +1,7 @@
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createPublicKey, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
+import jwt from 'jsonwebtoken';
 import { EMERGENCY_FIELDS } from '../../content/injuryGuide';
 import type { Contact, JobSite } from '../../content/types';
 import type { ExportRow, HoursLine, TimesheetLine, TimesheetWeek, User, WeekStatus } from '../../shared/types';
@@ -43,6 +44,8 @@ import {
   writeAudit,
 } from './security';
 import { filterAudit, needsStepUp, readSecuritySettings, type AuditEvent } from '../../shared/security';
+import { assertMicrosoftClaims, demoModeEnabled, isOfficeAccount, microsoftConfigReady, productionProblems, readMicrosoftConfig } from '../../shared/entra';
+import { bindPairing, issuePairing, readPairing, revokePairing, revokeUserPairings } from './pairing';
 import { companyStore, wrapCompany } from './companyScope';
 import { CO_MULL, type Company } from '../../shared/company';
 import type { Database, Row } from './db';
@@ -218,11 +221,15 @@ function mapCompany(row: Row): Company {
       shop: features.shop !== false,
     },
     security: readSecuritySettings(JSON.parse(String(row.security_json || '{}'))),
+    microsoft: readMicrosoftConfig(JSON.parse(String(row.microsoft_json || '{}'))),
   };
 }
 
+const microsoftPending = new Map<string, { verifier: string; nonce: string; companyHint: string; exp: number }>();
+
 export function buildApp(rawDb: Database) {
   bindSecurity(rawDb);
+  bindPairing(rawDb);
   const db = wrapCompany(rawDb);
   const app = express();
   const origins = (process.env.CORS_ORIGINS ?? '').split(',').map((item) => item.trim()).filter(Boolean);
@@ -405,9 +412,10 @@ export function buildApp(rawDb: Database) {
     };
     await assertStepUp(req, user);
     const security = readSecuritySettings(req.body?.security);
+    const microsoft = readMicrosoftConfig(req.body?.microsoft);
     await db.query(
-      `UPDATE companies SET display_name=$1, short_name=$2, logo_full=$3, logo_mark=$4, primary_color=$5, accent_color=$6, timezone=$7, address=$8, assistant_name=$9, email_from_name=$10, email_reply_to=$11, tagline=$12, features_json=$13, security_json=$14 WHERE id=$15`,
-      [displayName, shortName, logoFull, logoMark, primaryColor, accentColor, timezone, address, assistantName, emailFromName, emailReplyTo, tagline, JSON.stringify(features), JSON.stringify(security), user.companyId],
+      `UPDATE companies SET display_name=$1, short_name=$2, logo_full=$3, logo_mark=$4, primary_color=$5, accent_color=$6, timezone=$7, address=$8, assistant_name=$9, email_from_name=$10, email_reply_to=$11, tagline=$12, features_json=$13, security_json=$14, microsoft_json=$15 WHERE id=$16`,
+      [displayName, shortName, logoFull, logoMark, primaryColor, accentColor, timezone, address, assistantName, emailFromName, emailReplyTo, tagline, JSON.stringify(features), JSON.stringify(security), JSON.stringify(microsoft), user.companyId],
     );
     const saved = await db.query(`SELECT * FROM companies WHERE id = $1`, [user.companyId]);
     await writeAudit({ companyId: user.companyId ?? CO_MULL, actorId: user.id, actorName: user.name, role: user.role, action: 'company.settings', target: user.companyId ?? '', ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'Company settings saved' });
@@ -515,11 +523,17 @@ export function buildApp(rawDb: Database) {
       throw new HttpError(401, failed.locked ? failed.message : GENERIC_AUTH_ERROR);
     }
     const user = mapUser(row!);
+    const pairingTokenIn = String(req.body?.pairingToken ?? '');
+    if (pairingTokenIn) {
+      const pairing = await readPairing(pairingTokenIn);
+      if (!pairing || pairing.userId !== user.id) throw new HttpError(401, 'This device is not linked.');
+    }
     if (!holds(user, view)) throw new HttpError(403, 'That person does not hold this role.');
     await unlockAccount(companyId, key);
     const session = await issueSession(req, user);
     await writeAudit({ companyId, actorId: user.id, actorName: user.name, role: user.role, action: 'auth.login', target: user.id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'PIN sign-in' });
-    res.json({ token: session.token, refreshToken: session.refreshToken, user, view });
+    const pairingToken = pairingTokenIn || (await issuePairing(companyId, user.id, deviceName(String(req.headers['user-agent'] ?? ''))));
+    res.json({ token: session.token, refreshToken: session.refreshToken, user, view, pairingToken });
   });
 
   app.post('/api/me/pin', async (req, res) => {
@@ -567,10 +581,123 @@ export function buildApp(rawDb: Database) {
       throw new HttpError(401, failed.locked ? failed.message : GENERIC_AUTH_ERROR);
     }
     const user = mapUser(row!);
+    const companyRows = await rawDb.query('SELECT * FROM companies WHERE id = $1', [companyId]);
+    const microsoft = readMicrosoftConfig(JSON.parse(String(companyRows[0]?.microsoft_json || '{}')));
+    if (microsoft.requireOffice && isOfficeAccount(user)) {
+      throw new HttpError(403, 'Use Sign in with Microsoft for this office account.');
+    }
     await unlockAccount(companyId, email);
     const session = await issueSession(req, user);
+    const pairingToken = await issuePairing(companyId, user.id, deviceName(String(req.headers['user-agent'] ?? '')));
     await writeAudit({ companyId, actorId: user.id, actorName: user.name, role: user.role, action: 'auth.login', target: user.id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'Password sign-in' });
-    res.json({ token: session.token, refreshToken: session.refreshToken, user });
+    await writeAudit({ companyId, actorId: user.id, actorName: user.name, role: user.role, action: 'device.pair', target: user.id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'Device linked' });
+    res.json({ token: session.token, refreshToken: session.refreshToken, user, pairingToken, company: companyRows[0] ? mapCompany(companyRows[0]) : null });
+  });
+
+  app.get('/api/auth/pairing', async (req, res) => {
+    const token = String(req.headers['x-pairing-token'] ?? '');
+    const pairing = await readPairing(token);
+    if (!pairing) throw new HttpError(401, 'This device is not linked.');
+    const rows = await rawDb.query('SELECT * FROM companies WHERE id = $1', [pairing.companyId]);
+    const users = await rawDb.query('SELECT id, name FROM users WHERE id = $1 AND active = TRUE', [pairing.userId]);
+    if (!rows[0] || !users[0]) throw new HttpError(401, 'This device is not linked.');
+    res.json({ company: mapCompany(rows[0]), userId: pairing.userId, name: String(users[0].name) });
+  });
+
+  app.post('/api/auth/unlink', async (req, res) => {
+    const token = String(req.headers['x-pairing-token'] ?? req.body?.pairingToken ?? '');
+    const pairing = await readPairing(token);
+    await revokePairing(token);
+    if (pairing) {
+      await writeAudit({ companyId: pairing.companyId, actorId: pairing.userId, actorName: '', role: '', action: 'device.unlink', target: pairing.userId, ip: clientIp(req), device: '', userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'Device unlinked' });
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/auth/microsoft/start', async (req, res) => {
+    const email = String(req.body?.email ?? '').trim().toLowerCase();
+    const rows = email ? await rawDb.query('SELECT company_id FROM users WHERE lower(email) = $1 AND active = TRUE', [email]) : [];
+    const companyId = rows[0] ? String(rows[0].company_id) : '';
+    const company = companyId ? await rawDb.query('SELECT microsoft_json FROM companies WHERE id = $1', [companyId]) : [];
+    const config = readMicrosoftConfig(JSON.parse(String(company[0]?.microsoft_json || '{}')));
+    if (!microsoftConfigReady(config)) throw new HttpError(400, 'Microsoft sign-in is not set up for this account.');
+    const state = randomBytes(16).toString('hex');
+    const nonce = randomBytes(16).toString('hex');
+    const verifier = randomBytes(32).toString('base64url');
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    microsoftPending.set(state, { verifier, nonce, companyHint: companyId, exp: Date.now() + 10 * 60 * 1000 });
+    const redirect = `${process.env.APP_ORIGIN || 'http://localhost:4000'}/api/auth/microsoft/callback`;
+    const url = new URL(`https://login.microsoftonline.com/${config.tenantId}/oauth2/v2.0/authorize`);
+    url.searchParams.set('client_id', config.clientId);
+    url.searchParams.set('response_type', 'code');
+    url.searchParams.set('redirect_uri', redirect);
+    url.searchParams.set('response_mode', 'query');
+    url.searchParams.set('scope', 'openid profile email');
+    url.searchParams.set('state', state);
+    url.searchParams.set('nonce', nonce);
+    url.searchParams.set('code_challenge', challenge);
+    url.searchParams.set('code_challenge_method', 'S256');
+    res.json({ url: url.toString() });
+  });
+
+  app.get('/api/auth/microsoft/callback', async (req, res) => {
+    const state = queryValue(req.query.state);
+    const code = queryValue(req.query.code);
+    const pending = microsoftPending.get(state);
+    microsoftPending.delete(state);
+    if (!pending || pending.exp < Date.now() || !code) throw new HttpError(401, 'Microsoft sign-in did not finish.');
+    const company = await rawDb.query('SELECT * FROM companies WHERE id = $1', [pending.companyHint]);
+    const config = readMicrosoftConfig(JSON.parse(String(company[0]?.microsoft_json || '{}')));
+    const redirect = `${process.env.APP_ORIGIN || 'http://localhost:4000'}/api/auth/microsoft/callback`;
+    const tokenResponse = await fetch(`https://login.microsoftonline.com/${config.tenantId}/oauth2/v2.0/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: config.clientId,
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: redirect,
+        code_verifier: pending.verifier,
+      }),
+    });
+    if (!tokenResponse.ok) throw new HttpError(401, 'Microsoft sign-in did not finish.');
+    const tokens = (await tokenResponse.json()) as { id_token?: string };
+    const idToken = String(tokens.id_token ?? '');
+    const [head] = idToken.split('.');
+    const header = JSON.parse(Buffer.from(head, 'base64url').toString()) as { kid?: string };
+    const jwksResponse = await fetch(`https://login.microsoftonline.com/${config.tenantId}/discovery/v2.0/keys`);
+    const jwks = (await jwksResponse.json()) as { keys: JsonWebKey[] };
+    const jwk = jwks.keys.find((key) => (key as { kid?: string }).kid === header.kid);
+    if (!jwk) throw new HttpError(401, 'Microsoft sign-in could not be verified.');
+    const key = createPublicKey({ key: jwk, format: 'jwk' });
+    const claims = jwt.verify(idToken, key, { algorithms: ['RS256'] }) as Record<string, unknown>;
+    const email = assertMicrosoftClaims(claims, { tenantId: config.tenantId, clientId: config.clientId, nonce: pending.nonce, domains: config.domains });
+    const users = await rawDb.query('SELECT * FROM users WHERE lower(email) = $1 AND company_id = $2 AND active = TRUE', [email, pending.companyHint]);
+    if (!users[0]) throw new HttpError(403, 'No account in this company matches that Microsoft sign-in.');
+    const user = mapUser(users[0]);
+    const session = await issueSession(req, user);
+    const pairingToken = await issuePairing(user.companyId ?? pending.companyHint, user.id, deviceName(String(req.headers['user-agent'] ?? '')));
+    await writeAudit({ companyId: user.companyId ?? pending.companyHint, actorId: user.id, actorName: user.name, role: user.role, action: 'auth.microsoft', target: user.id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'Microsoft sign-in' });
+    const origin = process.env.APP_ORIGIN || '';
+    if (origin) {
+      res.redirect(`${origin}/?microsoft=1`);
+      return;
+    }
+    res.json({ token: session.token, refreshToken: session.refreshToken, user, pairingToken, company: mapCompany(company[0]) });
+  });
+
+  app.post('/api/auth/microsoft/demo', async (req, res) => {
+    if (!demoModeEnabled()) throw new HttpError(404, 'Not found.');
+    const email = String(req.body?.email ?? '').trim().toLowerCase();
+    const users = await rawDb.query('SELECT * FROM users WHERE lower(email) = $1 AND active = TRUE', [email]);
+    if (!users[0]) throw new HttpError(401, GENERIC_AUTH_ERROR);
+    const user = mapUser(users[0]);
+    if (!isOfficeAccount(user)) throw new HttpError(403, 'Microsoft sign-in is for office roles.');
+    const company = await rawDb.query('SELECT * FROM companies WHERE id = $1', [user.companyId]);
+    const session = await issueSession(req, user);
+    const pairingToken = await issuePairing(user.companyId ?? CO_MULL, user.id, deviceName(String(req.headers['user-agent'] ?? '')));
+    await writeAudit({ companyId: user.companyId ?? CO_MULL, actorId: user.id, actorName: user.name, role: user.role, action: 'auth.microsoft', target: user.id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'Demo Microsoft sign-in' });
+    res.json({ token: session.token, refreshToken: session.refreshToken, user, pairingToken, company: company[0] ? mapCompany(company[0]) : null });
   });
 
   app.post('/api/auth/refresh', async (req, res) => {
@@ -662,7 +789,8 @@ export function buildApp(rawDb: Database) {
     if (viewFrom(req, user) !== 'admin') throw new HttpError(403, 'You do not have access to that.');
     const id = param(req.params.id);
     const count = await revokeUserSessions(user.companyId ?? CO_MULL, id);
-    await writeAudit({ companyId: user.companyId ?? CO_MULL, actorId: user.id, actorName: user.name, role: user.role, action: 'session.revoke', target: id, ip: clientIp(req), device: '', userAgent: '', outcome: 'ok', jobNumber: '', detail: 'Admin signed out every session' });
+    await revokeUserPairings(user.companyId ?? CO_MULL, id);
+    await writeAudit({ companyId: user.companyId ?? CO_MULL, actorId: user.id, actorName: user.name, role: user.role, action: 'session.revoke', target: id, ip: clientIp(req), device: '', userAgent: '', outcome: 'ok', jobNumber: '', detail: 'Admin signed out every session and unlinked devices' });
     res.json({ ok: true, count });
   });
 
@@ -1185,9 +1313,11 @@ function readContact(body: Record<string, unknown> | undefined) {
 }
 
 export async function start(port = Number(process.env.PORT ?? 4000)) {
+  const problems = productionProblems();
+  if (problems.length) throw new Error(`Production mode is missing required settings: ${problems.join(' ')}`);
   const db = await getDb();
   await migrate(db);
-  const seeded = await seed(db);
+  const seeded = demoModeEnabled() ? await seed(db) : false;
   if (seeded && process.env.NODE_ENV !== 'production') {
     const { DEMO_LOGINS, DEMO_PASSWORD } = await import('../../content/publicSeed');
     console.log(`Seeded demo data. Password for every sample account: ${DEMO_PASSWORD}`);

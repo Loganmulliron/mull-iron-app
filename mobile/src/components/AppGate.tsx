@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BrandMark, Button, ErrorText, Icon, TextField } from '@/components/ui';
-import { useAccess, DEMO_ACCESS_CODE } from '@/lib/access';
+import { useAccess } from '@/lib/access';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { biometricsAvailable, promptBiometrics } from '@/lib/biometrics';
@@ -57,7 +57,8 @@ export function AppGate({ children }: { children: React.ReactNode }) {
   if (!ready || !authReady || !pinReady) {
     return <View style={{ flex: 1, backgroundColor: theme.blue }} />;
   }
-  if (!companyOk) return <AccessCodeScreen />;
+  if (!companyOk) return <PairScreen />;
+  if (!user) return <EasyPinScreen />;
   if (user && !pinSet) {
     return (
       <PinSetupScreen
@@ -111,9 +112,11 @@ function Screen({ title, subtitle, children, mark = true }: { title: string; sub
   );
 }
 
-function AccessCodeScreen() {
-  const { unlockCompany } = useAccess();
-  const [code, setCode] = useState('');
+function PairScreen() {
+  const { signIn, signInWithMicrosoft } = useAuth();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [microsoft, setMicrosoft] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -121,22 +124,85 @@ function AccessCodeScreen() {
     setBusy(true);
     setError('');
     try {
-      await unlockCompany(code);
+      await signIn(email.trim(), password);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'That access code is not right.');
+      setError(err instanceof Error ? err.message : 'Those credentials were not recognized.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function microsoftSignIn(nextEmail: string) {
+    setBusy(true);
+    setError('');
+    try {
+      await signInWithMicrosoft(nextEmail);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Microsoft sign-in did not finish.');
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Screen title={PRODUCT_NAME} subtitle="Enter your company code." mark={false}>
-      <TextField testID="access-code" label="Access code" value={code} onChangeText={setCode} secureTextEntry />
+    <Screen title={PRODUCT_NAME} subtitle="Sign in to link this device to your company." mark={false}>
+      <TextField testID="pair-email" label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" />
+      <TextField testID="pair-password" label="Password" value={password} onChangeText={setPassword} secureTextEntry />
       <ErrorText text={error} />
-      <Button testID="access-continue" label={busy ? 'Checking…' : 'Continue'} disabled={busy} onPress={() => void submit()} />
-      {isDemoMode() ? (
-        <Text style={{ color: theme.muted, fontSize: font.label }}>Example code {DEMO_ACCESS_CODE}. Demo Steel Co. is 2020.</Text>
+      <Button testID="pair-submit" label={busy ? 'Signing in…' : 'Sign in'} disabled={busy} onPress={() => void submit()} />
+      <Button testID="pair-microsoft" label="Sign in with Microsoft" tone="outline" onPress={() => setMicrosoft(true)} />
+      {microsoft && isDemoMode() ? (
+        <View testID="microsoft-demo" style={{ gap: 8 }}>
+          <Text style={{ color: theme.muted }}>Demo Microsoft 365. Pick an office account. This is not a live Entra sign-in.</Text>
+          {[
+            ['Avery Chen', 'avery.chen@example.com'],
+            ['Jordan Reyes', 'jordan.reyes@example.com'],
+            ['Morgan Blake', 'morgan.blake@example.com'],
+            ['Riley Brooks', 'riley.brooks@demo-steel.example'],
+          ].map(([name, account]) => (
+            <Button key={account} testID={`microsoft-${account}`} label={name} tone="outline" onPress={() => void microsoftSignIn(account)} />
+          ))}
+        </View>
       ) : null}
+      {microsoft && !isDemoMode() ? <Text style={{ color: theme.muted }}>Microsoft sign-in opens your company tenant. Office accounts use it when the company requires it.</Text> : null}
+      {isDemoMode() ? (
+        <Text testID="demo-pair-hint" style={{ color: theme.muted, fontSize: font.label }}>
+          Demo password demo1234. Mull Iron: avery.chen@example.com, dana.okonkwo@example.com, parker.singh@example.com. Demo Steel Co.: riley.brooks@demo-steel.example. PIN 1111 after the device is linked.
+        </Text>
+      ) : null}
+      <Button testID="lock-emergency" label="Emergency — Call 911" tone="red" onPress={() => void callNumber('911')} />
+    </Screen>
+  );
+}
+
+function EasyPinScreen() {
+  const { pairing, unlinkDevice } = useAccess();
+  const { signInWithPin } = useAuth();
+  const company = useCompany();
+  const [pin, setPin] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (pin.length < 4 || busy || !pairing) return;
+    setBusy(true);
+    void signInWithPin(pairing.userId, pin, (pairing.view || 'worker') as import('../../../shared/roles').ViewRole)
+      .catch((err) => {
+        setPin('');
+        setError(err instanceof Error ? err.message : 'That PIN is not right.');
+      })
+      .finally(() => setBusy(false));
+  }, [pin, busy, pairing, signInWithPin]);
+
+  return (
+    <Screen title={company?.shortName ?? PRODUCT_NAME} subtitle={`Enter the PIN for ${pairing?.name ?? 'this device'}.`}>
+      <View testID="linked-pin">
+        <PinPad value={pin} onChange={setPin} />
+      </View>
+      <ErrorText text={error} />
+      {isDemoMode() ? <Text style={{ color: theme.muted }}>Demo PIN 1111</Text> : null}
+      <Button testID="unlink-device" label="Switch company / Unlink device" tone="outline" onPress={() => void unlinkDevice()} />
+      <Button testID="lock-emergency" label="Emergency — Call 911" tone="red" onPress={() => void callNumber('911')} />
     </Screen>
   );
 }
@@ -254,7 +320,7 @@ function LockScreen({
   onForgot: () => Promise<void>;
   onTooMany: () => Promise<void>;
 }) {
-  const { wipeCachedData } = useAccess();
+  const { wipeCachedData, unlinkDevice } = useAccess();
   const [pin, setPin] = useState('');
   const [tries, setTries] = useState(0);
   const [error, setError] = useState('');
@@ -301,6 +367,7 @@ function LockScreen({
       <ErrorText text={error} />
       {bioOn ? <Button label="Use Face ID / fingerprint" tone="outline" onPress={() => void promptBiometrics().then((ok) => ok && onUnlock())} /> : null}
       <Button label="Forgot PIN" tone="outline" onPress={() => void onForgot()} />
+      <Button testID="unlink-device" label="Switch company / Unlink device" tone="outline" onPress={() => void unlinkDevice()} />
       <Button testID="lock-emergency" label="Emergency — Call 911" tone="red" onPress={onEmergency} />
     </Screen>
   );

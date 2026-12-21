@@ -13,6 +13,7 @@ type AuthValue = {
   view: ViewRole | null;
   fresh: boolean;
   signIn: (email: string, password: string) => Promise<void>;
+  signInWithMicrosoft: (email: string) => Promise<void>;
   signInWithPin: (userId: string, pin: string, view: ViewRole) => Promise<void>;
   setView: (view: ViewRole) => void;
   lockAgain: () => void;
@@ -22,7 +23,7 @@ type AuthValue = {
 const AuthContext = createContext<AuthValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const { ready: accessReady, companyOk } = useAccess();
+  const { ready: accessReady, companyOk, rememberPairing, pairing } = useAccess();
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
@@ -82,11 +83,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [accessReady, companyOk]);
 
   async function signIn(email: string, password: string) {
-    const data = await api<{ token: string; user: User }>('/api/auth/login', {
+    const data = await api<{ token: string; user: User; pairingToken?: string; company?: import('../../../shared/company').Company | null }>('/api/auth/login', {
       method: 'POST',
       body: { email, password },
     });
     await saveAuth(data.token, data.user);
+    if (data.pairingToken && data.company) {
+      await rememberPairing({ token: data.pairingToken, userId: data.user.id, name: data.user.name, view: defaultView(data.user), company: data.company });
+    }
+    setToken(data.token);
+    setUser(data.user);
+    apply(data.user, defaultView(data.user));
+    setFresh(true);
+  }
+
+  async function signInWithMicrosoft(email: string) {
+    const data = await api<{ token: string; user: User; pairingToken?: string; company?: import('../../../shared/company').Company | null }>('/api/auth/microsoft/demo', {
+      method: 'POST',
+      body: { email },
+    });
+    await saveAuth(data.token, data.user);
+    if (data.pairingToken && data.company) {
+      await rememberPairing({ token: data.pairingToken, userId: data.user.id, name: data.user.name, view: defaultView(data.user), company: data.company });
+    }
     setToken(data.token);
     setUser(data.user);
     apply(data.user, defaultView(data.user));
@@ -94,9 +113,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   async function signInWithPin(userId: string, pin: string, nextView: ViewRole) {
-    const data = await api<{ token: string; user: User; view: ViewRole }>('/api/auth/pin', {
+    const data = await api<{ token: string; user: User; view: ViewRole; pairingToken?: string }>('/api/auth/pin', {
       method: 'POST',
-      body: { userId, pin, view: nextView },
+      body: { userId, pin, view: nextView, pairingToken: pairing?.token ?? '' },
     });
     await saveAuth(data.token, data.user);
     setToken(data.token);
@@ -130,7 +149,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ ready, user, token, view, fresh, signIn, signInWithPin, setView, lockAgain, signOut }}>
+    <AuthContext.Provider value={{ ready, user, token, view, fresh, signIn, signInWithMicrosoft, signInWithPin, setView, lockAgain, signOut }}>
       {children}
     </AuthContext.Provider>
   );
