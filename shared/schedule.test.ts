@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SEED_SCHEDULE } from '../content/scheduleSeed';
-import { addWorkDays, canEditSchedule, canSeeSchedule, canonicalCategory, categoryCode, categoryColor, DEFAULT_CATEGORIES, defaultHolidays, ganttHeader, isOverdue, readScheduleCategories, recalculateSchedule, scheduleSheetRows, tasksFromSheet, visibleScheduleJobs } from './schedule';
+import { activeScheduleRows, addWorkDays, canEditSchedule, canSeeSchedule, canonicalCategory, categoryCode, categoryColor, DEFAULT_CATEGORIES, defaultHolidays, deleteScheduleRows, ganttHeader, isOverdue, moveScheduleRow, readScheduleCategories, recalculateSchedule, scheduleSheetRows, setScheduleHidden, tasksFromSheet, visibleScheduleJobs } from './schedule';
 import { readXlsxTable, writeXlsxTable } from './xlsxTable';
 
 test('schedule math, rollups, overdue filter, roles, and workbook round trip', () => {
@@ -80,5 +80,21 @@ test('schedule math, rollups, overdue filter, roles, and workbook round trip', (
   assert.equal(ganttHeader('2026-12-14', '2027-01-10', 'month').bottom.map((item) => item.label).includes('Jan'), true);
   assert.equal(ganttHeader('2026-12-14', '2027-04-02', 'quarter').bottom.map((item) => item.label).includes('Q1'), true);
   assert.equal(DEFAULT_CATEGORIES.find((item) => item.code === 'P')?.label, 'Delivery');
+  const hiddenLine = setScheduleHidden(SEED_SCHEDULE, 'sch-260149-2', true, '2026-12-21T12:00:00.000Z');
+  assert.equal(hiddenLine.find((task) => task.id === 'sch-260149-2')?.hidden, true);
+  assert.equal(activeScheduleRows(hiddenLine).some((task) => task.id === 'sch-260149-2'), false);
+  const hiddenJob = setScheduleHidden(SEED_SCHEDULE, 'sch-260149', true, '2026-12-21T12:00:00.000Z');
+  assert.equal(activeScheduleRows(hiddenJob).some((task) => task.jobNumber === '260149'), false);
+  assert.equal(setScheduleHidden(hiddenJob, 'sch-260149', false).find((task) => task.id === 'sch-260149-1')?.hidden, false);
+  const removed = deleteScheduleRows(SEED_SCHEDULE, 'sch-260149-2');
+  assert.equal(removed.some((task) => task.id === 'sch-260149-2'), false);
+  assert.equal(removed.find((task) => task.id === 'sch-260149-3')?.wbs, '1.2');
+  const moved = moveScheduleRow(SEED_SCHEDULE, 'sch-260149-1', 'sch-260149-3');
+  assert.equal(moved.find((task) => task.id === 'sch-260149-1')?.wbs, '1.2');
+  assert.equal(moved.find((task) => task.id === 'sch-260149-3')?.wbs, '1.3');
+  assert.equal(recalculateSchedule(moved, holidays).ok, true);
+  const kept = recalculateSchedule([{ ...tasks[0], startDate: '2026-12-23', predecessors: '1.2' }, { ...tasks[1], predecessors: '' }], holidays, ['a']);
+  assert.equal(kept.ok, true);
+  if (kept.ok) assert.equal(kept.tasks.find((task) => task.id === 'a')?.startDate, '2026-12-23');
   assert.equal(SEED_SCHEDULE.some((task) => isOverdue(task, '2026-12-21')), true);
 });

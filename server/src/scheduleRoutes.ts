@@ -9,6 +9,11 @@ import {
   DEFAULT_CATEGORIES,
   holidaysFromSheet,
   readScheduleCategories,
+  activeScheduleRows,
+  deleteScheduleRows,
+  setScheduleHidden,
+  insertScheduleTask,
+  moveScheduleRow,
   recalculateSchedule,
   renumberWbs,
   scheduleSheetRows,
@@ -114,7 +119,7 @@ export function mountScheduleRoutes(app: Express, db: Database, auth: Auth) {
       priority: 'Normal',
       notes: String(req.body?.notes ?? '').slice(0, 240),
     };
-    const next = recalculateSchedule(renumberWbs([...data.tasks, task]), data.holidays);
+    const next = recalculateSchedule(insertScheduleTask(data.tasks, task, String(req.body?.afterId ?? '')), data.holidays);
     if (!next.ok) throw new HttpError(400, next.error);
     await save(user, next.tasks, data.holidays);
     res.status(201).json({ tasks: next.tasks.filter((item) => allowed.has(item.jobNumber)) });
@@ -126,7 +131,45 @@ export function mountScheduleRoutes(app: Express, db: Database, auth: Auth) {
     const current = data.tasks.find((task) => task.id === String(req.params.id));
     if (!current || !allowed.has(current.jobNumber)) throw new HttpError(404, 'Task not found.');
     const updated = data.tasks.map((task) => task.id === current.id ? { ...task, ...req.body, id: task.id, jobNumber: task.jobNumber, level: task.level, category: canonicalCategory(String(req.body?.category ?? task.category), data.categories) } : task);
-    const next = recalculateSchedule(updated, data.holidays);
+    const keepStart = req.body?.startDate ? [current.id] : [];
+    const next = recalculateSchedule(updated, data.holidays, keepStart);
+    if (!next.ok) throw new HttpError(400, next.error);
+    await save(user, next.tasks, data.holidays);
+    res.json({ tasks: next.tasks.filter((item) => allowed.has(item.jobNumber)) });
+  });
+
+  app.post('/api/schedule/tasks/:id/hidden', async (req, res) => {
+    const { user, allowed } = await gate(req, true);
+    const data = await book(user);
+    const current = data.tasks.find((task) => task.id === String(req.params.id));
+    if (!current || !allowed.has(current.jobNumber)) throw new HttpError(404, 'Task not found.');
+    const hidden = req.body?.hidden !== false;
+    const next = recalculateSchedule(setScheduleHidden(data.tasks, current.id, hidden), data.holidays);
+    if (!next.ok) throw new HttpError(400, next.error);
+    await save(user, next.tasks, data.holidays);
+    res.json({ tasks: next.tasks.filter((item) => allowed.has(item.jobNumber)) });
+  });
+
+  app.delete('/api/schedule/tasks/:id', async (req, res) => {
+    const { user, allowed } = await gate(req, true);
+    const data = await book(user);
+    const current = data.tasks.find((task) => task.id === String(req.params.id));
+    if (!current || !allowed.has(current.jobNumber)) throw new HttpError(404, 'Task not found.');
+    const next = recalculateSchedule(deleteScheduleRows(data.tasks, current.id), data.holidays);
+    if (!next.ok) throw new HttpError(400, next.error);
+    await save(user, next.tasks, data.holidays);
+    res.json({ tasks: next.tasks.filter((item) => allowed.has(item.jobNumber)) });
+  });
+
+  app.post('/api/schedule/reorder', async (req, res) => {
+    const { user, allowed } = await gate(req, true);
+    const data = await book(user);
+    const movingId = String(req.body?.movingId ?? '');
+    const targetId = String(req.body?.targetId ?? '');
+    const moving = data.tasks.find((task) => task.id === movingId);
+    const target = data.tasks.find((task) => task.id === targetId);
+    if (!moving || !target || !allowed.has(moving.jobNumber) || !allowed.has(target.jobNumber)) throw new HttpError(404, 'Task not found.');
+    const next = recalculateSchedule(moveScheduleRow(data.tasks, movingId, targetId), data.holidays);
     if (!next.ok) throw new HttpError(400, next.error);
     await save(user, next.tasks, data.holidays);
     res.json({ tasks: next.tasks.filter((item) => allowed.has(item.jobNumber)) });
@@ -181,7 +224,8 @@ export function mountScheduleRoutes(app: Express, db: Database, auth: Auth) {
   app.get('/api/schedule/export', async (req, res) => {
     const { user, allowed } = await gate(req, false);
     const data = await book(user);
-    const tasks = data.tasks.filter((task) => allowed.has(task.jobNumber));
+    const allowedTasks = data.tasks.filter((task) => allowed.has(task.jobNumber));
+    const tasks = String(req.query.includeHidden ?? '') === 'true' ? allowedTasks : activeScheduleRows(allowedTasks);
     if (String(req.query.format ?? '') === 'pdf') {
       const lines = ['Schedule', ...tasks.map((task) => `${task.wbs} ${task.task} ${task.startDate} ${task.endDate} ${task.percentDone}%`)];
       res.json({ filename: 'schedule.pdf', contentType: 'application/pdf', base64: Buffer.from(pdfBytes(lines.slice(0, 48))).toString('base64') });

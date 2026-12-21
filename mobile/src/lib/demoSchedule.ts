@@ -8,6 +8,11 @@ import {
   DEFAULT_CATEGORIES,
   holidaysFromSheet,
   readScheduleCategories,
+  activeScheduleRows,
+  deleteScheduleRows,
+  setScheduleHidden,
+  insertScheduleTask,
+  moveScheduleRow,
   recalculateSchedule,
   renumberWbs,
   scheduleSheetRows,
@@ -91,7 +96,9 @@ export function routeDemoSchedule(db: Db, method: string, path: string, body: Re
       priority: 'Normal',
       notes: '',
     }];
-    const next = recalculateSchedule(renumberWbs(db.scheduleTasks), db.scheduleHolidays ?? []);
+    const created = db.scheduleTasks[db.scheduleTasks.length - 1];
+    db.scheduleTasks = db.scheduleTasks.slice(0, -1);
+    const next = recalculateSchedule(insertScheduleTask(db.scheduleTasks, created, String(body.afterId ?? '')), db.scheduleHolidays ?? []);
     if (!next.ok) throw new DemoScheduleHttp(400, next.error);
     db.scheduleTasks = next.tasks;
     return { status: 201, json: { tasks: visible() } };
@@ -102,7 +109,38 @@ export function routeDemoSchedule(db: Db, method: string, path: string, body: Re
     const current = (db.scheduleTasks ?? []).find((task) => task.id === id && allowed.has(task.jobNumber));
     if (!current) throw new DemoScheduleHttp(404, 'Task not found.');
     const updated = (db.scheduleTasks ?? []).map((task) => task.id === id ? { ...task, ...body, id: task.id, jobNumber: task.jobNumber, level: task.level, category: canonicalCategory(String(body.category ?? task.category), db.scheduleCategories) } : task);
-    const next = recalculateSchedule(updated, db.scheduleHolidays ?? []);
+    const next = recalculateSchedule(updated, db.scheduleHolidays ?? [], body.startDate ? [id] : []);
+    if (!next.ok) throw new DemoScheduleHttp(400, next.error);
+    db.scheduleTasks = next.tasks;
+    return { status: 200, json: { tasks: visible() } };
+  }
+  const hide = path.match(/^\/api\/schedule\/tasks\/([^/]+)\/hidden$/);
+  if (hide && method === 'POST') {
+    const id = decodeURIComponent(hide[1]);
+    const current = (db.scheduleTasks ?? []).find((task) => task.id === id && allowed.has(task.jobNumber));
+    if (!current) throw new DemoScheduleHttp(404, 'Task not found.');
+    const next = recalculateSchedule(setScheduleHidden(db.scheduleTasks ?? [], id, body.hidden !== false), db.scheduleHolidays ?? []);
+    if (!next.ok) throw new DemoScheduleHttp(400, next.error);
+    db.scheduleTasks = next.tasks;
+    return { status: 200, json: { tasks: visible() } };
+  }
+  const remove = path.match(/^\/api\/schedule\/tasks\/([^/]+)$/);
+  if (remove && method === 'DELETE') {
+    const id = decodeURIComponent(remove[1]);
+    const current = (db.scheduleTasks ?? []).find((task) => task.id === id && allowed.has(task.jobNumber));
+    if (!current) throw new DemoScheduleHttp(404, 'Task not found.');
+    const next = recalculateSchedule(deleteScheduleRows(db.scheduleTasks ?? [], id), db.scheduleHolidays ?? []);
+    if (!next.ok) throw new DemoScheduleHttp(400, next.error);
+    db.scheduleTasks = next.tasks;
+    return { status: 200, json: { tasks: visible() } };
+  }
+  if (method === 'POST' && path === '/api/schedule/reorder') {
+    const movingId = String(body.movingId ?? '');
+    const targetId = String(body.targetId ?? '');
+    const moving = (db.scheduleTasks ?? []).find((task) => task.id === movingId && allowed.has(task.jobNumber));
+    const target = (db.scheduleTasks ?? []).find((task) => task.id === targetId && allowed.has(task.jobNumber));
+    if (!moving || !target) throw new DemoScheduleHttp(404, 'Task not found.');
+    const next = recalculateSchedule(moveScheduleRow(db.scheduleTasks ?? [], movingId, targetId), db.scheduleHolidays ?? []);
     if (!next.ok) throw new DemoScheduleHttp(400, next.error);
     db.scheduleTasks = next.tasks;
     return { status: 200, json: { tasks: visible() } };
@@ -141,7 +179,7 @@ export function routeDemoSchedule(db: Db, method: string, path: string, body: Re
     return { status: 200, json: { preview, tasks: visible(), holidays: nextHolidays } };
   }
   if (method === 'GET' && path.startsWith('/api/schedule/export')) {
-    const tasks = visible();
+    const tasks = activeScheduleRows(visible());
     if (format === 'pdf') {
       const text = tasks.map((task) => `${task.wbs} ${task.task}`).join('\n');
       return { status: 200, json: { filename: 'schedule.pdf', contentType: 'application/pdf', base64: btoa(text) } };
