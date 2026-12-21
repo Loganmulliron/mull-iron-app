@@ -10,6 +10,7 @@ import { SEED_WEEKS } from '../../../content/timesheetSeed';
 import { readPlanInput, type SitePlan } from '../../../shared/plans';
 import { FieldHttp, freshField, routeField } from './fieldDemo';
 import { DemoDeliveryHttp, routeDemoDeliveries } from './demoDeliveries';
+import { DemoScheduleHttp, routeDemoSchedule } from './demoSchedule';
 import { defaultDeliverySettings, readDeliverySettings } from '../../../shared/delivery';
 import { answerDemoQuestion } from '../../../shared/assistantAnswer';
 import { demoReport } from '../../../shared/demoReport';
@@ -91,7 +92,9 @@ type DemoWeek = {
 };
 
 type DemoDb = {
-  version: 5;
+  version: 6;
+  scheduleTasks?: import('../../../shared/schedule').ScheduleTask[];
+  scheduleHolidays?: import('../../../shared/schedule').ScheduleHoliday[];
   companyId?: string;
   budgets?: JobBudget[];
   hourAlerts?: import('../../../shared/hourAlerts').StoredAlert[];
@@ -196,7 +199,7 @@ function clone<T>(value: T): T {
 
 function freshDemoSteel(): DemoDb {
   return {
-    version: 5,
+    version: 6,
     companyId: CO_DEMO,
     budgets: clone(DEMO_BUDGETS),
     hourAlerts: [],
@@ -247,7 +250,7 @@ function freshDb(companyId = CO_MULL): DemoDb {
     }),
   }));
   return {
-    version: 5,
+    version: 6,
     companyId: CO_MULL,
     budgets: clone(JOB_BUDGETS),
     hourAlerts: seedHourAlerts(),
@@ -271,7 +274,7 @@ function load(companyId = CO_MULL): DemoDb {
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as DemoDb;
-      if (parsed?.version === 5 && Array.isArray(parsed.weeks) && Array.isArray(parsed.sites) && Array.isArray(parsed.plans) && Array.isArray(parsed.talks)) {
+      if (parsed?.version === 6 && Array.isArray(parsed.weeks) && Array.isArray(parsed.sites) && Array.isArray(parsed.plans) && Array.isArray(parsed.talks)) {
         parsed.companyId = parsed.companyId ?? companyId;
         return parsed;
       }
@@ -910,8 +913,11 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
   try {
     const delivery = routeDemoDeliveries(db, method, path, url, body, options.token, requireUser);
     if (delivery) return delivery;
+    const schedule = routeDemoSchedule(db, method, path, body, options.token, requireUser, url.searchParams.get('format') ?? '');
+    if (schedule) return schedule;
   } catch (error) {
     if (error instanceof DemoDeliveryHttp) throw new DemoHttp(error.status, error.message);
+    if (error instanceof DemoScheduleHttp) throw new DemoHttp(error.status, error.message);
     throw error;
   }
   if (method === 'GET' && path === '/api/shop/receipts') {
@@ -957,7 +963,7 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     const user = requireUser(options.token);
     const found = companyById(user.companyId ?? CO_MULL);
     if (!found) throw new DemoHttp(404, 'Company not found.');
-    return json(200, { company: { ...found, delivery: db.deliverySettings ?? defaultDeliverySettings(found.shortName) } });
+    return json(200, { company: { ...found, features: { ...found.features, schedule: found.features.schedule !== false }, delivery: db.deliverySettings ?? defaultDeliverySettings(found.shortName) } });
   }
   if (method === 'PUT' && path === '/api/company') {
     const user = requireUser(options.token);

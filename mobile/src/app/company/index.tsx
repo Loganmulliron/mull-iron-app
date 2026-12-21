@@ -102,9 +102,9 @@ export default function CompanyScreen() {
         <TextField label="Vendor pickup statuses, comma separated" value={(draft.delivery?.vendorStatuses ?? ['At Galvanizer', 'To Pick Up - Galvanizer', 'To Pick Up - Coater']).join(', ')} onChangeText={(vendorStatuses) => patch({ delivery: { shippers: draft.delivery?.shippers ?? [draft.shortName, 'Regional Freight', 'Other'], vendorStatuses: vendorStatuses.split(',').map((item) => item.trim()).filter(Boolean) } })} />
       </View>
       <Text style={{ fontWeight: '800' }}>Features</Text>
-      {(['weather', 'workmax', 'shop'] as const).map((key) => (
-        <Pressable key={key} onPress={() => patch({ features: { ...draft.features, [key]: !draft.features[key] } })}>
-          <Text style={{ fontWeight: '700' }}>{draft.features[key] ? 'On' : 'Off'} · {key === 'workmax' ? 'WorkMax' : key === 'shop' ? 'Shop' : 'Weather'}</Text>
+      {(['weather', 'workmax', 'shop', 'schedule'] as const).map((key) => (
+        <Pressable key={key} testID={`company-feature-${key}`} onPress={() => patch({ features: { ...draft.features, [key]: !(key === 'schedule' ? draft.features.schedule !== false : draft.features[key]) } })}>
+          <Text style={{ fontWeight: '700' }}>{(key === 'schedule' ? draft.features.schedule !== false : draft.features[key]) ? 'On' : 'Off'} · {key === 'workmax' ? 'WorkMax' : key === 'shop' ? 'Shop' : key === 'schedule' ? 'Schedule' : 'Weather'}</Text>
         </Pressable>
       ))}
       <Text style={{ color: theme.muted }}>Company code {draft.code} is assigned with the company.</Text>

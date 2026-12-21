@@ -10,6 +10,7 @@ export type CompanyFeatures = {
   weather: boolean;
   workmax: boolean;
   shop: boolean;
+  schedule?: boolean;
 };
 
 export type Company = {
@@ -61,7 +62,7 @@ export const MULL_COMPANY: Company = {
   emailFromName: 'Mull Iron',
   emailReplyTo: 'office@example.com',
   tagline: 'Structural steel · Local 17 · Cleveland',
-  features: { weather: true, workmax: true, shop: true },
+  features: { weather: true, workmax: true, shop: true, schedule: true },
   latitude: 41.4993,
   longitude: -81.6944,
   security: DEFAULT_SECURITY,
@@ -84,7 +85,7 @@ export const DEMO_COMPANY: Company = {
   emailFromName: 'Demo Steel',
   emailReplyTo: 'office@demo-steel.example',
   tagline: 'Field operations · Pittsburgh',
-  features: { weather: true, workmax: false, shop: true },
+  features: { weather: true, workmax: false, shop: true, schedule: true },
   latitude: 40.4406,
   longitude: -79.9959,
   security: DEFAULT_SECURITY,

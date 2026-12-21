@@ -280,6 +280,38 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   setActiveView(null);
 });
 
+test('demo schedule stays inside the role and the company', () => {
+  resetDemoStore();
+  setActiveView('admin');
+  const admin = handleDemo('/api/auth/login', { method: 'POST', body: { email: 'avery.chen@example.com', password: 'demo1234' } });
+  const adminToken = (admin.json as { token: string }).token;
+  const schedule = handleDemo('/api/schedule', { token: adminToken });
+  assert.equal(schedule.status, 200);
+  assert.equal((schedule.json as { tasks: { jobNumber: string }[] }).tasks.some((task) => task.jobNumber === '260149'), true);
+  setActiveView('projectManager');
+  const pm = handleDemo('/api/auth/pin', { method: 'POST', body: { userId: 'user-jordan', pin: '1111', view: 'projectManager' } });
+  const pmSchedule = handleDemo('/api/schedule', { token: (pm.json as { token: string }).token });
+  assert.equal((pmSchedule.json as { tasks: { jobNumber: string }[] }).tasks.some((task) => task.jobNumber === '260155'), false);
+  setActiveView('worker');
+  const worker = handleDemo('/api/auth/pin', { method: 'POST', body: { userId: 'user-marcus', pin: '1111', view: 'worker' } });
+  assert.equal(handleDemo('/api/schedule', { token: (worker.json as { token: string }).token }).status, 403);
+  setActiveView('shop');
+  const shop = handleDemo('/api/auth/pin', { method: 'POST', body: { userId: 'user-parker', pin: '1111', view: 'shop' } });
+  assert.equal(handleDemo('/api/schedule', { token: (shop.json as { token: string }).token }).status, 403);
+  setActiveView('foreman');
+  const foreman = handleDemo('/api/auth/pin', { method: 'POST', body: { userId: 'user-dana', pin: '1111', view: 'foreman' } });
+  const foremanToken = (foreman.json as { token: string }).token;
+  const foremanSchedule = handleDemo('/api/schedule', { token: foremanToken });
+  assert.equal(foremanSchedule.status, 200);
+  assert.equal(handleDemo('/api/schedule/tasks', { method: 'POST', token: foremanToken, body: { jobNumber: '260149', task: 'Nope' } }).status, 403);
+  setActiveView('admin');
+  const demo = handleDemo('/api/auth/pin', { method: 'POST', body: { userId: 'user-riley', pin: '1111', view: 'admin', code: '2020' } });
+  const demoSchedule = handleDemo('/api/schedule', { token: (demo.json as { token: string }).token });
+  assert.equal((demoSchedule.json as { tasks: { jobNumber: string }[] }).tasks.some((task) => task.jobNumber === '260149'), false);
+  assert.equal((demoSchedule.json as { tasks: { jobNumber: string }[] }).tasks.some((task) => task.jobNumber === '270101'), true);
+  setActiveView(null);
+});
+
 test('demo deliveries hide delivered loads and bots can preview a bulk status change', () => {
   resetDemoStore();
   setActiveView('shop');

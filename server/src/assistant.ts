@@ -141,6 +141,20 @@ export function assistantTools(db: Database): Tool[] {
       },
     },
     {
+      name: 'schedule',
+      description: 'Read the company schedule. Use for overdue tasks, shop tons this month, or one job schedule.',
+      parameters: { type: 'object', properties: { jobNumber: { type: 'string' } } },
+      allow: (_user, view) => view === 'admin' || view === 'projectManager' || view === 'fieldSuperintendent',
+      async run(user, view, args) {
+        const rows = await db.query('SELECT tasks_json FROM schedule_books');
+        const tasks = rows[0] ? JSON.parse(String(rows[0].tasks_json)) as { jobNumber: string; level: number; task: string; endDate: string; percentDone: number; category: string; tons?: number; startDate: string; wbs: string }[] : [];
+        const budgets = await db.query('SELECT job_number, pm_user_id FROM job_budgets');
+        const allowed = new Set(view === 'projectManager' ? budgets.filter((row) => String(row.pm_user_id ?? '') === user.id).map((row) => String(row.job_number)) : budgets.map((row) => String(row.job_number)));
+        const job = String(args.jobNumber ?? '');
+        return tasks.filter((task) => allowed.has(task.jobNumber) && (!job || task.jobNumber === job));
+      },
+    },
+    {
       name: 'workmax_tm',
       description: 'Time and material tickets synced from WorkMax. Optional jobNumber.',
       parameters: { type: 'object', properties: { jobNumber: { type: 'string' } } },

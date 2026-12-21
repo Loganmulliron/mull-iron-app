@@ -1,0 +1,137 @@
+import { DEMO_SCHEDULE, SEED_HOLIDAYS, SEED_SCHEDULE } from '../../../content/scheduleSeed';
+import { JOB_BUDGETS } from '../../../content/jobBudgetSeed';
+import { DEMO_BUDGETS } from '../../../content/demoSteel';
+import {
+  canEditSchedule,
+  canSeeSchedule,
+  DEFAULT_CATEGORIES,
+  holidaysFromSheet,
+  recalculateSchedule,
+  renumberWbs,
+  scheduleSheetRows,
+  tasksFromSheet,
+  visibleScheduleJobs,
+  type ScheduleHoliday,
+  type ScheduleTask,
+} from '../../../shared/schedule';
+import { readXlsxSheets, writeXlsxTable } from '../../../shared/xlsxTable';
+import { defaultView, type ViewRole } from '../../../shared/roles';
+import { getActiveView } from './viewRole';
+import type { User } from './domain';
+
+type Db = {
+  companyId?: string;
+  budgets?: { jobNumber: string; pmUserId: string | null }[];
+  crew: { jobNumber: string; userId: string }[];
+  scheduleTasks?: ScheduleTask[];
+  scheduleHolidays?: ScheduleHoliday[];
+};
+
+export class DemoScheduleHttp extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function ensure(db: Db) {
+  if (!db.scheduleTasks) db.scheduleTasks = JSON.parse(JSON.stringify(db.companyId === 'co-demo' ? DEMO_SCHEDULE : SEED_SCHEDULE));
+  if (!db.scheduleHolidays) db.scheduleHolidays = JSON.parse(JSON.stringify(SEED_HOLIDAYS));
+}
+
+export function routeDemoSchedule(db: Db, method: string, path: string, body: Record<string, unknown>, token: string | null | undefined, requireUser: (token: string | null | undefined) => User, format = '') {
+  if (!path.startsWith('/api/schedule')) return null;
+  const user = requireUser(token);
+  const view = ((getActiveView() as ViewRole | null) ?? defaultView(user));
+  if (!canSeeSchedule(view)) throw new DemoScheduleHttp(403, 'You do not have access to that.');
+  if (method !== 'GET' && !canEditSchedule(view)) throw new DemoScheduleHttp(403, 'You do not have access to that.');
+  ensure(db);
+  const budgets = db.budgets ?? (db.companyId === 'co-demo' ? DEMO_BUDGETS : JOB_BUDGETS);
+  const allowed = new Set(visibleScheduleJobs(view, user.id, budgets.map((job) => job.jobNumber), db.crew.filter((row) => row.userId === user.id).map((row) => row.jobNumber), budgets.filter((job) => job.pmUserId === user.id).map((job) => job.jobNumber)));
+  const visible = () => (db.scheduleTasks ?? []).filter((task) => allowed.has(task.jobNumber));
+
+  if (method === 'GET' && path === '/api/schedule') {
+    return { status: 200, json: { tasks: visible(), holidays: db.scheduleHolidays, categories: DEFAULT_CATEGORIES, jobs: [...allowed] } };
+  }
+  if (method === 'POST' && path === '/api/schedule/tasks') {
+    const jobNumber = String(body.jobNumber ?? '');
+    if (!allowed.has(jobNumber)) throw new DemoScheduleHttp(403, 'You do not have access to that job.');
+    const level = body.level === 1 ? 1 : 2;
+    db.scheduleTasks = [...(db.scheduleTasks ?? []), {
+      id: `sch-${Date.now()}`,
+      wbs: '',
+      level,
+      jobNumber,
+      task: String(body.task ?? 'New task'),
+      tons: body.tons == null || body.tons === '' ? undefined : Number(body.tons),
+      assignedTo: String(body.assignedTo ?? ''),
+      predecessors: String(body.predecessors ?? ''),
+      leadLagDays: Number(body.leadLagDays ?? 0) || 0,
+      startDate: String(body.startDate ?? new Date().toISOString().slice(0, 10)),
+      workDays: Number(body.workDays ?? 1) || 1,
+      calendarDays: 0,
+      endDate: '',
+      contractStart: '',
+      contractEnd: '',
+      category: String(body.category ?? 'Shop'),
+      percentDone: 0,
+      priority: 'Normal',
+      notes: '',
+    }];
+    const next = recalculateSchedule(renumberWbs(db.scheduleTasks), db.scheduleHolidays ?? []);
+    if (!next.ok) throw new DemoScheduleHttp(400, next.error);
+    db.scheduleTasks = next.tasks;
+    return { status: 201, json: { tasks: visible() } };
+  }
+  const patch = path.match(/^\/api\/schedule\/tasks\/([^/]+)$/);
+  if (patch && method === 'PATCH') {
+    const id = decodeURIComponent(patch[1]);
+    const current = (db.scheduleTasks ?? []).find((task) => task.id === id && allowed.has(task.jobNumber));
+    if (!current) throw new DemoScheduleHttp(404, 'Task not found.');
+    const updated = (db.scheduleTasks ?? []).map((task) => task.id === id ? { ...task, ...body, id: task.id, jobNumber: task.jobNumber, level: task.level } : task);
+    const next = recalculateSchedule(updated, db.scheduleHolidays ?? []);
+    if (!next.ok) throw new DemoScheduleHttp(400, next.error);
+    db.scheduleTasks = next.tasks;
+    return { status: 200, json: { tasks: visible() } };
+  }
+  if (method === 'PUT' && path === '/api/schedule/holidays') {
+    const holidays = Array.isArray(body.holidays) ? body.holidays as ScheduleHoliday[] : [];
+    const next = recalculateSchedule(db.scheduleTasks ?? [], holidays);
+    if (!next.ok) throw new DemoScheduleHttp(400, next.error);
+    db.scheduleHolidays = holidays;
+    db.scheduleTasks = next.tasks;
+    return { status: 200, json: { holidays, tasks: visible() } };
+  }
+  if (method === 'POST' && path === '/api/schedule/import') {
+    const binary = atob(String(body.xlsxBase64 ?? ''));
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    const sheets = readXlsxSheets(bytes);
+    const gantt = sheets.find((sheet) => sheet.name.toLowerCase() === 'ganttchart') ?? sheets[0];
+    const holidaySheet = sheets.find((sheet) => sheet.name.toLowerCase() === 'holidays');
+    const parsed = tasksFromSheet(gantt?.rows ?? []);
+    if (!parsed.ok) throw new DemoScheduleHttp(400, parsed.error);
+    const holidays = holidaySheet ? holidaysFromSheet(holidaySheet.rows) : [];
+    const preview = { jobs: new Set(parsed.tasks.filter((task) => task.level === 1).map((task) => task.jobNumber)).size, tasks: parsed.tasks.filter((task) => task.level === 2).length, holidays: holidays.length };
+    if (body.preview) return { status: 200, json: { preview } };
+    for (const task of parsed.tasks) if (task.jobNumber && !allowed.has(task.jobNumber)) throw new DemoScheduleHttp(403, 'You do not have access to that job.');
+    const nextHolidays = holidays.length ? holidays : db.scheduleHolidays ?? [];
+    const next = recalculateSchedule(renumberWbs(parsed.tasks), nextHolidays);
+    if (!next.ok) throw new DemoScheduleHttp(400, next.error);
+    db.scheduleTasks = next.tasks;
+    db.scheduleHolidays = nextHolidays;
+    return { status: 200, json: { preview, tasks: visible(), holidays: nextHolidays } };
+  }
+  if (method === 'GET' && path.startsWith('/api/schedule/export')) {
+    const tasks = visible();
+    if (format === 'pdf') {
+      const text = tasks.map((task) => `${task.wbs} ${task.task}`).join('\n');
+      return { status: 200, json: { filename: 'schedule.pdf', contentType: 'application/pdf', base64: btoa(text) } };
+    }
+    const bytes = writeXlsxTable(scheduleSheetRows(tasks));
+    let binary = '';
+    bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
+    return { status: 200, json: { filename: 'schedule.xlsx', contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', base64: btoa(binary) } };
+  }
+  return null;
+}

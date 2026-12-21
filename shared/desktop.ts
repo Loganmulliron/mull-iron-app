@@ -50,6 +50,7 @@ export function desktopNav(view: ViewRole): DesktopNavItem[] {
   if (view === 'foreman') {
     return [
       { id: 'home', label: 'Home', href: '/' },
+      { id: 'schedule', label: 'Schedule', href: '/schedule' },
       { id: 'hours', label: 'Job hours', href: '/hours' },
       { id: 'timesheets', label: 'Timesheets', href: '/timesheets' },
       { id: 'toolbox', label: 'Toolbox talks', href: '/toolbox' },
@@ -63,6 +64,7 @@ export function desktopNav(view: ViewRole): DesktopNavItem[] {
     ];
   }
   const items: DesktopNavItem[] = [{ id: 'home', label: 'Dashboard', href: '/' }];
+  if (view === 'admin' || view === 'projectManager' || view === 'fieldSuperintendent') items.push({ id: 'schedule', label: 'Schedule', href: '/schedule' });
   if (canSeeDeliveries(view) && view !== 'safetyCoordinator') items.push({ id: 'shop', label: 'Shop', href: '/shop' });
   if (view !== 'safetyCoordinator') items.push({ id: 'hours', label: 'Job hours', href: '/hours' });
   if (view === 'admin' || view === 'projectManager' || view === 'fieldSuperintendent') {

@@ -12,6 +12,9 @@ import { canSeeDeliveries, inThisWeek } from './shop';
 import { canSeeInjury, canSeeTm, type WorkMaxInjury, type WorkMaxTimeEntry, type WorkMaxTmTicket } from './workmax';
 import { SEED_SHIPMENTS } from '../content/fieldOpsSeed';
 import { statusLabel } from './fieldOps';
+import { DEMO_SCHEDULE, SEED_SCHEDULE } from '../content/scheduleSeed';
+import { findTenantUser } from './tenantUsers';
+import { isOverdue, visibleScheduleJobs } from './schedule';
 import { localISODate, mondayOf, shiftWeek } from './timesheet';
 
 export type AssistantLink = { label: string; href: string };
@@ -128,6 +131,29 @@ export function answerDemoQuestion(
       links: [{ label: 'Expiring certifications', href: '/certifications' }],
       report,
     };
+  }
+
+  if (/overdue|tons are scheduled|schedule for job/.test(text)) {
+    if (view && view !== 'admin' && view !== 'projectManager' && view !== 'fieldSuperintendent' && view !== 'foreman') {
+      return { answer: 'The schedule is not on your role.', links: [], report: null };
+    }
+    const companyId = findTenantUser(userId)?.companyId;
+    const rows = (companyId === 'co-demo' ? DEMO_SCHEDULE : SEED_SCHEDULE).filter((task) => task.level === 2);
+    const jobs = [...new Set(rows.map((task) => task.jobNumber))];
+    const allowed = new Set(visibleScheduleJobs(view ?? 'admin', userId, jobs, jobs, view === 'projectManager' ? jobs.filter((job) => rows.some((task) => task.jobNumber === job && task.assignedTo.includes('Jordan'))) : jobs));
+    const scoped = rows.filter((task) => allowed.has(task.jobNumber));
+    if (/schedule for job/.test(text)) {
+      const job = text.match(/\b\d{6}\b/)?.[0] ?? '';
+      const list = scoped.filter((task) => task.jobNumber === job).map((task) => `${task.wbs} ${task.task} ${task.startDate} to ${task.endDate}`).join('; ') || 'no tasks';
+      return { answer: `Schedule for job ${job}: ${list}.`, links: [{ label: 'Schedule', href: '/schedule' }], report: null };
+    }
+    if (/tons/.test(text)) {
+      const month = today.slice(0, 7);
+      const tons = scoped.filter((task) => task.category === 'Shop' && task.startDate.slice(0, 7) === month).reduce((sum, task) => sum + (task.tons ?? 0), 0);
+      return { answer: `Shop tons scheduled this month: ${tons}.`, links: [{ label: 'Schedule', href: '/schedule' }], report: null };
+    }
+    const late = scoped.filter((task) => isOverdue(task, today));
+    return { answer: late.length ? `Overdue: ${late.map((task) => `${task.jobNumber} ${task.task}`).join('; ')}.` : 'No overdue schedule tasks.', links: [{ label: 'Schedule', href: '/schedule' }], report: null };
   }
 
   if (/shipping this week|what'?s shipping/.test(text)) {

@@ -16,14 +16,25 @@ function colIndex(ref: string): number {
   return index - 1;
 }
 
-export function readXlsxTable(bytes: Uint8Array): string[][] {
+export function readXlsxSheets(bytes: Uint8Array): { name: string; rows: string[][] }[] {
   const files = unzipSync(bytes);
+  const workbook = files['xl/workbook.xml'] ? strFromU8(files['xl/workbook.xml']) : '';
+  const rels = files['xl/_rels/workbook.xml.rels'] ? strFromU8(files['xl/_rels/workbook.xml.rels']) : '';
+  const sheets = [...workbook.matchAll(/<sheet[^>]*name="([^"]+)"[^>]*r:id="([^"]+)"/g)].map((match) => {
+    const target = new RegExp(`Id="${match[2]}"[^>]*Target="([^"]+)"`).exec(rels)?.[1] ?? '';
+    const path = target.startsWith('/') ? target.slice(1) : `xl/${target.replace(/^\.\//, '')}`;
+    return { name: match[1], path };
+  });
+  if (!sheets.length) return [{ name: 'Sheet1', rows: readSheet(files, Object.keys(files).find((name) => /^xl\/worksheets\/sheet\d+\.xml$/.test(name)) ?? '') }];
+  return sheets.map((sheet) => ({ name: sheet.name, rows: readSheet(files, sheet.path) }));
+}
+
+function readSheet(files: Record<string, Uint8Array>, sheetName: string): string[][] {
   const sharedXml = files['xl/sharedStrings.xml'] ? strFromU8(files['xl/sharedStrings.xml']) : '';
   const shared = [...sharedXml.matchAll(/<si>([\s\S]*?)<\/si>/g)].map((match) =>
     [...match[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((part) => xmlText(part[1])).join(''),
   );
-  const sheetName = Object.keys(files).find((name) => /^xl\/worksheets\/sheet\d+\.xml$/.test(name));
-  if (!sheetName) return [];
+  if (!sheetName || !files[sheetName]) return [];
   const sheet = strFromU8(files[sheetName]);
   const rows: string[][] = [];
   for (const rowMatch of sheet.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)) {
@@ -43,6 +54,10 @@ export function readXlsxTable(bytes: Uint8Array): string[][] {
     rows.push(row.map((item) => item ?? ''));
   }
   return rows;
+}
+
+export function readXlsxTable(bytes: Uint8Array): string[][] {
+  return readXlsxSheets(bytes)[0]?.rows ?? [];
 }
 
 function xml(value: string): string {

@@ -41,6 +41,7 @@ export function DesktopShell({ children }: { children: ReactNode }) {
     if (item.href === '/weather' && company && !company.features.weather) return false;
     if (item.href === '/integrations' && company && !company.features.workmax) return false;
     if ((item.href === '/shipping' || item.href === '/shop') && company && !company.features.shop) return false;
+    if (item.href === '/schedule' && company && company.features.schedule === false) return false;
     return true;
   });
   if (view === 'admin' && !nav.some((item) => item.href === '/company')) nav.push({ id: 'company', label: 'Company', href: '/company' });

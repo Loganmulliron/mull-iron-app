@@ -55,6 +55,7 @@ import { mountAssistant } from './assistant';
 import { mountHourAlertRoutes, runHourAlertCheck } from './hourAlerts';
 import { mountFieldRoutes } from './fieldRoutes';
 import { mountDeliveryRoutes, userFromApiToken } from './deliveryRoutes';
+import { mountScheduleRoutes } from './scheduleRoutes';
 import { mountHoursRoutes } from './hoursRoutes';
 import { mountReportRoutes } from './reports';
 import { mountWorkmaxRoutes } from './workmaxRoutes';
@@ -221,6 +222,7 @@ function mapCompany(row: Row): Company {
       weather: features.weather !== false,
       workmax: features.workmax !== false,
       shop: features.shop !== false,
+      schedule: features.schedule !== false,
     },
     security: readSecuritySettings(JSON.parse(String(row.security_json || '{}'))),
     microsoft: readMicrosoftConfig(JSON.parse(String(row.microsoft_json || '{}'))),
@@ -426,6 +428,7 @@ export function buildApp(rawDb: Database) {
       weather: req.body?.features?.weather !== false,
       workmax: req.body?.features?.workmax !== false,
       shop: req.body?.features?.shop !== false,
+      schedule: req.body?.features?.schedule !== false,
     };
     await assertStepUp(req, user);
     const security = readSecuritySettings(req.body?.security);
@@ -1300,6 +1303,7 @@ export function buildApp(rawDb: Database) {
 
   mountFieldRoutes(app, db, { requireUser, requireRole });
   mountDeliveryRoutes(app, db, rawDb, { requireUser });
+  mountScheduleRoutes(app, db, { requireUser });
   mountReportRoutes(app, db, { requireUser, requireRole });
   mountHoursRoutes(app, db, { requireUser });
   mountAssistant(app, db, { requireUser });
