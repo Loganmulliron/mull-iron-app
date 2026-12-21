@@ -9,6 +9,8 @@ import { SITE_PLANS } from '../../../content/sitePlans';
 import { SEED_WEEKS } from '../../../content/timesheetSeed';
 import { readPlanInput, type SitePlan } from '../../../shared/plans';
 import { FieldHttp, freshField, routeField } from './fieldDemo';
+import { DemoDeliveryHttp, routeDemoDeliveries } from './demoDeliveries';
+import { defaultDeliverySettings, readDeliverySettings } from '../../../shared/delivery';
 import { answerDemoQuestion } from '../../../shared/assistantAnswer';
 import { demoReport } from '../../../shared/demoReport';
 import { deliveryAddress, reportMessage, type ReportQuery } from '../../../shared/reports';
@@ -89,7 +91,7 @@ type DemoWeek = {
 };
 
 type DemoDb = {
-  version: 4;
+  version: 5;
   companyId?: string;
   budgets?: JobBudget[];
   hourAlerts?: import('../../../shared/hourAlerts').StoredAlert[];
@@ -119,6 +121,8 @@ type DemoDb = {
   audit?: AuditEvent[];
   sessions?: { id: string; userId: string; device: string; ip: string; createdAt: number; lastSeen: number; lastAuth: number; revoked: boolean }[];
   securitySettings?: SecuritySettings;
+  deliverySettings?: import('../../../shared/delivery').DeliverySettings;
+  apiTokens?: { id: string; userId: string; name: string; token: string; prefix: string; createdAt: string; revoked: boolean }[];
 };
 
 export type DemoResult = {
@@ -192,7 +196,7 @@ function clone<T>(value: T): T {
 
 function freshDemoSteel(): DemoDb {
   return {
-    version: 4,
+    version: 5,
     companyId: CO_DEMO,
     budgets: clone(DEMO_BUDGETS),
     hourAlerts: [],
@@ -243,7 +247,7 @@ function freshDb(companyId = CO_MULL): DemoDb {
     }),
   }));
   return {
-    version: 4,
+    version: 5,
     companyId: CO_MULL,
     budgets: clone(JOB_BUDGETS),
     hourAlerts: seedHourAlerts(),
@@ -267,7 +271,7 @@ function load(companyId = CO_MULL): DemoDb {
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as DemoDb;
-      if (parsed?.version === 4 && Array.isArray(parsed.weeks) && Array.isArray(parsed.sites) && Array.isArray(parsed.plans) && Array.isArray(parsed.talks)) {
+      if (parsed?.version === 5 && Array.isArray(parsed.weeks) && Array.isArray(parsed.sites) && Array.isArray(parsed.plans) && Array.isArray(parsed.talks)) {
         parsed.companyId = parsed.companyId ?? companyId;
         return parsed;
       }
@@ -306,15 +310,23 @@ function publicUser(user: { id: string; email: string; name: string; role: User[
 
 const rateBuckets = new Map<string, number[]>();
 
-function demoParts(token: string | null | undefined): { id: string; sessionId: string } {
+function demoParts(token: string | null | undefined): { id: string; sessionId: string; bot: boolean } {
   const raw = token?.trim() ?? '';
-  if (!raw.startsWith('demo.')) return { id: '', sessionId: '' };
+  if (raw.startsWith('demo.bot.')) {
+    const id = raw.slice('demo.bot.'.length).split('.')[0] ?? '';
+    return { id, sessionId: '', bot: true };
+  }
+  if (!raw.startsWith('demo.')) return { id: '', sessionId: '', bot: false };
   const [id, sessionId = ''] = raw.slice('demo.'.length).split('.');
-  return { id, sessionId };
+  return { id, sessionId, bot: false };
 }
 
 function requireUser(token: string | null | undefined): User {
-  const { id, sessionId } = demoParts(token);
+  const { id, sessionId, bot } = demoParts(token);
+  if (bot) {
+    const saved = (liveDb?.apiTokens ?? []).find((item) => item.token === token && !item.revoked && item.userId === id);
+    if (!saved) throw new DemoHttp(401, 'Sign in required.');
+  }
   const user = findTenantUser(id);
   if (!user) throw new DemoHttp(401, 'Sign in required.');
   if (sessionId) {
@@ -895,6 +907,13 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
   bindLive(db);
   const path = url.pathname;
   const body = (options.body ?? {}) as Record<string, unknown>;
+  try {
+    const delivery = routeDemoDeliveries(db, method, path, url, body, options.token, requireUser);
+    if (delivery) return delivery;
+  } catch (error) {
+    if (error instanceof DemoDeliveryHttp) throw new DemoHttp(error.status, error.message);
+    throw error;
+  }
   if (method === 'GET' && path === '/api/shop/receipts') {
     const user = requireUser(options.token);
     const view = activeView(user);
@@ -938,7 +957,7 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     const user = requireUser(options.token);
     const found = companyById(user.companyId ?? CO_MULL);
     if (!found) throw new DemoHttp(404, 'Company not found.');
-    return json(200, { company: found });
+    return json(200, { company: { ...found, delivery: db.deliverySettings ?? defaultDeliverySettings(found.shortName) } });
   }
   if (method === 'PUT' && path === '/api/company') {
     const user = requireUser(options.token);
@@ -946,7 +965,9 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     assertDemoStepUp(options.token, user, options.stepUpPin ?? String(body.stepUpPin ?? ''));
     const current = companyById(user.companyId ?? CO_MULL);
     if (!current) throw new DemoHttp(404, 'Company not found.');
-    const next = { ...current, ...body, id: current.id, code: current.code, features: { ...current.features, ...(body.features as object) } };
+    const delivery = readDeliverySettings(body.delivery, String(body.shortName ?? current.shortName));
+    db.deliverySettings = delivery;
+    const next = { ...current, ...body, id: current.id, code: current.code, features: { ...current.features, ...(body.features as object) }, delivery };
     return json(200, { company: next });
   }
   if (method === 'POST' && path === '/api/auth/role-directory') {

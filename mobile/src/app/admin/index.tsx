@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Button, ErrorText, TextField } from '@/components/ui';
+import { BotKitPanel } from '@/components/BotKitPanel';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { theme } from '@/lib/theme';
@@ -97,6 +98,7 @@ export default function AdminScreen() {
         <Button testID="admin-devices" label="Devices" tone="outline" onPress={() => router.push('/admin/devices')} />
       </View>
       <ErrorText text={error} />
+      {token ? <BotKitPanel token={token} admin /> : null}
       {note ? <Text style={{ fontWeight: '700' }}>{note}</Text> : null}
       <View testID="admin-people" style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 14, gap: 8 }}>
         <Text style={{ fontWeight: '800' }}>People and roles</Text>

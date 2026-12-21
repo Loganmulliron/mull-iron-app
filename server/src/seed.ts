@@ -79,9 +79,9 @@ async function ensureField(db: Database): Promise<void> {
     for (const load of SEED_SHIPMENTS) {
       await db.query(
         `INSERT INTO shipments
-          (id, job_number, job_name, load_number, pieces, truck, driver, ship_date, ship_time, status, delivery_note, delivery_photo, delivered_at, delivered_by, source, weight_lb, notes, pieces_json, history_json)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
-        [load.id, load.jobNumber, load.jobName, load.loadNumber, load.pieces, load.truck, load.driver, load.shipDate, load.shipTime ?? '', load.status, load.deliveryNote, load.deliveryPhoto, load.deliveredAt, load.deliveredBy, load.source, load.weightLb ?? null, load.notes ?? '', JSON.stringify(load.pieceList ?? []), JSON.stringify(load.history ?? [])],
+          (id, job_number, job_name, load_number, pieces, truck, driver, ship_date, ship_time, status, delivery_note, delivery_photo, delivered_at, delivered_by, source, weight_lb, notes, pieces_json, history_json, trailer, shipper, truck_type, delivery_time, delivery_address, site_contacts, site_contact_phones, pm_name)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
+        [load.id, load.jobNumber, load.jobName, load.loadNumber, load.pieces, load.trailer || load.truck, load.driver, load.shipDate, load.deliveryTime || load.shipTime || '', load.status, load.deliveryNote, load.deliveryPhoto, load.deliveredAt, load.deliveredBy, load.source, load.weightLb ?? null, load.notes ?? '', JSON.stringify(load.pieceList ?? []), JSON.stringify(load.history ?? []), load.trailer || load.truck, load.shipper ?? '', load.truckType ?? '', load.deliveryTime || load.shipTime || '', load.deliveryAddress ?? '', load.siteContacts ?? '', load.siteContactPhones ?? '', load.pmName ?? ''],
       );
     }
   }
@@ -215,9 +215,9 @@ async function ensureDemoTenant(db: Database): Promise<void> {
   for (const load of DEMO_SHIPMENTS) {
     await db.query(
       `INSERT INTO shipments
-        (id, job_number, job_name, load_number, pieces, truck, driver, ship_date, ship_time, status, delivery_note, source, weight_lb, notes, pieces_json, history_json, company_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'',$11,$12,$13,$14,$15,$16)`,
-      [load.id, load.jobNumber, load.jobName, load.loadNumber, load.pieces, load.truck, load.driver, load.shipDate, load.shipTime ?? '', load.status, load.source, load.weightLb ?? null, load.notes ?? '', JSON.stringify(load.pieceList ?? []), JSON.stringify(load.history ?? []), CO_DEMO],
+        (id, job_number, job_name, load_number, pieces, truck, driver, ship_date, ship_time, status, delivery_note, source, weight_lb, notes, pieces_json, history_json, trailer, shipper, truck_type, delivery_time, delivery_address, site_contacts, site_contact_phones, pm_name, company_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'',$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
+      [load.id, load.jobNumber, load.jobName, load.loadNumber, load.pieces, load.trailer || load.truck, load.driver, load.shipDate, load.deliveryTime || load.shipTime || '', load.status, load.source, load.weightLb ?? null, load.notes ?? '', JSON.stringify(load.pieceList ?? []), JSON.stringify(load.history ?? []), load.trailer || load.truck, load.shipper ?? '', load.truckType ?? '', load.deliveryTime || '', load.deliveryAddress ?? '', load.siteContacts ?? '', load.siteContactPhones ?? '', load.pmName ?? '', CO_DEMO],
     );
   }
   for (const row of SEED_RECEIPTS) {

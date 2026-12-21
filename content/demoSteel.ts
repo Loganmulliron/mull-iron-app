@@ -73,48 +73,34 @@ export const DEMO_PLANS: SitePlan[] = [
   },
 ];
 
-export const DEMO_SHIPMENTS: Shipment[] = [
-  {
-    id: 'load-270101-1',
-    jobNumber: '270101',
-    jobName: 'River dock (example)',
-    loadNumber: '270101-1',
-    pieces: 'DK-2',
-    truck: 'Example truck 7',
-    driver: 'Jordan Hale (example)',
-    shipDate: '2026-12-15',
-    shipTime: '08:00',
-    status: 'scheduled',
-    deliveryNote: '',
-    deliveryPhoto: null,
-    deliveredAt: null,
-    deliveredBy: null,
-    source: 'demo',
-    weightLb: 5600,
-    notes: 'Dock frames for this afternoon.',
-    pieceList: [{ mark: 'DK-2', qty: 4, weightLb: 5600 }],
-    history: [{ status: 'scheduled', at: '2026-12-14T09:00:00.000Z', by: 'Riley Brooks' }],
-  },
-  {
-    id: 'load-270104-1',
-    jobNumber: '270104',
-    jobName: 'South bay (example)',
-    loadNumber: '270104-1',
-    pieces: 'SB-1',
-    truck: '',
+function demoLoad(partial: Partial<Shipment> & Pick<Shipment, 'id' | 'jobNumber' | 'jobName' | 'loadNumber' | 'shipDate' | 'status'>): Shipment {
+  const trailer = partial.trailer ?? '';
+  return {
+    pieces: '',
     driver: '',
-    shipDate: '2026-12-18',
-    status: 'scheduled',
     deliveryNote: '',
     deliveryPhoto: null,
-    deliveredAt: null,
-    deliveredBy: null,
+    deliveredAt: partial.status === 'Delivered' ? `${partial.shipDate}T16:00:00.000Z` : null,
+    deliveredBy: partial.status === 'Delivered' ? 'Casey Nguyen' : null,
     source: 'demo',
-    weightLb: 3000,
-    notes: 'Bay beams.',
-    pieceList: [{ mark: 'SB-1', qty: 3, weightLb: 3000 }],
+    shipper: 'Demo Steel Co.',
+    truckType: 'Trailer',
+    deliveryTime: 'TBD',
+    shipTime: 'TBD',
+    pmName: 'Riley Brooks',
     history: [],
-  },
+    ...partial,
+    truck: trailer,
+    trailer,
+  };
+}
+
+export const DEMO_SHIPMENTS: Shipment[] = [
+  demoLoad({ id: 'load-270101-1', jobNumber: '270101', jobName: 'River dock (example)', loadNumber: '270101-1', shipDate: '2026-12-21', status: 'Ready to Ship', trailer: 'DS-2', deliveryTime: '8:00 AM', deliveryAddress: 'EXAMPLE — 100 Market Street', siteContacts: 'River dock superintendent', siteContactPhones: '(412) 555-0140', pieces: 'DK-2', weightLb: 5600 }),
+  demoLoad({ id: 'load-270101-galv', jobNumber: '270101', jobName: 'River dock (example)', loadNumber: '12-Galv', shipDate: '2026-12-21', status: 'At Galvanizer', trailer: 'DS-4', shipper: 'Regional Freight', deliveryTime: '7:00 AM', deliveryAddress: 'EXAMPLE — Valley Galvanizing, 40 Industrial Way', siteContacts: 'Valley Galvanizing desk', siteContactPhones: '(412) 555-0180' }),
+  demoLoad({ id: 'load-270104-1', jobNumber: '270104', jobName: 'South bay (example)', loadNumber: '270104-1', shipDate: '2026-12-22', status: 'Scheduled', trailer: 'READY', truckType: 'Stake Bed', deliveryAddress: 'EXAMPLE — 40 South Bay Road', siteContacts: 'South bay superintendent', siteContactPhones: '(412) 555-0148', pieces: 'SB-1', weightLb: 3000 }),
+  demoLoad({ id: 'load-270104-load', jobNumber: '270104', jobName: 'South bay (example)', loadNumber: 'SB-LOAD', shipDate: '2026-12-21', status: 'Loading', trailer: 'DS-2', truckType: 'Pickup', deliveryTime: '1:00 PM', deliveryAddress: 'EXAMPLE — 40 South Bay Road', siteContacts: 'South bay superintendent', siteContactPhones: '(412) 555-0148' }),
+  demoLoad({ id: 'load-270101-done', jobNumber: '270101', jobName: 'River dock (example)', loadNumber: '270101-0', shipDate: '2026-12-12', status: 'Delivered', trailer: 'DS-4', deliveryTime: '6:30 AM', deliveryAddress: 'EXAMPLE — 100 Market Street', siteContacts: 'River dock superintendent', siteContactPhones: '(412) 555-0140' }),
 ];
 
 export const DEMO_RECEIPTS: ShopReceipt[] = [

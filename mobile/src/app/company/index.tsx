@@ -95,6 +95,12 @@ export default function CompanyScreen() {
         </Pressable>
         <Text style={{ color: theme.muted }}>Field, shop, and foreman keep the easy PIN. Office roles are admin, PM, superintendent, and safety.</Text>
       </View>
+      <View testID="company-delivery" style={{ gap: 8 }}>
+        <Text style={{ fontWeight: '800' }}>Delivery schedule</Text>
+        <Text style={{ color: theme.muted }}>Shippers and outside-vendor pickup statuses. These are for truck routing, not fabrication.</Text>
+        <TextField label="Shippers, comma separated" value={(draft.delivery?.shippers ?? [draft.shortName, 'Regional Freight', 'Other']).join(', ')} onChangeText={(shippers) => patch({ delivery: { vendorStatuses: draft.delivery?.vendorStatuses ?? ['At Galvanizer', 'To Pick Up - Galvanizer', 'To Pick Up - Coater'], shippers: shippers.split(',').map((item) => item.trim()).filter(Boolean) } })} />
+        <TextField label="Vendor pickup statuses, comma separated" value={(draft.delivery?.vendorStatuses ?? ['At Galvanizer', 'To Pick Up - Galvanizer', 'To Pick Up - Coater']).join(', ')} onChangeText={(vendorStatuses) => patch({ delivery: { shippers: draft.delivery?.shippers ?? [draft.shortName, 'Regional Freight', 'Other'], vendorStatuses: vendorStatuses.split(',').map((item) => item.trim()).filter(Boolean) } })} />
+      </View>
       <Text style={{ fontWeight: '800' }}>Features</Text>
       {(['weather', 'workmax', 'shop'] as const).map((key) => (
         <Pressable key={key} onPress={() => patch({ features: { ...draft.features, [key]: !draft.features[key] } })}>

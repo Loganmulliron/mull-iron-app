@@ -186,7 +186,7 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   const load = handleDemo('/api/shipments', {
     method: 'POST',
     token: shop.token,
-    body: { jobNumber: '260149', loadNumber: '260149-99', pieces: 'X1', shipDate: '2026-12-10', status: 'scheduled' },
+    body: { jobNumber: '260149', loadNumber: '260149-99', pieces: 'X1', shipDate: '2026-12-10', status: 'Scheduled' },
   });
   assert.equal(load.status, 201);
   const delivered = handleDemo(`/api/shipments/${(load.json as { shipment: { id: string } }).shipment.id}/deliver`, {
@@ -195,7 +195,7 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
     body: { note: 'On the dock' },
   });
   assert.equal(delivered.status, 200);
-  assert.equal((delivered.json as { shipment: { status: string } }).shipment.status, 'delivered');
+  assert.equal((delivered.json as { shipment: { status: string } }).shipment.status, 'Delivered');
 
   const hidden = handleDemo('/api/job-hours', { token: worker.token });
   assert.equal(hidden.status, 403);
@@ -227,18 +227,18 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   const moved = handleDemo('/api/shipments/load-260152-2', {
     method: 'PUT',
     token: 'demo.user-parker',
-    body: { board: true, status: 'in_transit' },
+    body: { board: true, status: 'Ready to Ship' },
   });
   assert.equal(moved.status, 200);
   const movedLoad = (moved.json as { shipment: { status: string; history: { by: string; note?: string }[] } }).shipment;
-  assert.equal(movedLoad.status, 'in_transit');
+  assert.equal(movedLoad.status, 'Ready to Ship');
   assert.equal(movedLoad.history.at(-1)?.by, 'Parker Singh');
-  assert.equal(movedLoad.history.at(-1)?.note, 'Shipped');
+  assert.equal(movedLoad.history.at(-1)?.note, 'Ready to Ship');
   setActiveView('foreman');
   const boardBlocked = handleDemo('/api/shipments/load-260152-2', {
     method: 'PUT',
     token: 'demo.user-dana',
-    body: { board: true, status: 'delivered' },
+    body: { board: true, status: 'Delivered' },
   });
   assert.equal(boardBlocked.status, 403);
   setActiveView('shop');
@@ -277,5 +277,32 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   assert.equal(revoke.status, 200);
   const ended = handleDemo('/api/me', { token: shop.token });
   assert.equal(ended.status, 401);
+  setActiveView(null);
+});
+
+test('demo deliveries hide delivered loads and bots can preview a bulk status change', () => {
+  resetDemoStore();
+  setActiveView('shop');
+  const login = handleDemo('/api/auth/login', { method: 'POST', body: { email: 'parker.singh@example.com', password: 'demo1234' } });
+  const token = (login.json as { token: string }).token;
+  const open = handleDemo('/api/deliveries?jobNumber=260149', { token });
+  assert.equal(open.status, 200);
+  assert.equal((open.json as { deliveries: { status: string }[] }).deliveries.every((row) => row.status !== 'Delivered'), true);
+  const all = handleDemo('/api/deliveries?jobNumber=260149&includeDelivered=true', { token });
+  assert.equal((all.json as { deliveries: unknown[] }).deliveries.length > (open.json as { deliveries: unknown[] }).deliveries.length, true);
+  const preview = handleDemo('/api/deliveries/bulk-status', { method: 'POST', token, body: { jobNumber: '260149', toStatus: 'Delivered', dryRun: true } });
+  assert.equal(preview.status, 200);
+  assert.equal((preview.json as { dryRun: boolean; count: number }).dryRun, true);
+  const stillOpen = handleDemo('/api/deliveries?jobNumber=260149', { token });
+  assert.equal((stillOpen.json as { deliveries: unknown[] }).deliveries.length, (open.json as { deliveries: unknown[] }).deliveries.length);
+  const created = handleDemo('/api/me/tokens', { method: 'POST', token, body: { name: 'Bot' } });
+  assert.equal(created.status, 201);
+  const bot = (created.json as { token: string }).token;
+  const viaBot = handleDemo('/api/deliveries?jobNumber=260149', { token: bot });
+  assert.equal(viaBot.status, 200);
+  setActiveView('worker');
+  const worker = handleDemo('/api/auth/pin', { method: 'POST', body: { userId: 'user-marcus', pin: '1111', view: 'worker' } });
+  const blocked = handleDemo('/api/deliveries', { method: 'POST', token: (worker.json as { token: string }).token, body: { jobNumber: '260149', loadNumber: 'X', shipDate: '2026-12-21' } });
+  assert.equal(blocked.status, 403);
   setActiveView(null);
 });

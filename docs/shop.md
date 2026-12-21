@@ -2,26 +2,30 @@
 
 Shop is a company feature. When the shop toggle is off, the Shop section is hidden and the delivery APIs refuse the request.
 
-The Shop hub can hold more pages later, such as a cut list, piece status, and shop safety. The pages that are built now are Deliveries and the Live board.
+Shop is a delivery schedule. It does not track fabrication.
 
 ## Deliveries
 
-Outbound loads are the same records as the per-job Shipping tab. The list covers every job the person can open, in sections for today, the rest of this week, later, and past. Past starts collapsed. A control switches to a list grouped by job. Filters cover job, status, and search.
+Outbound loads are the same records as the per-job Shipping tab and the live board. Hide Delivered is on by default. Search covers job number, project name, load, trailer, contact, and PM. Filters cover status, shipper, truck type, PM, and the date bucket. A control groups the list by job.
 
-Each row shows the job, load number, pieces, weight, truck or trailer, driver, status, and notes. Status labels are Ready, Loaded, Shipped, and Delivered. A row opens the piece list and the status history. Shop, the field superintendent, the project manager, and admin can add or edit a load and advance its status. A foreman sees only loads for jobs they are assigned to, and cannot edit them. Field crew do not see Shop.
+Each load has 13 columns: Job #, Project Name, Load, Trailer #, Status, Shipper / Carrier, Truck Type, Due Date, Delivery Time, Delivery Address, Site Contact(s), Site Contact Number(s), and PM. Pieces, weight, and notes stay optional.
 
-Incoming deliveries are material coming into the shop: supplier, PO, description, expected date, received date, status (Expected, Received, Partial, Issue), and notes.
+Core statuses are Scheduled, Loading, Ready to Ship, and Delivered. Company settings can add outside-vendor pickup statuses, such as At Galvanizer or To Pick Up - Galvanizer, and the shipper list. Truck type is Trailer, Stake Bed, Pickup, or Boom Truck.
 
-Export PDF and Export Excel use the same mailer as the other tables. Ask can answer what is shipping this week from the loads that role can see.
++ Load fills project name, address, site contact, phone, and PM from the job. Those fields stay editable, so a load going to a vendor can use that vendor's address.
+
+Export CSV and Export Excel use the same 13 columns. Import from Excel/CSV reads those columns for admin, shop, project manager, and superintendent, and stays inside the company.
+
+Shop, the field superintendent, the project manager, and admin can add or edit a load. A foreman sees only loads for jobs they are assigned to, and cannot edit them. Field crew do not see Shop.
+
+Incoming deliveries are material coming into the shop.
 
 ## Live board
 
-The live board is the same loads and the same incoming deliveries, laid out for a shop TV or tablet. Columns are Ready, Loaded, Shipped, and Delivered. A card shows the job, load, piece count, weight, truck, driver, planned time, and a short note. A load that is still in the shop after its planned time is marked late.
+Columns are Scheduled, At Vendor / Pick Up, Loading, and Ready to Ship. Delivered stays hidden until Show delivered. Drag, Advance, undo, inline edits, + Load, incoming receipts, full screen, Display mode, and the 20-second refresh stay in place.
 
-Today is the default date. Tomorrow and This week are the other choices. Today also keeps loads from earlier dates that have not shipped. Full screen hides the office navigation. Display mode is read-only, for a wall TV that should not be edited.
+## Bot access
 
-Shop, the field superintendent, the project manager, and admin can drag a card, tap Advance, or tap a field to change the truck, driver, time, notes, pieces, or weight. + Load adds a load with the selected date. A foreman sees only their jobs and cannot edit. Field crew do not see Shop. Every save records who made it and when, on the load history.
-
-The board refreshes about every 20 seconds. In the browser demo, a save writes that company's localStorage key, and another open tab reloads from the storage event. If the browser is offline, the header says so and the last cards stay on screen. A failed save puts the card back and shows the error.
+A signed-in person can create a personal API token and download the bot kit from Settings or Admin. The kit is in `docs/bot-kit/`. Delivery writes are audited with device `API / Bot`.
 
 A PowerFab shipping import is not built. `ShipmentAdapter` in `shared/fieldOps.ts` is the later hook.

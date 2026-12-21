@@ -45,6 +45,7 @@ import {
 } from './security';
 import { filterAudit, needsStepUp, readSecuritySettings, type AuditEvent } from '../../shared/security';
 import { assertMicrosoftClaims, demoModeEnabled, isOfficeAccount, microsoftConfigReady, productionProblems, readMicrosoftConfig } from '../../shared/entra';
+import { readDeliverySettings } from '../../shared/delivery';
 import { bindPairing, issuePairing, readPairing, revokePairing, revokeUserPairings } from './pairing';
 import { companyStore, wrapCompany } from './companyScope';
 import { CO_MULL, type Company } from '../../shared/company';
@@ -53,6 +54,7 @@ import { closeDb, getDb, migrate } from './db';
 import { mountAssistant } from './assistant';
 import { mountHourAlertRoutes, runHourAlertCheck } from './hourAlerts';
 import { mountFieldRoutes } from './fieldRoutes';
+import { mountDeliveryRoutes, userFromApiToken } from './deliveryRoutes';
 import { mountHoursRoutes } from './hoursRoutes';
 import { mountReportRoutes } from './reports';
 import { mountWorkmaxRoutes } from './workmaxRoutes';
@@ -222,6 +224,7 @@ function mapCompany(row: Row): Company {
     },
     security: readSecuritySettings(JSON.parse(String(row.security_json || '{}'))),
     microsoft: readMicrosoftConfig(JSON.parse(String(row.microsoft_json || '{}'))),
+    delivery: readDeliverySettings(JSON.parse(String(row.delivery_json || '{}')), String(row.short_name || row.display_name || 'Company')),
   };
 }
 
@@ -260,23 +263,37 @@ export function buildApp(rawDb: Database) {
     next();
   });
   app.use((req, _res, next) => {
-    let companyId = '';
     const header = String(req.headers.authorization ?? '');
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-    if (token) {
-      try {
-        companyId = readToken(token).companyId ?? '';
-      } catch {
-        companyId = '';
+    void (async () => {
+      let companyId = '';
+      if (token.startsWith('fops_')) {
+        const found = await userFromApiToken(rawDb, token);
+        companyId = found?.companyId ?? '';
+        if (found) (req as typeof req & { apiBot?: boolean }).apiBot = true;
+      } else if (token) {
+        try {
+          companyId = readToken(token).companyId ?? '';
+        } catch {
+          companyId = '';
+        }
       }
-    }
-    companyStore.run(companyId, () => next());
+      companyStore.run(companyId, () => next());
+    })().catch(next);
   });
 
   async function requireUser(req: Request): Promise<User> {
     const header = String(req.headers.authorization ?? '');
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
     if (!token) throw new HttpError(401, 'Sign in required.');
+    if (token.startsWith('fops_')) {
+      const found = await userFromApiToken(rawDb, token);
+      if (!found) throw new HttpError(401, 'Sign in required.');
+      const tokenRows = await rawDb.query('SELECT * FROM users WHERE id = $1 AND active = TRUE', [found.userId]);
+      if (!tokenRows[0]) throw new HttpError(401, 'Sign in required.');
+      (req as Request & { apiBot?: boolean }).apiBot = true;
+      return mapUser(tokenRows[0]);
+    }
     let payload: ReturnType<typeof readToken>;
     try {
       payload = readToken(token);
@@ -413,9 +430,10 @@ export function buildApp(rawDb: Database) {
     await assertStepUp(req, user);
     const security = readSecuritySettings(req.body?.security);
     const microsoft = readMicrosoftConfig(req.body?.microsoft);
+    const delivery = readDeliverySettings(req.body?.delivery, shortName);
     await db.query(
-      `UPDATE companies SET display_name=$1, short_name=$2, logo_full=$3, logo_mark=$4, primary_color=$5, accent_color=$6, timezone=$7, address=$8, assistant_name=$9, email_from_name=$10, email_reply_to=$11, tagline=$12, features_json=$13, security_json=$14, microsoft_json=$15 WHERE id=$16`,
-      [displayName, shortName, logoFull, logoMark, primaryColor, accentColor, timezone, address, assistantName, emailFromName, emailReplyTo, tagline, JSON.stringify(features), JSON.stringify(security), JSON.stringify(microsoft), user.companyId],
+      `UPDATE companies SET display_name=$1, short_name=$2, logo_full=$3, logo_mark=$4, primary_color=$5, accent_color=$6, timezone=$7, address=$8, assistant_name=$9, email_from_name=$10, email_reply_to=$11, tagline=$12, features_json=$13, security_json=$14, microsoft_json=$15, delivery_json=$16 WHERE id=$17`,
+      [displayName, shortName, logoFull, logoMark, primaryColor, accentColor, timezone, address, assistantName, emailFromName, emailReplyTo, tagline, JSON.stringify(features), JSON.stringify(security), JSON.stringify(microsoft), JSON.stringify(delivery), user.companyId],
     );
     const saved = await db.query(`SELECT * FROM companies WHERE id = $1`, [user.companyId]);
     await writeAudit({ companyId: user.companyId ?? CO_MULL, actorId: user.id, actorName: user.name, role: user.role, action: 'company.settings', target: user.companyId ?? '', ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'Company settings saved' });
@@ -1281,6 +1299,7 @@ export function buildApp(rawDb: Database) {
   });
 
   mountFieldRoutes(app, db, { requireUser, requireRole });
+  mountDeliveryRoutes(app, db, rawDb, { requireUser });
   mountReportRoutes(app, db, { requireUser, requireRole });
   mountHoursRoutes(app, db, { requireUser });
   mountAssistant(app, db, { requireUser });

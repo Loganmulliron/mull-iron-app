@@ -62,7 +62,7 @@ export default function ShippingScreen() {
       const data = await api<{ shipment: Shipment }>('/api/shipments', {
         method: 'POST',
         token,
-        body: { jobNumber, jobName, loadNumber, pieces, truck, driver, shipDate, status: 'scheduled' },
+        body: { jobNumber, jobName, loadNumber, pieces: pieces || 'TBD', truck, trailer: truck, driver, shipDate, status: 'Scheduled' },
       });
       setLoads((current) => [data.shipment, ...current]);
       setLoadNumber('');
@@ -127,23 +127,24 @@ export default function ShippingScreen() {
           <View key={load.id} style={{ backgroundColor: theme.white, borderRadius: 16, borderWidth: 1, borderColor: theme.line, padding: 16, gap: 8 }}>
             <Text style={{ fontSize: 18, fontWeight: '700' }}>Load {load.loadNumber}</Text>
             <Text>{load.pieces}</Text>
-            <Text style={{ color: theme.muted }}>{[load.truck, load.driver, load.shipDate].filter(Boolean).join(' · ')}</Text>
+            <Text style={{ color: theme.muted }}>{[load.trailer || load.truck, load.truckType, load.shipper, load.shipDate, load.deliveryTime || load.shipTime, load.pmName].filter(Boolean).join(' · ')}</Text>
+            <Text>{load.deliveryAddress}</Text>
             <Text style={{ color: theme.blue, fontWeight: '700' }}>{statusLabel(load.status)} · {load.source}</Text>
-            {shop && load.status !== 'delivered' ? (
+            {shop && load.status !== 'Delivered' ? (
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                {SHIPMENT_STATUSES.filter((item) => item.id !== 'delivered').map((item) => (
+                {SHIPMENT_STATUSES.filter((item) => item.id !== 'Delivered').map((item) => (
                   <Button key={item.id} label={item.label} tone={load.status === item.id ? 'ink' : 'outline'} onPress={() => void setStatus(load, item.id)} />
                 ))}
               </View>
             ) : null}
-            {field && load.status !== 'delivered' ? (
+            {field && load.status !== 'Delivered' ? (
               <View style={{ gap: 8 }}>
                 <TextField label="Delivery note (optional)" value={note} onChangeText={setNote} />
                 <Button testID={`deliver-${load.id}`} label="Confirm delivery" onPress={() => void deliver(load)} />
                 {Platform.OS === 'web' ? <Text style={{ color: theme.muted, fontSize: 13 }}>A delivery photo can be added when the camera step is wired. The note is saved now.</Text> : null}
               </View>
             ) : null}
-            {load.status === 'delivered' ? (
+            {load.status === 'Delivered' || load.status === 'delivered' ? (
               <Text style={{ color: theme.green, fontWeight: '700' }}>Delivered by {load.deliveredBy}{load.deliveryNote ? ` · ${load.deliveryNote}` : ''}</Text>
             ) : null}
           </View>

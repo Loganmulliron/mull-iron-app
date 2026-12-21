@@ -8,11 +8,14 @@ import { useCompany } from '@/lib/company';
 import { theme } from '@/lib/theme';
 import { MULL_COMPANY } from '../../../../shared/company';
 import { DEFAULT_WIND } from '../../../../shared/compliance';
-import { statusLabel, type Shipment, type ShipmentStatus } from '../../../../shared/fieldOps';
+import { statusLabel, type Shipment } from '../../../../shared/fieldOps';
+import { defaultDeliverySettings } from '../../../../shared/delivery';
 import {
   applyBoardChange,
   BOARD_COLUMNS,
   boardEditable,
+  dropStatus,
+  loadColumn,
   canSeeDeliveries,
   companyClock,
   isLate,
@@ -43,7 +46,9 @@ export default function LiveBoard() {
   const [error, setError] = useState('');
   const [undo, setUndo] = useState<{ label: string; previous: Shipment } | null>(null);
   const [weather, setWeather] = useState<JobForecast | null>(null);
-  const [drag, setDrag] = useState<{ id: string; x: number; y: number; over: ShipmentStatus | null } | null>(null);
+  const [drag, setDrag] = useState<{ id: string; x: number; y: number; over: string | null } | null>(null);
+  const [showDelivered, setShowDelivered] = useState(false);
+  const settings = company.delivery ?? defaultDeliverySettings(company.shortName);
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState({ jobNumber: '260149', jobName: '', pieces: 'TBD', weight: '', truck: '', driver: '', shipTime: '15:00', notes: '' });
   const editing = useRef(false);
@@ -191,7 +196,8 @@ export default function LiveBoard() {
           shipTime: form.shipTime || '15:00',
           weightLb: form.weight ? Number(form.weight) : undefined,
           notes: form.notes,
-          status: 'scheduled',
+          status: 'Scheduled',
+          deliveryTime: form.shipTime || 'TBD',
         },
       });
       setLoads((rows) => [data.shipment, ...rows]);
@@ -229,11 +235,14 @@ export default function LiveBoard() {
           {display ? <Text style={{ color: theme.white, fontWeight: '800' }}>Display only</Text> : null}
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-          {BOARD_COLUMNS.map((column) => (
+          {BOARD_COLUMNS.filter((column) => column.status !== 'delivered' || showDelivered).map((column) => (
             <Text key={column.status} style={{ color: theme.white, fontSize: 16, fontWeight: '700' }}>
-              {column.label} {visible.filter((load) => load.status === column.status).length}
+              {column.label} {visible.filter((load) => loadColumn(load.status, settings) === column.status).length}
             </Text>
           ))}
+          <Pressable testID="board-delivered" onPress={() => setShowDelivered((value) => !value)} style={{ backgroundColor: theme.white, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 }}>
+            <Text style={{ color: theme.blue, fontWeight: '800' }}>{showDelivered ? 'Hide delivered' : 'Show delivered'}</Text>
+          </Pressable>
           <Text style={{ color: theme.white, fontSize: 16 }}>
             {weather ? `Wind ${weather.sustainedMph ?? '—'} mph · ${rainLabel(weather.precipChance)}` : company.features.weather ? 'Weather unavailable' : 'Weather off'}
           </Text>
@@ -269,11 +278,11 @@ export default function LiveBoard() {
       </View>
       <ErrorText text={error} />
       <View style={{ flex: 1, flexDirection: width >= 720 ? 'row' : 'column', gap: 8, padding: 8 }}>
-        {BOARD_COLUMNS.map((column) => (
+        {BOARD_COLUMNS.filter((column) => column.status !== 'delivered' || showDelivered).map((column) => (
           <View key={column.status} testID={`column-${column.status}`} style={{ flex: 1, minHeight: 180, backgroundColor: drag?.over === column.status ? theme.amberBg : theme.brandLight, borderRadius: 12, padding: 8 }}>
             <Text style={{ fontSize: 20, fontWeight: '800', marginBottom: 8 }}>{column.label}</Text>
             <ScrollView contentContainerStyle={{ gap: 8 }}>
-              {visible.filter((load) => load.status === column.status).map((load) => (
+              {visible.filter((load) => loadColumn(load.status, settings) === column.status).map((load) => (
                 <Card
                   key={load.id}
                   load={load}
@@ -356,18 +365,19 @@ export default function LiveBoard() {
       window.removeEventListener('pointerup', up);
       const status = moved ? columnAt(event.clientX, event.clientY) : null;
       setDrag(null);
-      if (status && status !== load.status) void save(load, { status }, `${load.loadNumber} → ${statusLabel(status)}`);
+      const next = status ? dropStatus(status, load.status, settings) : null;
+      if (next && next !== load.status) void save(load, { status: next }, `${load.loadNumber} → ${statusLabel(next)}`);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   }
 }
 
-function columnAt(x: number, y: number): ShipmentStatus | null {
+function columnAt(x: number, y: number): string | null {
   let node = document.elementFromPoint(x, y) as HTMLElement | null;
   while (node) {
     const id = node.getAttribute?.('data-testid') ?? '';
-    if (id.startsWith('column-')) return id.slice('column-'.length) as ShipmentStatus;
+    if (id.startsWith('column-')) return id.slice('column-'.length);
     node = node.parentElement;
   }
   return null;
@@ -395,7 +405,7 @@ function Card({
   onEdit: (active: boolean) => void;
   onDrag: (x: number, y: number) => void;
 }) {
-  const next = load.status === 'scheduled' ? 'loaded' : load.status === 'loaded' ? 'in_transit' : load.status === 'in_transit' ? 'delivered' : null;
+  const next = load.status === 'Scheduled' ? 'Loading' : load.status === 'Loading' ? 'Ready to Ship' : load.status === 'Ready to Ship' ? 'Delivered' : load.status === 'Delivered' ? null : 'Loading';
   return (
     <View
       testID={`board-card-${load.loadNumber}`}
@@ -418,9 +428,12 @@ function Card({
       </View>
       <Text style={{ fontSize: 16, color: theme.muted }}>{shortJobName(load.jobName)}</Text>
       <Text style={{ fontSize: 18, fontWeight: '700' }}>{load.loadNumber} · {pieceCount(load)} pcs · {load.weightLb != null ? `${load.weightLb.toLocaleString('en-US')} lb` : '— lb'}</Text>
-      <Inline label="Truck" value={load.truck} editable={editable} testID={`field-truck-${load.loadNumber}`} onEdit={onEdit} onSave={(truck) => onSave({ truck }, `${load.loadNumber} truck`)} />
-      <Inline label="Driver" value={load.driver} editable={editable} testID={`field-driver-${load.loadNumber}`} onEdit={onEdit} onSave={(driver) => onSave({ driver }, `${load.loadNumber} driver`)} />
-      <Inline label="Time" value={load.shipTime ?? ''} editable={editable} testID={`field-time-${load.loadNumber}`} onEdit={onEdit} onSave={(shipTime) => onSave({ shipTime }, `${load.loadNumber} time`)} />
+      <Text style={{ fontWeight: '700' }}>{statusLabel(load.status)}</Text>
+      <Inline label="Trailer #" value={load.trailer || load.truck} editable={editable} testID={`field-truck-${load.loadNumber}`} onEdit={onEdit} onSave={(trailer) => onSave({ trailer }, `${load.loadNumber} trailer`)} />
+      <Inline label="Shipper" value={load.shipper ?? ''} editable={editable} testID={`field-shipper-${load.loadNumber}`} onEdit={onEdit} onSave={(shipper) => onSave({ shipper }, `${load.loadNumber} shipper`)} />
+      <Inline label="Truck" value={load.truckType ?? ''} editable={editable} testID={`field-type-${load.loadNumber}`} onEdit={onEdit} onSave={(truckType) => onSave({ truckType }, `${load.loadNumber} truck`)} />
+      <Inline label="Due" value={load.shipDate} editable={editable} testID={`field-date-${load.loadNumber}`} onEdit={onEdit} onSave={(shipDate) => onSave({ shipDate }, `${load.loadNumber} date`)} />
+      <Inline label="Time" value={load.deliveryTime || load.shipTime || ''} editable={editable} testID={`field-time-${load.loadNumber}`} onEdit={onEdit} onSave={(deliveryTime) => onSave({ deliveryTime }, `${load.loadNumber} time`)} />
       <Inline label="Pieces" value={load.pieces} editable={editable} testID={`field-pieces-${load.loadNumber}`} onEdit={onEdit} onSave={(pieces) => onSave({ pieces }, `${load.loadNumber} pieces`)} />
       <Inline label="Weight" value={load.weightLb != null ? String(load.weightLb) : ''} editable={editable} testID={`field-weight-${load.loadNumber}`} onEdit={onEdit} onSave={(value) => onSave({ weightLb: Number(value) }, `${load.loadNumber} weight`)} />
       <Inline label="Notes" value={load.notes ?? ''} editable={editable} testID={`field-notes-${load.loadNumber}`} onEdit={onEdit} onSave={(notes) => onSave({ notes }, `${load.loadNumber} notes`)} />

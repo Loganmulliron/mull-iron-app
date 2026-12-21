@@ -15,6 +15,7 @@ import {
 import { canSeeJha, canSubmitJhaPhoto, readPhotoJha } from '../../shared/jhaPhoto';
 import { companyById, MULL_COMPANY } from '../../shared/company';
 import { applyBoardChange, canEditDeliveries, canSeeDeliveries, readBoardCreate, visibleJobNumbers } from '../../shared/shop';
+import { readDeliverySettings, statusAllowed } from '../../shared/delivery';
 import { clientIp, deviceName, writeAudit } from './security';
 import type { User } from '../../shared/types';
 import type { Database, Row } from './db';
@@ -95,18 +96,26 @@ function mapJha(row: Row): Jha {
   };
 }
 
-function mapShipment(row: Row): Shipment {
+export function mapShipment(row: Row): Shipment {
   return {
     id: String(row.id),
     jobNumber: String(row.job_number),
     jobName: String(row.job_name ?? ''),
     loadNumber: String(row.load_number),
     pieces: String(row.pieces),
-    truck: String(row.truck ?? ''),
+    truck: String(row.trailer || row.truck || ''),
+    trailer: String(row.trailer || row.truck || ''),
     driver: String(row.driver ?? ''),
     shipDate: String(row.ship_date),
-    shipTime: String(row.ship_time ?? ''),
+    shipTime: String(row.delivery_time || row.ship_time || ''),
+    deliveryTime: String(row.delivery_time || row.ship_time || ''),
     status: String(row.status) as Shipment['status'],
+    shipper: String(row.shipper ?? ''),
+    truckType: String(row.truck_type ?? ''),
+    deliveryAddress: String(row.delivery_address ?? ''),
+    siteContacts: String(row.site_contacts ?? ''),
+    siteContactPhones: String(row.site_contact_phones ?? ''),
+    pmName: String(row.pm_name ?? ''),
     deliveryNote: String(row.delivery_note ?? ''),
     deliveryPhoto: row.delivery_photo == null || row.delivery_photo === '' ? null : String(row.delivery_photo),
     deliveredAt: row.delivered_at == null ? null : String(row.delivered_at),
@@ -364,9 +373,9 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
     const now = new Date().toISOString();
     await db.query(
       `INSERT INTO shipments
-        (id, job_number, job_name, load_number, pieces, truck, driver, ship_date, ship_time, status, delivery_note, delivery_photo, delivered_at, delivered_by, source, weight_lb, notes, history_json)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'',NULL,NULL,NULL,'demo',$11,$12,$13)`,
-      [id, value.jobNumber, value.jobName, value.loadNumber, value.pieces, value.truck, value.driver, value.shipDate, value.shipTime ?? '', value.status, value.weightLb ?? null, value.notes ?? '', JSON.stringify([{ status: value.status, at: now, by: user.name, note: 'Added' }])],
+        (id, job_number, job_name, load_number, pieces, truck, driver, ship_date, ship_time, status, delivery_note, delivery_photo, delivered_at, delivered_by, source, weight_lb, notes, history_json, trailer, shipper, truck_type, delivery_time, delivery_address, site_contacts, site_contact_phones, pm_name)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'',NULL,NULL,NULL,'demo',$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+      [id, value.jobNumber, value.jobName, value.loadNumber, value.pieces, value.trailer || value.truck, value.driver, value.shipDate, value.deliveryTime || value.shipTime || '', value.status, value.weightLb ?? null, value.notes ?? '', JSON.stringify([{ status: value.status, at: now, by: user.name, note: 'Added' }]), value.trailer || value.truck, value.shipper ?? '', value.truckType ?? '', value.deliveryTime || value.shipTime || '', value.deliveryAddress ?? '', value.siteContacts ?? '', value.siteContactPhones ?? '', value.pmName ?? ''],
     );
     const rows = await db.query('SELECT * FROM shipments WHERE id = $1', [id]);
     res.status(201).json({ shipment: mapShipment(rows[0]) });
@@ -384,7 +393,9 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
     const current = mapShipment(existing[0]);
     let next = current;
     if (req.body?.board) {
-      const board = applyBoardChange(current, req.body, user.name, new Date().toISOString());
+      const companyRows = await db.query('SELECT delivery_json, short_name FROM companies WHERE id = $1', [user.companyId]);
+      const settings = readDeliverySettings(JSON.parse(String(companyRows[0]?.delivery_json || '{}')), String(companyRows[0]?.short_name || 'Company'));
+      const board = applyBoardChange(current, req.body, user.name, new Date().toISOString(), settings);
       if (!board.ok) throw new HttpError(400, board.error);
       next = board.shipment;
     } else {
@@ -395,8 +406,8 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
       next = { ...current, ...parsed.value, history };
     }
     const rows = await db.query(
-      `UPDATE shipments SET load_number=$1, pieces=$2, truck=$3, driver=$4, ship_date=$5, ship_time=$6, status=$7, notes=$8, weight_lb=$9, history_json=$10 WHERE id=$11 RETURNING *`,
-      [next.loadNumber, next.pieces, next.truck, next.driver, next.shipDate, next.shipTime ?? '', next.status, next.notes ?? '', next.weightLb ?? null, JSON.stringify(next.history ?? []), id],
+      `UPDATE shipments SET load_number=$1, pieces=$2, truck=$3, driver=$4, ship_date=$5, ship_time=$6, status=$7, notes=$8, weight_lb=$9, history_json=$10, trailer=$11, shipper=$12, truck_type=$13, delivery_time=$14, delivery_address=$15, site_contacts=$16, site_contact_phones=$17, pm_name=$18, job_name=$19 WHERE id=$20 RETURNING *`,
+      [next.loadNumber, next.pieces, next.trailer || next.truck, next.driver, next.shipDate, next.deliveryTime || next.shipTime || '', next.status, next.notes ?? '', next.weightLb ?? null, JSON.stringify(next.history ?? []), next.trailer || next.truck, next.shipper ?? '', next.truckType ?? '', next.deliveryTime || next.shipTime || '', next.deliveryAddress ?? '', next.siteContacts ?? '', next.siteContactPhones ?? '', next.pmName ?? '', next.jobName, id],
     );
     const shipment = mapShipment(rows[0]);
     if (shipment.status !== current.status) {
@@ -465,7 +476,7 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
     }
     const now = new Date().toISOString();
     await db.query(
-      `UPDATE shipments SET status='delivered', delivery_note=$1, delivery_photo=$2, delivered_at=$3, delivered_by=$4 WHERE id=$5`,
+      `UPDATE shipments SET status='Delivered', delivery_note=$1, delivery_photo=$2, delivered_at=$3, delivered_by=$4 WHERE id=$5`,
       [note, photo, now, user.name, id],
     );
     const rows = await db.query('SELECT * FROM shipments WHERE id = $1', [id]);

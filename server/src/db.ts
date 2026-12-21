@@ -467,6 +467,29 @@ export async function migrate(db: Database): Promise<void> {
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS ship_time TEXT NOT NULL DEFAULT '';
     ALTER TABLE companies ADD COLUMN IF NOT EXISTS security_json TEXT NOT NULL DEFAULT '{}';
     ALTER TABLE companies ADD COLUMN IF NOT EXISTS microsoft_json TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE companies ADD COLUMN IF NOT EXISTS delivery_json TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE shipments ADD COLUMN IF NOT EXISTS trailer TEXT NOT NULL DEFAULT '';
+    ALTER TABLE shipments ADD COLUMN IF NOT EXISTS shipper TEXT NOT NULL DEFAULT '';
+    ALTER TABLE shipments ADD COLUMN IF NOT EXISTS truck_type TEXT NOT NULL DEFAULT '';
+    ALTER TABLE shipments ADD COLUMN IF NOT EXISTS delivery_time TEXT NOT NULL DEFAULT '';
+    ALTER TABLE shipments ADD COLUMN IF NOT EXISTS delivery_address TEXT NOT NULL DEFAULT '';
+    ALTER TABLE shipments ADD COLUMN IF NOT EXISTS site_contacts TEXT NOT NULL DEFAULT '';
+    ALTER TABLE shipments ADD COLUMN IF NOT EXISTS site_contact_phones TEXT NOT NULL DEFAULT '';
+    ALTER TABLE shipments ADD COLUMN IF NOT EXISTS pm_name TEXT NOT NULL DEFAULT '';
+    UPDATE shipments SET status = 'Ready to Ship' WHERE status IN ('scheduled', 'in_transit');
+    UPDATE shipments SET status = 'Loading' WHERE status = 'loaded';
+    UPDATE shipments SET status = 'Delivered' WHERE status = 'delivered';
+    UPDATE shipments SET trailer = truck WHERE trailer = '' AND truck <> '';
+    CREATE TABLE IF NOT EXISTS api_tokens (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      name TEXT NOT NULL DEFAULT 'Bot',
+      token_hash TEXT NOT NULL,
+      prefix TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      revoked BOOLEAN NOT NULL DEFAULT FALSE
+    );
   `);
   const tenantTables = [
     'users', 'job_sites', 'contacts', 'timesheet_weeks', 'timesheet_lines', 'site_plans', 'nonconformances',

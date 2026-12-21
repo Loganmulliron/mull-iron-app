@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Button, ErrorText, TextField, TopBar } from '@/components/ui';
+import { BotKitPanel } from '@/components/BotKitPanel';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { theme } from '@/lib/theme';
@@ -63,8 +64,11 @@ export default function SettingsScreen() {
   if (user && user.role !== 'admin') {
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
-        <TopBar title="Operations" />
-        <Text style={{ padding: 16 }}>Only an admin can change these settings.</Text>
+        <TopBar title="Settings" />
+        <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }}>
+          {token ? <BotKitPanel token={token} admin={false} /> : null}
+          <Text>Only an admin can change operations settings.</Text>
+        </ScrollView>
       </View>
     );
   }
@@ -73,6 +77,7 @@ export default function SettingsScreen() {
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <TopBar title="Operations" subtitle="Wind, digest, and hour alerts" />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 40 }}>
+        {token ? <BotKitPanel token={token} admin /> : null}
         <Text testID="alert-settings" style={{ fontSize: 18, fontWeight: '800' }}>Hour alerts</Text>
         <Text style={{ color: theme.muted }}>Email the job’s project manager and the field superintendent. Field, shop, and foreman are not on that list.</Text>
         <Pressable testID="alert-enabled" onPress={() => setEnabled((value) => !value)} style={{ minHeight: 44, justifyContent: 'center' }}>

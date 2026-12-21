@@ -1,4 +1,5 @@
-import { SHIPMENT_STATUSES, statusLabel, type Shipment, type ShipmentStatus } from './fieldOps';
+import { statusLabel, type Shipment, type ShipmentStatus } from './fieldOps';
+import { boardColumn, defaultDeliverySettings, deliveryMinutes, isVendorStatus, nextDeliveryStatus, normalizeStatus, statusAllowed, type DeliverySettings } from './delivery';
 import type { ViewRole } from './roles';
 import { mondayOf } from './timesheet';
 
@@ -61,19 +62,30 @@ export function inThisWeek(shipDate: string, today: string): boolean {
   return shipDate >= start && shipDate <= end;
 }
 
-export function nextStatus(status: ShipmentStatus): ShipmentStatus | null {
-  if (status === 'scheduled') return 'loaded';
-  if (status === 'loaded') return 'in_transit';
-  if (status === 'in_transit') return 'delivered';
-  return null;
+export function nextStatus(status: ShipmentStatus, settings: DeliverySettings = defaultDeliverySettings('Shop')): ShipmentStatus | null {
+  return nextDeliveryStatus(normalizeStatus(status), settings);
 }
 
-export const BOARD_COLUMNS: { status: ShipmentStatus; label: string }[] = [
-  { status: 'scheduled', label: 'Ready' },
-  { status: 'loaded', label: 'Loaded' },
-  { status: 'in_transit', label: 'Shipped' },
+export const BOARD_COLUMNS: { status: string; label: string }[] = [
+  { status: 'scheduled', label: 'Scheduled' },
+  { status: 'vendor', label: 'At Vendor / Pick Up' },
+  { status: 'loading', label: 'Loading' },
+  { status: 'ready', label: 'Ready to Ship' },
   { status: 'delivered', label: 'Delivered' },
 ];
+
+export function loadColumn(status: string, settings: DeliverySettings): string {
+  return boardColumn(normalizeStatus(status), settings);
+}
+
+export function dropStatus(column: string, current: string, settings: DeliverySettings): string {
+  if (column === 'scheduled') return 'Scheduled';
+  if (column === 'loading') return 'Loading';
+  if (column === 'ready') return 'Ready to Ship';
+  if (column === 'delivered') return 'Delivered';
+  if (column === 'vendor') return isVendorStatus(normalizeStatus(current), settings) ? normalizeStatus(current) : settings.vendorStatuses[0] ?? 'Loading';
+  return normalizeStatus(current);
+}
 
 export type BoardRange = 'today' | 'tomorrow' | 'week';
 
@@ -100,22 +112,23 @@ export function companyClock(now: Date, timeZone: string): { date: string; minut
 }
 
 export function onBoard(load: { shipDate: string; status: ShipmentStatus }, range: BoardRange, today: string): boolean {
+  const status = normalizeStatus(load.status);
   if (range === 'today') {
     if (load.shipDate === today) return true;
-    return load.shipDate < today && load.status !== 'in_transit' && load.status !== 'delivered';
+    return load.shipDate < today && status !== 'Delivered';
   }
   if (range === 'tomorrow') return load.shipDate === addDays(today, 1);
   return inThisWeek(load.shipDate, today);
 }
 
-export function isLate(load: { shipDate: string; shipTime?: string; status: ShipmentStatus }, now: Date, timeZone: string): boolean {
-  if (load.status === 'in_transit' || load.status === 'delivered') return false;
+export function isLate(load: { shipDate: string; shipTime?: string; deliveryTime?: string; status: ShipmentStatus }, now: Date, timeZone: string): boolean {
+  if (normalizeStatus(load.status) === 'Delivered') return false;
   const clock = companyClock(now, timeZone);
   if (load.shipDate < clock.date) return true;
   if (load.shipDate > clock.date) return false;
-  if (!load.shipTime || !/^\d{2}:\d{2}$/.test(load.shipTime)) return false;
-  const [hour, minute] = load.shipTime.split(':').map(Number);
-  return hour * 60 + minute < clock.minutes;
+  const minutes = deliveryMinutes(load.deliveryTime || load.shipTime);
+  if (minutes == null) return false;
+  return minutes < clock.minutes;
 }
 
 export function pieceCount(load: { pieces: string; pieceList?: { qty: number }[] }): number {
@@ -131,8 +144,17 @@ export function shortJobName(name: string): string {
 export type BoardPatch = {
   status?: ShipmentStatus;
   truck?: string;
+  trailer?: string;
   driver?: string;
   shipTime?: string;
+  deliveryTime?: string;
+  shipper?: string;
+  truckType?: string;
+  deliveryAddress?: string;
+  siteContacts?: string;
+  siteContactPhones?: string;
+  pmName?: string;
+  jobName?: string;
   notes?: string;
   pieces?: string;
   weightLb?: number | null;
@@ -140,13 +162,12 @@ export type BoardPatch = {
   loadNumber?: string;
 };
 
-const TIME_RE = /^\d{2}:\d{2}$/;
-
 export function applyBoardChange(
   load: Shipment,
   patch: BoardPatch,
   by: string,
   at: string,
+  settings: DeliverySettings = defaultDeliverySettings('Shop'),
 ): { ok: true; shipment: Shipment } | { ok: false; error: string } {
   const next: Shipment = {
     ...load,
@@ -154,10 +175,11 @@ export function applyBoardChange(
     history: (load.history ?? []).map((event) => ({ ...event })),
   };
   const notes: string[] = [];
-  if (patch.status != null && patch.status !== load.status) {
-    if (!SHIPMENT_STATUSES.some((item) => item.id === patch.status)) return { ok: false, error: 'Pick a status.' };
-    next.status = patch.status;
-    notes.push(statusLabel(patch.status));
+  if (patch.status != null && normalizeStatus(patch.status) !== normalizeStatus(load.status)) {
+    const status = normalizeStatus(patch.status);
+    if (!statusAllowed(status, settings) && !isVendorStatus(status, settings)) return { ok: false, error: 'Pick a status.' };
+    next.status = status;
+    notes.push(statusLabel(status));
   }
   if (patch.loadNumber != null && patch.loadNumber.trim() !== load.loadNumber) {
     const loadNumber = patch.loadNumber.trim().slice(0, 40);
@@ -166,24 +188,53 @@ export function applyBoardChange(
     notes.push(`Load ${loadNumber}`);
   }
   if (patch.pieces != null && patch.pieces.trim() !== load.pieces) {
-    const pieces = patch.pieces.trim().slice(0, 400);
-    if (!pieces) return { ok: false, error: 'List the pieces or marks on this load.' };
-    next.pieces = pieces;
-    notes.push(`Pieces ${pieces}`);
+    next.pieces = patch.pieces.trim().slice(0, 400);
+    notes.push(next.pieces ? `Pieces ${next.pieces}` : 'Pieces cleared');
   }
-  if (patch.truck != null && patch.truck.trim() !== load.truck) {
-    next.truck = patch.truck.trim().slice(0, 80);
-    notes.push(next.truck ? `Truck ${next.truck}` : 'Truck cleared');
+  const trailer = patch.trailer ?? patch.truck;
+  if (trailer != null && trailer.trim() !== (load.trailer || load.truck)) {
+    next.trailer = trailer.trim().slice(0, 80);
+    next.truck = next.trailer;
+    notes.push(next.trailer ? `Trailer ${next.trailer}` : 'Trailer cleared');
   }
   if (patch.driver != null && patch.driver.trim() !== load.driver) {
     next.driver = patch.driver.trim().slice(0, 80);
     notes.push(next.driver ? `Driver ${next.driver}` : 'Driver cleared');
   }
-  if (patch.shipTime != null && patch.shipTime.trim() !== (load.shipTime ?? '')) {
-    const shipTime = patch.shipTime.trim();
-    if (shipTime && !TIME_RE.test(shipTime)) return { ok: false, error: 'Enter the time as HH:MM.' };
-    next.shipTime = shipTime;
-    notes.push(shipTime ? `Time ${shipTime}` : 'Time cleared');
+  const deliveryTime = patch.deliveryTime ?? patch.shipTime;
+  if (deliveryTime != null && deliveryTime.trim() !== (load.deliveryTime || load.shipTime || '')) {
+    const nextTime = deliveryTime.trim().slice(0, 20) || 'TBD';
+    next.deliveryTime = nextTime;
+    next.shipTime = nextTime;
+    notes.push(`Time ${nextTime}`);
+  }
+  if (patch.shipper != null && patch.shipper.trim() !== (load.shipper ?? '')) {
+    next.shipper = patch.shipper.trim().slice(0, 80);
+    notes.push(next.shipper ? `Shipper ${next.shipper}` : 'Shipper cleared');
+  }
+  if (patch.truckType != null && patch.truckType.trim() !== (load.truckType ?? '')) {
+    next.truckType = patch.truckType.trim().slice(0, 40);
+    notes.push(next.truckType ? `Truck ${next.truckType}` : 'Truck type cleared');
+  }
+  if (patch.deliveryAddress != null && patch.deliveryAddress.trim() !== (load.deliveryAddress ?? '')) {
+    next.deliveryAddress = patch.deliveryAddress.trim().slice(0, 200);
+    notes.push('Address');
+  }
+  if (patch.siteContacts != null && patch.siteContacts.trim() !== (load.siteContacts ?? '')) {
+    next.siteContacts = patch.siteContacts.trim().slice(0, 160);
+    notes.push('Contact');
+  }
+  if (patch.siteContactPhones != null && patch.siteContactPhones.trim() !== (load.siteContactPhones ?? '')) {
+    next.siteContactPhones = patch.siteContactPhones.trim().slice(0, 80);
+    notes.push('Contact number');
+  }
+  if (patch.pmName != null && patch.pmName.trim() !== (load.pmName ?? '')) {
+    next.pmName = patch.pmName.trim().slice(0, 80);
+    notes.push('PM');
+  }
+  if (patch.jobName != null && patch.jobName.trim() !== load.jobName) {
+    next.jobName = patch.jobName.trim().slice(0, 120);
+    notes.push('Project');
   }
   if (patch.shipDate != null && patch.shipDate !== load.shipDate) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(patch.shipDate)) return { ok: false, error: 'Enter the ship date as YYYY-MM-DD.' };
@@ -207,15 +258,14 @@ export function readBoardCreate(body: unknown): { ok: true; value: Omit<Shipment
   const raw = (body ?? {}) as Record<string, unknown>;
   const jobNumber = String(raw.jobNumber ?? '').trim().slice(0, 40);
   const loadNumber = String(raw.loadNumber ?? '').trim().slice(0, 40);
-  const pieces = String(raw.pieces ?? 'TBD').trim().slice(0, 400) || 'TBD';
+  const pieces = String(raw.pieces ?? '').trim().slice(0, 400);
   const shipDate = String(raw.shipDate ?? '').trim();
-  const status = String(raw.status ?? 'scheduled') as ShipmentStatus;
-  const shipTime = String(raw.shipTime ?? '').trim();
+  const status = normalizeStatus(raw.status ?? 'Scheduled');
+  const shipTime = String(raw.deliveryTime ?? raw.shipTime ?? 'TBD').trim() || 'TBD';
   if (!jobNumber) return { ok: false, error: 'Pick a job.' };
   if (!loadNumber) return { ok: false, error: 'Enter a load number.' };
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(shipDate)) return { ok: false, error: 'Enter the ship date as YYYY-MM-DD.' };
-  if (shipTime && !TIME_RE.test(shipTime)) return { ok: false, error: 'Enter the time as HH:MM.' };
-  if (!SHIPMENT_STATUSES.some((item) => item.id === status)) return { ok: false, error: 'Pick a status.' };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(shipDate)) return { ok: false, error: 'Enter the due date as YYYY-MM-DD.' };
+  if (!status) return { ok: false, error: 'Pick a status.' };
   const weight = raw.weightLb == null || raw.weightLb === '' ? undefined : Number(raw.weightLb);
   if (weight != null && (!Number.isFinite(weight) || weight < 0)) return { ok: false, error: 'Enter the weight in pounds.' };
   return {
@@ -225,14 +275,22 @@ export function readBoardCreate(body: unknown): { ok: true; value: Omit<Shipment
       jobName: String(raw.jobName ?? '').trim().slice(0, 120),
       loadNumber,
       pieces,
-      truck: String(raw.truck ?? '').trim().slice(0, 80),
+      truck: String(raw.trailer ?? raw.truck ?? '').trim().slice(0, 80),
+      trailer: String(raw.trailer ?? raw.truck ?? '').trim().slice(0, 80),
       driver: String(raw.driver ?? '').trim().slice(0, 80),
       shipDate,
       shipTime,
+      deliveryTime: shipTime,
       status,
       deliveryNote: '',
       weightLb: weight == null ? undefined : Math.round(weight),
       notes: String(raw.notes ?? '').trim().slice(0, 240),
+      shipper: String(raw.shipper ?? '').trim().slice(0, 80),
+      truckType: String(raw.truckType ?? '').trim().slice(0, 40),
+      deliveryAddress: String(raw.deliveryAddress ?? '').trim().slice(0, 200),
+      siteContacts: String(raw.siteContacts ?? '').trim().slice(0, 160),
+      siteContactPhones: String(raw.siteContactPhones ?? '').trim().slice(0, 80),
+      pmName: String(raw.pmName ?? '').trim().slice(0, 80),
     },
   };
 }

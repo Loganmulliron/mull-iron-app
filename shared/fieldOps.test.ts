@@ -23,5 +23,6 @@ test('field records keep a source and reject a bad delivery update', () => {
     shipDate: '2026-12-09',
     status: 'delivered',
   });
-  assert.equal(delivered.ok, false);
+  assert.equal(delivered.ok, true);
+  if (delivered.ok) assert.equal(delivered.value.status, 'Delivered');
 });

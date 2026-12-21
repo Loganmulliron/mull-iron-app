@@ -133,7 +133,7 @@ export function answerDemoQuestion(
   if (/shipping this week|what'?s shipping/.test(text)) {
     if (view && !canSeeDeliveries(view)) return { answer: 'Shop deliveries are not on your role.', links: [], report: null };
     const rows = shipments.filter((load) => inThisWeek(load.shipDate, today));
-    const list = rows.map((load) => `${load.shipDate} job ${load.jobNumber} ${load.loadNumber} (${statusLabel(load.status as 'scheduled')})`).join('; ') || 'nothing this week';
+    const list = rows.map((load) => `${load.shipDate} job ${load.jobNumber} ${load.loadNumber} ${'trailer' in load ? String((load as { trailer?: string }).trailer ?? '') : ''} ${'truckType' in load ? String((load as { truckType?: string }).truckType ?? '') : ''} ${'shipper' in load ? String((load as { shipper?: string }).shipper ?? '') : ''} ${'pmName' in load ? String((load as { pmName?: string }).pmName ?? '') : ''} (${statusLabel(load.status)})`).join('; ') || 'nothing this week';
     return { answer: `Shipping this week: ${list}.`, links: [{ label: 'Deliveries', href: '/shop/deliveries' }], report };
   }
 

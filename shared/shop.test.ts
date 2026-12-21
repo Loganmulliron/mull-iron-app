@@ -28,13 +28,13 @@ test('shop deliveries follow role and tenant job lists', () => {
   assert.equal(boardEditable('foreman', false), false);
   assert.equal(boardEditable('worker', false), false);
   const now = new Date('2026-12-15T20:47:00Z');
-  assert.equal(isLate({ status: 'loaded', shipDate: '2026-12-15', shipTime: '07:30' }, now, 'America/New_York'), true);
-  assert.equal(isLate({ status: 'scheduled', shipDate: '2026-12-15', shipTime: '16:30' }, now, 'America/New_York'), false);
-  assert.equal(isLate({ status: 'in_transit', shipDate: '2026-12-15', shipTime: '07:30' }, now, 'America/New_York'), false);
-  assert.equal(onBoard({ shipDate: '2026-12-15', status: 'loaded' }, 'today', '2026-12-15'), true);
-  assert.equal(onBoard({ shipDate: '2026-12-14', status: 'scheduled' }, 'today', '2026-12-15'), true);
-  assert.equal(onBoard({ shipDate: '2026-12-14', status: 'in_transit' }, 'today', '2026-12-15'), false);
-  assert.equal(onBoard({ shipDate: '2026-12-16', status: 'scheduled' }, 'tomorrow', '2026-12-15'), true);
+  assert.equal(isLate({ status: 'Loading', shipDate: '2026-12-15', shipTime: '07:30' }, now, 'America/New_York'), true);
+  assert.equal(isLate({ status: 'Ready to Ship', shipDate: '2026-12-15', shipTime: '16:30' }, now, 'America/New_York'), false);
+  assert.equal(isLate({ status: 'Delivered', shipDate: '2026-12-15', shipTime: '07:30' }, now, 'America/New_York'), false);
+  assert.equal(onBoard({ shipDate: '2026-12-15', status: 'Loading' }, 'today', '2026-12-15'), true);
+  assert.equal(onBoard({ shipDate: '2026-12-14', status: 'Ready to Ship' }, 'today', '2026-12-15'), true);
+  assert.equal(onBoard({ shipDate: '2026-12-14', status: 'Delivered' }, 'today', '2026-12-15'), false);
+  assert.equal(onBoard({ shipDate: '2026-12-16', status: 'Scheduled' }, 'tomorrow', '2026-12-15'), true);
   assert.equal(pieceCount({ pieces: 'B12, B14', pieceList: [{ qty: 2 }, { qty: 4 }] }), 6);
   const load = {
     id: 'load-1',
@@ -46,7 +46,7 @@ test('shop deliveries follow role and tenant job lists', () => {
     driver: 'Sam',
     shipDate: '2026-12-15',
     shipTime: '07:30',
-    status: 'loaded',
+    status: 'Loading',
     deliveryNote: '',
     deliveryPhoto: null,
     deliveredAt: null,
@@ -54,15 +54,15 @@ test('shop deliveries follow role and tenant job lists', () => {
     source: 'demo',
     history: [],
   } satisfies Shipment;
-  const moved = applyBoardChange(load, { status: 'in_transit' }, 'Parker Singh', '2026-12-15T20:00:00.000Z');
+  const moved = applyBoardChange(load, { status: 'Ready to Ship' }, 'Parker Singh', '2026-12-15T20:00:00.000Z');
   assert.equal(moved.ok, true);
   if (moved.ok) {
-    assert.equal(moved.shipment.status, 'in_transit');
+    assert.equal(moved.shipment.status, 'Ready to Ship');
     assert.equal(moved.shipment.history?.[0]?.by, 'Parker Singh');
-    assert.equal(moved.shipment.history?.[0]?.note, 'Shipped');
+    assert.equal(moved.shipment.history?.[0]?.note, 'Ready to Ship');
   }
   const edited = applyBoardChange(load, { truck: 'Example trailer 9' }, 'Parker Singh', '2026-12-15T20:01:00.000Z');
   assert.equal(edited.ok, true);
   if (edited.ok) assert.match(edited.shipment.history?.[0]?.note ?? '', /trailer 9/);
-  assert.equal(load.status, 'loaded');
+  assert.equal(load.status, 'Loading');
 });

@@ -55,7 +55,8 @@ export type Jha = {
   submittedById?: string | null;
 };
 
-export type ShipmentStatus = 'scheduled' | 'loaded' | 'in_transit' | 'delivered';
+/** Stored as the shop label, such as `Ready to Ship` or a company vendor status. */
+export type ShipmentStatus = string;
 
 /** `demo` is typed in the app. `import` is reserved for fabrication software. */
 export type ShipmentSource = 'demo' | 'import';
@@ -72,6 +73,14 @@ export type Shipment = {
   /** Planned time at the shop, `HH:MM` in the company timezone. */
   shipTime?: string;
   status: ShipmentStatus;
+  trailer?: string;
+  shipper?: string;
+  truckType?: string;
+  deliveryTime?: string;
+  deliveryAddress?: string;
+  siteContacts?: string;
+  siteContactPhones?: string;
+  pmName?: string;
   deliveryNote: string;
   deliveryPhoto: string | null;
   deliveredAt: string | null;
@@ -87,10 +96,10 @@ export type LoadPiece = { mark: string; qty: number; weightLb: number };
 export type LoadEvent = { status: ShipmentStatus; at: string; by: string; note?: string };
 
 export const SHIPMENT_STATUSES: { id: ShipmentStatus; label: string }[] = [
-  { id: 'scheduled', label: 'Ready' },
-  { id: 'loaded', label: 'Loaded' },
-  { id: 'in_transit', label: 'Shipped' },
-  { id: 'delivered', label: 'Delivered' },
+  { id: 'Scheduled', label: 'Scheduled' },
+  { id: 'Loading', label: 'Loading' },
+  { id: 'Ready to Ship', label: 'Ready to Ship' },
+  { id: 'Delivered', label: 'Delivered' },
 ];
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -116,6 +125,11 @@ function text(value: unknown, max: number): string {
 }
 
 export function statusLabel(status: ShipmentStatus): string {
+  if (status === 'scheduled') return 'Ready to Ship';
+  if (status === 'loaded') return 'Loading';
+  if (status === 'in_transit') return 'Ready to Ship';
+  if (status === 'delivered') return 'Delivered';
+  if (status === 'Not started' || status === 'Fabrication') return 'Scheduled';
   return SHIPMENT_STATUSES.find((item) => item.id === status)?.label ?? status;
 }
 
@@ -180,13 +194,13 @@ export function readShipmentInput(body: unknown): { ok: true; value: Omit<Shipme
   const loadNumber = text(raw.loadNumber, 40);
   const pieces = text(raw.pieces, 400);
   const shipDate = text(raw.shipDate, 10);
-  const status = String(raw.status ?? 'scheduled') as ShipmentStatus;
+  const status = statusLabel(String(raw.status ?? 'Scheduled'));
   if (!jobNumber) return { ok: false, error: 'Pick a job.' };
   if (loadNumber.length < 1) return { ok: false, error: 'Enter a load number.' };
-  if (pieces.length < 1) return { ok: false, error: 'List the pieces or marks on this load.' };
-  if (!DATE_RE.test(shipDate)) return { ok: false, error: 'Enter the ship date as YYYY-MM-DD.' };
-  if (!SHIPMENT_STATUSES.some((item) => item.id === status)) return { ok: false, error: 'Pick a status.' };
-  if (status === 'delivered') return { ok: false, error: 'The site confirms delivery.' };
+  if (!DATE_RE.test(shipDate)) return { ok: false, error: 'Enter the due date as YYYY-MM-DD.' };
+  if (!status) return { ok: false, error: 'Pick a status.' };
+  const trailer = text(raw.trailer ?? raw.truck, 80);
+  const deliveryTime = text(raw.deliveryTime ?? raw.shipTime, 20) || 'TBD';
   return {
     ok: true,
     value: {
@@ -194,10 +208,21 @@ export function readShipmentInput(body: unknown): { ok: true; value: Omit<Shipme
       jobName: text(raw.jobName, 120),
       loadNumber,
       pieces,
-      truck: text(raw.truck, 80),
+      truck: trailer,
+      trailer,
       driver: text(raw.driver, 80),
       shipDate,
+      shipTime: deliveryTime,
+      deliveryTime,
       status,
+      shipper: text(raw.shipper, 80),
+      truckType: text(raw.truckType, 40),
+      deliveryAddress: text(raw.deliveryAddress, 200),
+      siteContacts: text(raw.siteContacts, 160),
+      siteContactPhones: text(raw.siteContactPhones, 80),
+      pmName: text(raw.pmName, 80),
+      notes: text(raw.notes, 240),
+      weightLb: raw.weightLb == null || raw.weightLb === '' ? undefined : Number(raw.weightLb),
     },
   };
 }

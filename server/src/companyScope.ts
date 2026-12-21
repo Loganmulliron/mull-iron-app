@@ -28,6 +28,7 @@ const TENANT_TABLES = new Set([
   'jhas',
   'shipments',
   'shop_receipts',
+  'api_tokens',
 ]);
 
 const ALIAS_WORDS = new Set(['set', 'where', 'join', 'left', 'right', 'inner', 'outer', 'on', 'order', 'group', 'limit', 'returning', 'values', 'select', 'as']);

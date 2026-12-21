@@ -310,7 +310,7 @@ export function routeField(
     if (!shipment) throw new FieldHttp(404, 'Load not found.');
     const photo = body.photoDataUrl ? String(body.photoDataUrl) : null;
     if (photo && (!photo.startsWith('data:image/') || photo.length > 500_000)) throw new FieldHttp(400, 'Photo is too large.');
-    shipment.status = 'delivered';
+    shipment.status = 'Delivered';
     shipment.deliveryNote = String(body.note ?? '').trim().slice(0, 500);
     shipment.deliveryPhoto = photo;
     shipment.deliveredAt = new Date().toISOString();
