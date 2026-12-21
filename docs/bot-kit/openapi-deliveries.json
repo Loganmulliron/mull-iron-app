@@ -25,7 +25,8 @@
             "name": "status",
             "in": "query",
             "schema": {
-              "type": "string"
+              "type": "string",
+              "description": "Not started, Fabrication, Loading, Ready to Ship, Delivered, or a company vendor status"
             }
           },
           {

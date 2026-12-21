@@ -2,7 +2,7 @@
 
 Shop is a company feature. When the shop toggle is off, the Shop section is hidden and the delivery APIs refuse the request.
 
-Shop is a delivery schedule. It does not track fabrication.
+Shop is a delivery schedule. Fabrication is a status on that schedule, matching the delivery sheet.
 
 ## Deliveries
 
@@ -10,7 +10,7 @@ Outbound loads are the same records as the per-job Shipping tab and the live boa
 
 Each load has 13 columns: Job #, Project Name, Load, Trailer #, Status, Shipper / Carrier, Truck Type, Due Date, Delivery Time, Delivery Address, Site Contact(s), Site Contact Number(s), and PM. Pieces, weight, and notes stay optional.
 
-Core statuses are Scheduled, Loading, Ready to Ship, and Delivered. Company settings can add outside-vendor pickup statuses, such as At Galvanizer or To Pick Up - Galvanizer, and the shipper list. Truck type is Trailer, Stake Bed, Pickup, or Boom Truck.
+Core statuses are Not started, Fabrication, Loading, Ready to Ship, and Delivered. Company settings can add outside-vendor pickup statuses, such as At Galvanizer or To Pick Up - Galvanizer, and the shipper list. Truck type is Trailer, Stake Bed, Pickup, or Boom Truck.
 
 + Load fills project name, address, site contact, phone, and PM from the job. Those fields stay editable, so a load going to a vendor can use that vendor's address.
 
@@ -22,7 +22,7 @@ Incoming deliveries are material coming into the shop.
 
 ## Live board
 
-Columns are Scheduled, At Vendor / Pick Up, Loading, and Ready to Ship. Delivered stays hidden until Show delivered. Drag, Advance, undo, inline edits, + Load, incoming receipts, full screen, Display mode, and the 20-second refresh stay in place.
+Columns are Not started, Fabrication, At Vendor / Pick Up, Loading, and Ready to Ship. Delivered stays hidden until Show delivered. Drag, Advance, undo, inline edits, + Load, incoming receipts, full screen, Display mode, and the 20-second refresh stay in place.
 
 ## Bot access
 

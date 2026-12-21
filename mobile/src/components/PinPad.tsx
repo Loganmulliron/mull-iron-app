@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { Icon } from '@/components/ui';
 import { theme } from '@/lib/theme';
@@ -35,21 +35,34 @@ export function PinPad({
   onSubmit?: () => void;
   disabled?: boolean;
 }) {
+  const valueRef = useRef(value);
+  const onChangeRef = useRef(onChange);
+  const onSubmitRef = useRef(onSubmit);
+  const disabledRef = useRef(disabled);
+  valueRef.current = value;
+  onChangeRef.current = onChange;
+  onSubmitRef.current = onSubmit;
+  disabledRef.current = disabled;
+
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const onKey = (event: KeyboardEvent) => {
-      const next = applyPinKey(value, event, {
-        disabled,
+      const current = valueRef.current;
+      const next = applyPinKey(current, event, {
+        disabled: disabledRef.current,
         typingElsewhere: typingInField(document.activeElement as HTMLElement | null),
       });
       if (!next) return;
       event.preventDefault();
-      if (next.value !== value) onChange(next.value);
-      if (next.submit) onSubmit?.();
+      if (next.value !== current) {
+        valueRef.current = next.value;
+        onChangeRef.current(next.value);
+      }
+      if (next.submit) onSubmitRef.current?.();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [value, disabled, onChange, onSubmit]);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
 
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'];
   return (
@@ -68,6 +81,7 @@ export function PinPad({
               onPress={() => {
                 if (disabled) return;
                 onChange(key === 'del' ? value.slice(0, -1) : value.length < 4 ? value + key : value);
+                if (Platform.OS === 'web' && typeof document !== 'undefined') (document.activeElement as HTMLElement | null)?.blur?.();
               }}
               style={{ width: 92, height: 64, alignItems: 'center', justifyContent: 'center' }}
             >

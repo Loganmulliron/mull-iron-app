@@ -67,7 +67,8 @@ export function nextStatus(status: ShipmentStatus, settings: DeliverySettings = 
 }
 
 export const BOARD_COLUMNS: { status: string; label: string }[] = [
-  { status: 'scheduled', label: 'Scheduled' },
+  { status: 'not_started', label: 'Not started' },
+  { status: 'fabrication', label: 'Fabrication' },
   { status: 'vendor', label: 'At Vendor / Pick Up' },
   { status: 'loading', label: 'Loading' },
   { status: 'ready', label: 'Ready to Ship' },
@@ -79,7 +80,8 @@ export function loadColumn(status: string, settings: DeliverySettings): string {
 }
 
 export function dropStatus(column: string, current: string, settings: DeliverySettings): string {
-  if (column === 'scheduled') return 'Scheduled';
+  if (column === 'not_started' || column === 'scheduled') return 'Not started';
+  if (column === 'fabrication') return 'Fabrication';
   if (column === 'loading') return 'Loading';
   if (column === 'ready') return 'Ready to Ship';
   if (column === 'delivered') return 'Delivered';
@@ -260,7 +262,7 @@ export function readBoardCreate(body: unknown): { ok: true; value: Omit<Shipment
   const loadNumber = String(raw.loadNumber ?? '').trim().slice(0, 40);
   const pieces = String(raw.pieces ?? '').trim().slice(0, 400);
   const shipDate = String(raw.shipDate ?? '').trim();
-  const status = normalizeStatus(raw.status ?? 'Scheduled');
+  const status = normalizeStatus(raw.status ?? 'Not started');
   const shipTime = String(raw.deliveryTime ?? raw.shipTime ?? 'TBD').trim() || 'TBD';
   if (!jobNumber) return { ok: false, error: 'Pick a job.' };
   if (!loadNumber) return { ok: false, error: 'Enter a load number.' };

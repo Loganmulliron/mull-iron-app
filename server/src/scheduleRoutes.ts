@@ -5,13 +5,16 @@ import { companyById, MULL_COMPANY } from '../../shared/company';
 import {
   canEditSchedule,
   canSeeSchedule,
+  canonicalCategory,
   DEFAULT_CATEGORIES,
   holidaysFromSheet,
+  readScheduleCategories,
   recalculateSchedule,
   renumberWbs,
   scheduleSheetRows,
   tasksFromSheet,
   visibleScheduleJobs,
+  type ScheduleCategory,
   type ScheduleHoliday,
   type ScheduleTask,
 } from '../../shared/schedule';
@@ -41,15 +44,17 @@ trailer<< /Root 1 0 R >>
 }
 
 export function mountScheduleRoutes(app: Express, db: Database, auth: Auth) {
-  async function book(user: User): Promise<{ tasks: ScheduleTask[]; holidays: ScheduleHoliday[] }> {
+  async function book(user: User): Promise<{ tasks: ScheduleTask[]; holidays: ScheduleHoliday[]; categories: ScheduleCategory[] }> {
     const companyId = user.companyId ?? MULL_COMPANY.id;
-    const rows = await db.query('SELECT tasks_json, holidays_json FROM schedule_books WHERE company_id = $1', [companyId]);
+    const rows = await db.query('SELECT tasks_json, holidays_json, categories_json FROM schedule_books WHERE company_id = $1', [companyId]);
     if (!rows[0]) {
       const tasks = companyId === 'co-demo' ? DEMO_SCHEDULE : SEED_SCHEDULE;
-      await db.query('INSERT INTO schedule_books (company_id, tasks_json, holidays_json) VALUES ($1,$2,$3)', [companyId, JSON.stringify(tasks), JSON.stringify(SEED_HOLIDAYS)]);
-      return { tasks, holidays: SEED_HOLIDAYS };
+      await db.query('INSERT INTO schedule_books (company_id, tasks_json, holidays_json, categories_json) VALUES ($1,$2,$3,$4)', [companyId, JSON.stringify(tasks), JSON.stringify(SEED_HOLIDAYS), JSON.stringify(DEFAULT_CATEGORIES)]);
+      return { tasks, holidays: SEED_HOLIDAYS, categories: DEFAULT_CATEGORIES };
     }
-    return { tasks: JSON.parse(String(rows[0].tasks_json)), holidays: JSON.parse(String(rows[0].holidays_json)) };
+    const categories = readScheduleCategories(JSON.parse(String(rows[0].categories_json || '[]')));
+    const tasks = (JSON.parse(String(rows[0].tasks_json)) as ScheduleTask[]).map((task) => ({ ...task, category: canonicalCategory(task.category, categories) }));
+    return { tasks, holidays: JSON.parse(String(rows[0].holidays_json)), categories };
   }
 
   async function save(user: User, tasks: ScheduleTask[], holidays: ScheduleHoliday[]) {
@@ -77,7 +82,7 @@ export function mountScheduleRoutes(app: Express, db: Database, auth: Auth) {
     res.json({
       tasks: data.tasks.filter((task) => allowed.has(task.jobNumber)),
       holidays: data.holidays,
-      categories: DEFAULT_CATEGORIES,
+      categories: data.categories,
       jobs: [...allowed],
     });
   });
@@ -104,7 +109,7 @@ export function mountScheduleRoutes(app: Express, db: Database, auth: Auth) {
       endDate: '',
       contractStart: String(req.body?.contractStart ?? ''),
       contractEnd: String(req.body?.contractEnd ?? ''),
-      category: String(req.body?.category ?? 'Shop'),
+      category: canonicalCategory(String(req.body?.category ?? 'Shop'), data.categories),
       percentDone: Number(req.body?.percentDone ?? 0) || 0,
       priority: 'Normal',
       notes: String(req.body?.notes ?? '').slice(0, 240),
@@ -120,11 +125,20 @@ export function mountScheduleRoutes(app: Express, db: Database, auth: Auth) {
     const data = await book(user);
     const current = data.tasks.find((task) => task.id === String(req.params.id));
     if (!current || !allowed.has(current.jobNumber)) throw new HttpError(404, 'Task not found.');
-    const updated = data.tasks.map((task) => task.id === current.id ? { ...task, ...req.body, id: task.id, jobNumber: task.jobNumber, level: task.level } : task);
+    const updated = data.tasks.map((task) => task.id === current.id ? { ...task, ...req.body, id: task.id, jobNumber: task.jobNumber, level: task.level, category: canonicalCategory(String(req.body?.category ?? task.category), data.categories) } : task);
     const next = recalculateSchedule(updated, data.holidays);
     if (!next.ok) throw new HttpError(400, next.error);
     await save(user, next.tasks, data.holidays);
     res.json({ tasks: next.tasks.filter((item) => allowed.has(item.jobNumber)) });
+  });
+
+  app.put('/api/schedule/categories', async (req, res) => {
+    const { user, view } = await gate(req, true);
+    if (view !== 'admin') throw new HttpError(403, 'You do not have access to that.');
+    const categories = readScheduleCategories(req.body?.categories);
+    await book(user);
+    await db.query('UPDATE schedule_books SET categories_json = $1 WHERE company_id = $2', [JSON.stringify(categories), user.companyId ?? MULL_COMPANY.id]);
+    res.json({ categories });
   });
 
   app.put('/api/schedule/holidays', async (req, res) => {
@@ -156,8 +170,9 @@ export function mountScheduleRoutes(app: Express, db: Database, auth: Auth) {
       if (task.jobNumber && !allowed.has(task.jobNumber)) throw new HttpError(403, 'You do not have access to that job.');
     }
     const data = await book(user);
+    const imported = parsed.tasks.map((task) => ({ ...task, category: canonicalCategory(task.category, data.categories) }));
     const nextHolidays = holidays.length ? holidays : data.holidays;
-    const next = recalculateSchedule(renumberWbs(parsed.tasks), nextHolidays);
+    const next = recalculateSchedule(renumberWbs(imported), nextHolidays);
     if (!next.ok) throw new HttpError(400, next.error);
     await save(user, next.tasks, nextHolidays);
     res.json({ preview, tasks: next.tasks.filter((task) => allowed.has(task.jobNumber)), holidays: nextHolidays });

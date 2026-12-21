@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { applyPinKey, typingInField } from '../../../shared/pinKeys';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -28,6 +28,11 @@ export function RoleStart() {
   const [fullLogin, setFullLogin] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const pinRef = useRef(pin);
+  const busyRef = useRef(busy);
+  const enterPinRef = useRef<(next: string) => Promise<void>>(async () => undefined);
+  pinRef.current = pin;
+  busyRef.current = busy;
 
   useEffect(() => {
     let cancelled = false;
@@ -60,6 +65,7 @@ export function RoleStart() {
       setBusy(false);
     }
   }
+  enterPinRef.current = enterPin;
 
   async function emailSignIn(nextEmail = email, nextPassword = password) {
     setBusy(true);
@@ -76,18 +82,24 @@ export function RoleStart() {
   useEffect(() => {
     if (!person || Platform.OS !== 'web' || typeof window === 'undefined') return;
     const onKey = (event: KeyboardEvent) => {
-      const next = applyPinKey(pin, event, {
-        disabled: busy,
-        typingElsewhere: typingInField(document.activeElement as HTMLElement | null),
+      const active = document.activeElement as HTMLElement | null;
+      const onPinField = active?.getAttribute('data-testid') === 'role-pin' || Boolean(active?.closest?.('[data-testid="role-pin"]'));
+      const current = pinRef.current;
+      const next = applyPinKey(current, event, {
+        disabled: busyRef.current,
+        typingElsewhere: !onPinField && typingInField(active),
       });
       if (!next) return;
       event.preventDefault();
-      if (next.submit) void enterPin(pin);
-      else if (next.value !== pin) void enterPin(next.value);
+      if (next.submit) void enterPinRef.current(current);
+      else if (next.value !== current) {
+        pinRef.current = next.value;
+        void enterPinRef.current(next.value);
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [person, pin, busy]);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [person]);
 
   const names = (role?.people ?? []).filter((item) => item.name.toLowerCase().includes(query.trim().toLowerCase()));
 

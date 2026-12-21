@@ -6,7 +6,10 @@ export type ScheduleCategory = {
   id: string;
   label: string;
   color: string;
+  code: string;
 };
+
+export type ScheduleZoom = 'day' | 'week' | 'month' | 'quarter';
 
 export type ScheduleTask = {
   id: string;
@@ -32,14 +35,76 @@ export type ScheduleTask = {
 
 export type ScheduleHoliday = { date: string; name: string };
 
+export const SUMMARY_BAR_COLOR = '#1F2937';
+export const NEUTRAL_COLOR = '#6B7280';
+
 export const DEFAULT_CATEGORIES: ScheduleCategory[] = [
-  { id: 'drawings', label: 'Drawings / Submittals', color: '#2E7D32' },
-  { id: 'shop', label: 'Shop', color: '#1565C0' },
-  { id: 'subfab', label: 'Sub Fab', color: '#6A1B9A' },
-  { id: 'delivery', label: 'Delivery', color: '#EF6C00' },
-  { id: 'field-structural', label: 'Field - Structural', color: '#1A237E' },
-  { id: 'field-misc', label: 'Field - Misc', color: '#00838F' },
+  { id: 'drawings', label: 'Drawings', color: '#92D050', code: 'G' },
+  { id: 'shop', label: 'Shop', color: '#FFC000', code: 'O' },
+  { id: 'subfab', label: 'Sub Fab', color: '#1F2937', code: 'K' },
+  { id: 'field-structural', label: 'Field - Structural', color: '#E52521', code: 'R' },
+  { id: 'field-misc', label: 'Field - Misc. Metal', color: '#0070C0', code: 'B' },
+  { id: 'delivery', label: 'Delivery', color: '#7030A0', code: 'P' },
+  { id: 'milestone', label: 'Milestone', color: '#1F2937', code: 'M' },
+  { id: 'neutral', label: 'Neutral', color: '#6B7280', code: 'X' },
 ];
+
+const CATEGORY_ALIASES: Record<string, string> = {
+  g: 'Drawings',
+  drawings: 'Drawings',
+  'drawings / submittals': 'Drawings',
+  o: 'Shop',
+  y: 'Shop',
+  shop: 'Shop',
+  k: 'Sub Fab',
+  'sub fab': 'Sub Fab',
+  r: 'Field - Structural',
+  'field - structural': 'Field - Structural',
+  b: 'Field - Misc. Metal',
+  'field - misc': 'Field - Misc. Metal',
+  'field - misc. metal': 'Field - Misc. Metal',
+  'field - misc metal': 'Field - Misc. Metal',
+  p: 'Delivery',
+  delivery: 'Delivery',
+  m: 'Milestone',
+  milestone: 'Milestone',
+  x: 'Neutral',
+  neutral: 'Neutral',
+};
+
+export function readScheduleCategories(value: unknown): ScheduleCategory[] {
+  const incoming = Array.isArray(value) ? value : [];
+  return DEFAULT_CATEGORIES.map((fallback) => {
+    const found = incoming.find((item) => {
+      const row = (item ?? {}) as { id?: unknown; code?: unknown };
+      return String(row.id ?? '') === fallback.id || String(row.code ?? '').toUpperCase() === fallback.code;
+    }) as { label?: unknown; color?: unknown } | undefined;
+    const color = String(found?.color ?? fallback.color).trim();
+    const label = String(found?.label ?? fallback.label).trim() || fallback.label;
+    return { ...fallback, label, color: /^#[0-9A-Fa-f]{6}$/.test(color) ? color.toUpperCase() : fallback.color };
+  });
+}
+
+export function canonicalCategory(value: string, categories: ScheduleCategory[] = DEFAULT_CATEGORIES): string {
+  const raw = value.trim();
+  if (!raw) return 'Shop';
+  const alias = CATEGORY_ALIASES[raw.toLowerCase()];
+  if (alias) {
+    const match = categories.find((item) => item.label === alias || DEFAULT_CATEGORIES.find((base) => base.id === item.id)?.label === alias);
+    return match?.label ?? alias;
+  }
+  const found = categories.find((item) => item.label === raw || item.id === raw || item.code === raw.toUpperCase());
+  return found?.label ?? raw;
+}
+
+export function categoryCode(category: string, categories: ScheduleCategory[] = DEFAULT_CATEGORIES): string {
+  const label = canonicalCategory(category, categories);
+  return categories.find((item) => item.label === label)?.code ?? '';
+}
+
+export function isMilestone(category: string, categories: ScheduleCategory[] = DEFAULT_CATEGORIES): boolean {
+  return categoryCode(category, categories) === 'M';
+}
 
 export function canSeeSchedule(view: ViewRole): boolean {
   return view === 'admin' || view === 'projectManager' || view === 'fieldSuperintendent' || view === 'foreman';
@@ -253,7 +318,99 @@ export function isOverdue(task: ScheduleTask, today: string): boolean {
 }
 
 export function categoryColor(category: string, categories: ScheduleCategory[] = DEFAULT_CATEGORIES): string {
-  return categories.find((item) => item.label === category || item.id === category)?.color ?? '#546E7A';
+  const label = canonicalCategory(category, categories);
+  return categories.find((item) => item.label === label || item.id === category || item.code === category.trim().toUpperCase())?.color ?? NEUTRAL_COLOR;
+}
+
+export function barColor(task: { level: 1 | 2; category: string }, categories: ScheduleCategory[] = DEFAULT_CATEGORIES): string {
+  if (task.level === 1) return categories.find((item) => item.code === 'K')?.color ?? SUMMARY_BAR_COLOR;
+  return categoryColor(task.category, categories);
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export function formatShortDate(iso: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  const [year, month, day] = iso.split('-');
+  return `${Number(month)}/${Number(day)}/${year.slice(2)}`;
+}
+
+export function formatMonthDay(iso: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  const date = parseDate(iso);
+  return `${MONTHS[date.getMonth()]} ${date.getDate()}`;
+}
+
+export function formatDateRange(start: string, end: string): string {
+  return `${formatMonthDay(start)} – ${formatMonthDay(end)}`;
+}
+
+export function weekdayLetter(iso: string): string {
+  return ['S', 'M', 'T', 'W', 'T', 'F', 'S'][parseDate(iso).getDay()] ?? '';
+}
+
+export function mondayOnOrBefore(iso: string): string {
+  const day = parseDate(iso).getDay();
+  return addCalendarDays(iso, day === 0 ? -6 : 1 - day);
+}
+
+export function eachDate(start: string, end: string): string[] {
+  if (!start || !end || end < start) return start ? [start] : [];
+  const days: string[] = [];
+  for (let cursor = start; cursor <= end; cursor = addCalendarDays(cursor, 1)) days.push(cursor);
+  return days;
+}
+
+export type HeaderBand = { label: string; span: number };
+
+export function ganttHeader(start: string, end: string, zoom: ScheduleZoom): { days: string[]; top: HeaderBand[]; mid: HeaderBand[]; bottom: HeaderBand[]; columnDays: number[] } {
+  const days = eachDate(start, end);
+  if (zoom === 'day') {
+    const top: HeaderBand[] = [];
+    let week = 0;
+    for (let index = 0; index < days.length; ) {
+      const monday = mondayOnOrBefore(days[index]);
+      let span = 0;
+      while (index + span < days.length && mondayOnOrBefore(days[index + span]) === monday) span += 1;
+      week += 1;
+      top.push({ label: `Week ${week} · ${formatMonthDay(monday)}`, span });
+      index += span;
+    }
+    return {
+      days,
+      top,
+      mid: days.map((day) => ({ label: String(parseDate(day).getDate()), span: 1 })),
+      bottom: days.map((day) => ({ label: weekdayLetter(day), span: 1 })),
+      columnDays: days.map(() => 1),
+    };
+  }
+  const groups: { key: string; days: string[] }[] = [];
+  for (const day of days) {
+    const date = parseDate(day);
+    const key = zoom === 'week'
+      ? mondayOnOrBefore(day)
+      : zoom === 'month'
+        ? `${date.getFullYear()}-${date.getMonth()}`
+        : `${date.getFullYear()}-Q${Math.floor(date.getMonth() / 3) + 1}`;
+    const last = groups.at(-1);
+    if (last?.key === key) last.days.push(day);
+    else groups.push({ key, days: [day] });
+  }
+  const top: HeaderBand[] = [];
+  for (const group of groups) {
+    const date = parseDate(group.days[0]);
+    const label = zoom === 'week' ? `${MONTHS[date.getMonth()]} ${date.getFullYear()}` : String(date.getFullYear());
+    const last = top.at(-1);
+    if (last?.label === label) last.span += group.days.length;
+    else top.push({ label, span: group.days.length });
+  }
+  const bottom = groups.map((group) => {
+    const date = parseDate(group.days[0]);
+    if (zoom === 'week') return { label: formatMonthDay(mondayOnOrBefore(group.days[0])), span: group.days.length };
+    if (zoom === 'month') return { label: MONTHS[date.getMonth()], span: group.days.length };
+    return { label: `Q${Math.floor(date.getMonth() / 3) + 1}`, span: group.days.length };
+  });
+  return { days, top, mid: [], bottom, columnDays: groups.map((group) => group.days.length) };
 }
 
 export const SCHEDULE_COLUMNS = ['WBS Lvl', 'WBS', 'Task', 'Tons', 'Assign To', 'Predecessors', 'Lead / Lag', 'Start Date', 'Work Days', 'End Date', 'Color', '% Done', 'Priority', 'Contract Start', 'Contract End', 'Job #', 'Notes'];
@@ -272,7 +429,7 @@ export function scheduleSheetRows(tasks: ScheduleTask[]): string[][] {
       task.startDate,
       String(task.workDays),
       task.endDate,
-      task.category,
+      categoryCode(task.category) || task.category,
       String(task.percentDone),
       task.priority,
       task.contractStart,
@@ -327,7 +484,7 @@ export function tasksFromSheet(table: string[][]): { ok: true; tasks: ScheduleTa
       endDate: excelSerialToIso(cell(row, 'end date')),
       contractStart: excelSerialToIso(cell(row, 'contract start')),
       contractEnd: excelSerialToIso(cell(row, 'contract end')),
-      category: cell(row, 'color') || cell(row, 'category') || 'Shop',
+      category: canonicalCategory(cell(row, 'color') || cell(row, 'category') || 'Shop'),
       percentDone: Number(String(cell(row, '% done')).replace('%', '') || 0) || 0,
       priority: (['Low', 'Normal', 'High', 'Critical'].includes(cell(row, 'priority')) ? cell(row, 'priority') : 'Normal') as SchedulePriority,
       notes: cell(row, 'notes'),

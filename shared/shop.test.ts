@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Shipment } from './fieldOps';
-import { applyBoardChange, boardEditable, canEditDeliveries, canSeeDeliveries, deliverySection, inThisWeek, isLate, onBoard, pieceCount, visibleJobNumbers } from './shop';
+import { applyBoardChange, BOARD_COLUMNS, boardEditable, canEditDeliveries, canSeeDeliveries, deliverySection, dropStatus, inThisWeek, isLate, loadColumn, onBoard, pieceCount, visibleJobNumbers } from './shop';
+import { defaultDeliverySettings } from './delivery';
 
 test('shop deliveries follow role and tenant job lists', () => {
   assert.equal(canSeeDeliveries('worker'), false);
@@ -34,7 +35,12 @@ test('shop deliveries follow role and tenant job lists', () => {
   assert.equal(onBoard({ shipDate: '2026-12-15', status: 'Loading' }, 'today', '2026-12-15'), true);
   assert.equal(onBoard({ shipDate: '2026-12-14', status: 'Ready to Ship' }, 'today', '2026-12-15'), true);
   assert.equal(onBoard({ shipDate: '2026-12-14', status: 'Delivered' }, 'today', '2026-12-15'), false);
-  assert.equal(onBoard({ shipDate: '2026-12-16', status: 'Scheduled' }, 'tomorrow', '2026-12-15'), true);
+  assert.equal(onBoard({ shipDate: '2026-12-16', status: 'Not started' }, 'tomorrow', '2026-12-15'), true);
+  assert.deepEqual(BOARD_COLUMNS.map((column) => column.label), ['Not started', 'Fabrication', 'At Vendor / Pick Up', 'Loading', 'Ready to Ship', 'Delivered']);
+  const settings = defaultDeliverySettings('Mull Iron');
+  assert.equal(loadColumn('Fabrication', settings), 'fabrication');
+  assert.equal(dropStatus('fabrication', 'Not started', settings), 'Fabrication');
+  assert.equal(dropStatus('not_started', 'Fabrication', settings), 'Not started');
   assert.equal(pieceCount({ pieces: 'B12, B14', pieceList: [{ qty: 2 }, { qty: 4 }] }), 6);
   const load = {
     id: 'load-1',

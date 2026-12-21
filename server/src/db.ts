@@ -484,6 +484,7 @@ export async function migrate(db: Database): Promise<void> {
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS site_contact_phones TEXT NOT NULL DEFAULT '';
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS pm_name TEXT NOT NULL DEFAULT '';
     UPDATE shipments SET status = 'Ready to Ship' WHERE status IN ('scheduled', 'in_transit');
+    UPDATE shipments SET status = 'Not started' WHERE status = 'Scheduled';
     UPDATE shipments SET status = 'Loading' WHERE status = 'loaded';
     UPDATE shipments SET status = 'Delivered' WHERE status = 'delivered';
     UPDATE shipments SET trailer = truck WHERE trailer = '' AND truck <> '';
@@ -492,6 +493,7 @@ export async function migrate(db: Database): Promise<void> {
       tasks_json TEXT NOT NULL DEFAULT '[]',
       holidays_json TEXT NOT NULL DEFAULT '[]'
     );
+    ALTER TABLE schedule_books ADD COLUMN IF NOT EXISTS categories_json TEXT NOT NULL DEFAULT '[]';
     CREATE TABLE IF NOT EXISTS api_tokens (
       id TEXT PRIMARY KEY,
       company_id TEXT NOT NULL,
