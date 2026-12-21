@@ -399,7 +399,7 @@ export function ganttHeader(start: string, end: string, zoom: ScheduleZoom): { d
   const top: HeaderBand[] = [];
   for (const group of groups) {
     const date = parseDate(group.days[0]);
-    const label = String(date.getFullYear());
+    const label = zoom === 'week' ? `${MONTHS[date.getMonth()]} ${date.getFullYear()}` : String(date.getFullYear());
     const last = top.at(-1);
     if (last?.label === label) last.span += group.days.length;
     else top.push({ label, span: group.days.length });

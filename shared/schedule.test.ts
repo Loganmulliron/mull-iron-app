@@ -76,6 +76,7 @@ test('schedule math, rollups, overdue filter, roles, and workbook round trip', (
   assert.deepEqual(daily.mid.map((item) => item.label), ['14', '15', '16']);
   assert.deepEqual(daily.bottom.map((item) => item.label), ['M', 'T', 'W']);
   assert.equal(ganttHeader('2026-12-14', '2026-12-28', 'week').bottom[0]?.label, 'Dec 14');
+  assert.equal(ganttHeader('2026-12-14', '2026-12-28', 'week').top[0]?.label, 'Dec 2026');
   assert.equal(ganttHeader('2026-12-14', '2027-01-10', 'month').bottom.map((item) => item.label).includes('Jan'), true);
   assert.equal(ganttHeader('2026-12-14', '2027-04-02', 'quarter').bottom.map((item) => item.label).includes('Q1'), true);
   assert.equal(DEFAULT_CATEGORIES.find((item) => item.code === 'P')?.label, 'Delivery');

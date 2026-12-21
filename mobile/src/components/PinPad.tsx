@@ -81,6 +81,7 @@ export function PinPad({
               onPress={() => {
                 if (disabled) return;
                 onChange(key === 'del' ? value.slice(0, -1) : value.length < 4 ? value + key : value);
+                if (Platform.OS === 'web' && typeof document !== 'undefined') (document.activeElement as HTMLElement | null)?.blur?.();
               }}
               style={{ width: 92, height: 64, alignItems: 'center', justifyContent: 'center' }}
             >
