@@ -2,6 +2,8 @@
 
 This page describes the Mull Iron example company. Another company sees the same roles with its own people and jobs.
 
+Each company starts with the built-in role permissions below. The company admin can change a role on Admin → Permissions, or override one person. A company feature toggle still wins: if Shop or Schedule is off, nobody sees it. After that, a person's override wins, then the company's role setting, then the built-in default. The API uses the same order. Only an admin can change permissions, the last admin cannot be removed, and each change is written to Activity.
+
 Roles are assigned by an admin. Choosing a role tile only lists people who already hold that role. The API checks the role on every request, including the view sent as `x-view-as`. One person can hold more than one role and uses **Switch role**. The line **Viewing as** shows the active one.
 
 Demo PIN for every sample person: `1111`. Password: `demo1234`.

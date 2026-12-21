@@ -30,6 +30,7 @@ const TENANT_TABLES = new Set([
   'shop_receipts',
   'api_tokens',
   'schedule_books',
+  'user_permissions',
 ]);
 
 const ALIAS_WORDS = new Set(['set', 'where', 'join', 'left', 'right', 'inner', 'outer', 'on', 'order', 'group', 'limit', 'returning', 'values', 'select', 'as']);

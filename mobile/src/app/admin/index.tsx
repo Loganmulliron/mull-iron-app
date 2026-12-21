@@ -96,6 +96,7 @@ export default function AdminScreen() {
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <Button testID="admin-activity" label="Activity" tone="outline" onPress={() => router.push('/admin/activity')} />
         <Button testID="admin-devices" label="Devices" tone="outline" onPress={() => router.push('/admin/devices')} />
+        <Button testID="admin-permissions" label="Permissions" tone="outline" onPress={() => router.push('/admin/permissions')} />
       </View>
       <ErrorText text={error} />
       {token ? <BotKitPanel token={token} admin /> : null}

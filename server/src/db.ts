@@ -468,6 +468,13 @@ export async function migrate(db: Database): Promise<void> {
     ALTER TABLE companies ADD COLUMN IF NOT EXISTS security_json TEXT NOT NULL DEFAULT '{}';
     ALTER TABLE companies ADD COLUMN IF NOT EXISTS microsoft_json TEXT NOT NULL DEFAULT '{}';
     ALTER TABLE companies ADD COLUMN IF NOT EXISTS delivery_json TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE companies ADD COLUMN IF NOT EXISTS permissions_json TEXT NOT NULL DEFAULT '{}';
+    CREATE TABLE IF NOT EXISTS user_permissions (
+      company_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      overrides_json TEXT NOT NULL DEFAULT '{}',
+      PRIMARY KEY (company_id, user_id)
+    );
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS trailer TEXT NOT NULL DEFAULT '';
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS shipper TEXT NOT NULL DEFAULT '';
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS truck_type TEXT NOT NULL DEFAULT '';

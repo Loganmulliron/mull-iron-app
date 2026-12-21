@@ -13,6 +13,8 @@ import {
 import { localISODate } from '../../shared/timesheet';
 import type { User } from '../../shared/types';
 import type { Database } from './db';
+import { allows } from '../../shared/permissions';
+import { accessFor } from './access';
 import { runHourAlertCheck } from './hourAlerts';
 import { HttpError } from './http';
 
@@ -85,9 +87,9 @@ export function viewFrom(req: Request, user: User): ViewRole {
   return raw as ViewRole;
 }
 
-export function visibleBudgets(user: User, view: ViewRole, ctx: HoursContext): JobBudget[] {
-  if (!canSeeJobHours(view)) return [];
-  if (seesEveryJob(view)) return ctx.budgets;
+export function visibleBudgets(user: User, view: ViewRole, ctx: HoursContext, scope?: 'assigned_only' | 'all_company_jobs'): JobBudget[] {
+  if (!canSeeJobHours(view) && scope !== 'all_company_jobs' && scope !== 'assigned_only') return [];
+  if (scope === 'all_company_jobs' || (!scope && seesEveryJob(view))) return ctx.budgets;
   if (view === 'projectManager') return ctx.budgets.filter((budget) => budget.pmUserId === user.id);
   const own = new Set<string>();
   for (const row of ctx.crew) if (row.userId === user.id) own.add(row.jobNumber);
@@ -117,23 +119,25 @@ export function mountHoursRoutes(app: Express, db: Database, auth: Auth) {
   app.get('/api/job-hours', async (req, res) => {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
-    if (!canSeeJobHours(view)) throw new HttpError(403, 'You do not have access to job hours.');
+    const access = await accessFor(db, user, view);
+    if (!allows(access.job_hours, 'view')) throw new HttpError(403, 'You do not have access to job hours.');
     const from = String(req.query.from ?? '') || undefined;
     const to = String(req.query.to ?? '') || undefined;
     const ctx = await loadHoursContext(db);
-    const jobs = visibleBudgets(user, view, ctx).map((budget) => present(jobSnapshot(budget, ctx.lines, from, to), view, from, to));
+    const jobs = visibleBudgets(user, view, ctx, access.job_scope).map((budget) => present(jobSnapshot(budget, ctx.lines, from, to), view, from, to));
     res.json({ jobs, view });
   });
 
   app.get('/api/job-hours/:job', async (req, res) => {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
-    if (!canSeeJobHours(view)) throw new HttpError(403, 'You do not have access to job hours.');
+    const access = await accessFor(db, user, view);
+    if (!allows(access.job_hours, 'view')) throw new HttpError(403, 'You do not have access to job hours.');
     const job = String(req.params.job);
     const from = String(req.query.from ?? '') || undefined;
     const to = String(req.query.to ?? '') || localISODate(new Date());
     const ctx = await loadHoursContext(db);
-    const budget = visibleBudgets(user, view, ctx).find((item) => item.jobNumber === job);
+    const budget = visibleBudgets(user, view, ctx, access.job_scope).find((item) => item.jobNumber === job);
     if (!budget) throw new HttpError(404, 'That job is not on your list.');
     const snap = jobSnapshot(budget, ctx.lines, from, to);
     res.json({
@@ -147,12 +151,13 @@ export function mountHoursRoutes(app: Express, db: Database, auth: Auth) {
   app.put('/api/job-hours/:job', async (req, res) => {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
-    if (!canEditHoursBudget(view)) throw new HttpError(403, 'You do not have access to that.');
+    if (!allows((await accessFor(db, user, view)).job_hours, 'edit')) throw new HttpError(403, 'You do not have access to that.');
     const job = String(req.params.job);
     const ctx = await loadHoursContext(db);
-    const budget = visibleBudgets(user, view, ctx).find((item) => item.jobNumber === job);
+    const access = await accessFor(db, user, view);
+    const budget = visibleBudgets(user, view, ctx, access.job_scope).find((item) => item.jobNumber === job);
     if (!budget) throw new HttpError(404, 'That job is not on your list.');
-    if (view === 'projectManager' && budget.pmUserId !== user.id) throw new HttpError(403, 'You do not have access to that.');
+    if (access.job_scope !== 'all_company_jobs' && view === 'projectManager' && budget.pmUserId !== user.id) throw new HttpError(403, 'You do not have access to that.');
     const fieldHours = Number(req.body?.fieldHours);
     const shopHours = Number(req.body?.shopHours);
     if (!Number.isFinite(fieldHours) || !Number.isFinite(shopHours) || fieldHours < 0 || shopHours < 0) {

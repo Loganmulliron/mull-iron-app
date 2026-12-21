@@ -18,7 +18,9 @@ import {
   type DeliverySettings,
 } from '../../shared/delivery';
 import { readShipmentInput, type Shipment } from '../../shared/fieldOps';
-import { canEditDeliveries, canSeeDeliveries, visibleJobNumbers } from '../../shared/shop';
+import { visibleJobNumbers } from '../../shared/shop';
+import { allows } from '../../shared/permissions';
+import { accessFor } from './access';
 import { readXlsxTable, writeXlsxTable } from '../../shared/xlsxTable';
 import { DELIVERY_COLUMNS, deliveryCells } from '../../shared/delivery';
 import { botKitFiles } from '../../shared/botKit';
@@ -47,13 +49,15 @@ export function mountDeliveryRoutes(app: Express, db: Database, rawDb: Database,
   }
 
   async function allowedJobs(user: User, view: ReturnType<typeof viewFrom>) {
-    const company = companyById(user.companyId ?? '') ?? MULL_COMPANY;
-    if (!company.features.shop || !canSeeDeliveries(view)) return new Set<string>();
+    const access = await accessFor(db, user, view);
+    if (!allows(access.deliveries, 'view')) return new Set<string>();
     const budgets = await db.query('SELECT job_number, pm_user_id FROM job_budgets');
     const crew = await db.query('SELECT job_number FROM crew_assignments WHERE user_id = $1', [user.id]);
     const all = budgets.map((row) => String(row.job_number));
+    if (access.job_scope === 'all_company_jobs') return new Set(all);
     const pm = budgets.filter((row) => String(row.pm_user_id ?? '') === user.id).map((row) => String(row.job_number));
-    return new Set(visibleJobNumbers(view, user.id, all, crew.map((row) => String(row.job_number)), pm) ?? []);
+    const mine = crew.map((row) => String(row.job_number));
+    return new Set([...pm, ...mine]);
   }
 
   async function visibleLoads(user: User, view: ReturnType<typeof viewFrom>): Promise<Shipment[]> {
@@ -86,7 +90,7 @@ export function mountDeliveryRoutes(app: Express, db: Database, rawDb: Database,
   app.get('/api/deliveries', async (req, res) => {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
-    if (!canSeeDeliveries(view)) throw new HttpError(403, 'You do not have access to that.');
+    if (!allows((await accessFor(db, user, view)).deliveries, 'view')) throw new HttpError(403, 'You do not have access to that.');
     const includeDelivered = queryText(req.query.includeDelivered) === 'true' || queryText(req.query.includeDelivered) === '1';
     const loads = filterDeliveries(await visibleLoads(user, view), {
       jobNumber: queryText(req.query.jobNumber),
@@ -101,7 +105,7 @@ export function mountDeliveryRoutes(app: Express, db: Database, rawDb: Database,
   app.get('/api/shop/delivery-options', async (req, res) => {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
-    if (!canSeeDeliveries(view)) throw new HttpError(403, 'You do not have access to that.');
+    if (!allows((await accessFor(db, user, view)).deliveries, 'view')) throw new HttpError(403, 'You do not have access to that.');
     const settings = await settingsFor(user);
     const allowed = await allowedJobs(user, view);
     const budgets = await db.query('SELECT job_number, job_name, pm_user_id FROM job_budgets');
@@ -133,7 +137,7 @@ export function mountDeliveryRoutes(app: Express, db: Database, rawDb: Database,
   app.post('/api/deliveries', async (req, res) => {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
-    if (!canEditDeliveries(view)) throw new HttpError(403, 'You do not have access to that.');
+    if (!allows((await accessFor(db, user, view)).deliveries, 'edit')) throw new HttpError(403, 'You do not have access to that.');
     const settings = await settingsFor(user);
     const parsed = readShipmentInput(req.body);
     if (!parsed.ok) throw new HttpError(400, parsed.error);
@@ -157,7 +161,7 @@ export function mountDeliveryRoutes(app: Express, db: Database, rawDb: Database,
   app.patch('/api/deliveries/:id', async (req, res) => {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
-    if (!canEditDeliveries(view)) throw new HttpError(403, 'You do not have access to that.');
+    if (!allows((await accessFor(db, user, view)).deliveries, 'edit')) throw new HttpError(403, 'You do not have access to that.');
     const id = String(req.params.id);
     const existing = await db.query('SELECT * FROM shipments WHERE id = $1', [id]);
     if (!existing[0]) throw new HttpError(404, 'Load not found.');
@@ -181,7 +185,7 @@ export function mountDeliveryRoutes(app: Express, db: Database, rawDb: Database,
   app.post('/api/deliveries/bulk-status', async (req, res) => {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
-    if (!canEditDeliveries(view)) throw new HttpError(403, 'You do not have access to that.');
+    if (!allows((await accessFor(db, user, view)).deliveries, 'edit')) throw new HttpError(403, 'You do not have access to that.');
     const toStatus = String(req.body?.toStatus ?? '').trim();
     const settings = await settingsFor(user);
     if (!statusAllowed(toStatus, settings)) throw new HttpError(400, 'Pick a status.');
@@ -203,7 +207,7 @@ export function mountDeliveryRoutes(app: Express, db: Database, rawDb: Database,
   app.get('/api/shop/deliveries/export', async (req, res) => {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
-    if (!canSeeDeliveries(view)) throw new HttpError(403, 'You do not have access to that.');
+    if (!allows((await accessFor(db, user, view)).deliveries, 'view')) throw new HttpError(403, 'You do not have access to that.');
     const loads = (await visibleLoads(user, view)).map(asDeliveryRow);
     const format = queryText(req.query.format) === 'xlsx' ? 'xlsx' : 'csv';
     if (format === 'csv') {
@@ -217,7 +221,7 @@ export function mountDeliveryRoutes(app: Express, db: Database, rawDb: Database,
   app.post('/api/shop/deliveries/import', async (req, res) => {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
-    if (!canEditDeliveries(view)) throw new HttpError(403, 'You do not have access to that.');
+    if (!allows((await accessFor(db, user, view)).deliveries, 'edit')) throw new HttpError(403, 'You do not have access to that.');
     const settings = await settingsFor(user);
     let table: string[][] = [];
     if (typeof req.body?.csv === 'string') table = parseDeliveryCsv(req.body.csv);
@@ -262,6 +266,8 @@ export function mountDeliveryRoutes(app: Express, db: Database, rawDb: Database,
 
   app.post('/api/me/tokens', async (req, res) => {
     const user = await auth.requireUser(req);
+    const view = viewFrom(req, user);
+    if (!allows((await accessFor(db, user, view)).bot_api, 'use')) throw new HttpError(403, 'You do not have access to that.');
     const token = `fops_${randomBytes(24).toString('hex')}`;
     const id = randomUUID();
     await db.query(

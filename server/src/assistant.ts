@@ -3,6 +3,8 @@ import type { Express, Request } from 'express';
 import { SITE_PLANS } from '../../content/sitePlans';
 import { DEFAULT_WIND, expiringCerts, groupByPerson, isSafetyCoordinator, type Certification } from '../../shared/compliance';
 import { canUseAssistant, holds, type ViewRole } from '../../shared/roles';
+import { allows } from '../../shared/permissions';
+import { accessFor } from './access';
 import { canSeeInjury, canSeeTm } from '../../shared/workmax';
 import { companyById, MULL_COMPANY } from '../../shared/company';
 import { canSeeDeliveries, inThisWeek } from '../../shared/shop';
@@ -265,7 +267,7 @@ export function mountAssistant(app: Express, db: Database, auth: Auth) {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
     const assistantName = (companyById(user.companyId) ?? MULL_COMPANY).assistantName;
-    if (!canUseAssistant(view) || !holds(user, view)) throw new HttpError(403, `You do not have access to ${assistantName}.`);
+    if (!allows((await accessFor(db, user, view)).assistant, 'use') || !holds(user, view)) throw new HttpError(403, `You do not have access to ${assistantName}.`);
     const question = String(req.body?.question ?? '').trim();
     if (question.length < 2) throw new HttpError(400, 'Ask a question.');
     await db.query('INSERT INTO assistant_log (id, user_id, question, created_at) VALUES ($1,$2,$3,$4)', [
@@ -326,7 +328,7 @@ export function mountAssistant(app: Express, db: Database, auth: Auth) {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
     const assistantName = (companyById(user.companyId) ?? MULL_COMPANY).assistantName;
-    if (!canUseAssistant(view) || !holds(user, view)) throw new HttpError(403, `You do not have access to ${assistantName}.`);
+    if (!allows((await accessFor(db, user, view)).exports, 'use') || !holds(user, view)) throw new HttpError(403, 'You do not have access to that.');
     const file = await exportReport(db, user, view, (req.body ?? {}) as Record<string, unknown>);
     await writeAudit({ companyId: user.companyId ?? 'co-mull', actorId: user.id, actorName: user.name, role: view, action: 'export', target: String(req.body?.kind ?? 'report'), ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: String(req.body?.jobNumber ?? ''), detail: 'Emailed report' });
     await noteExport(user.companyId ?? 'co-mull', user.id, 0);

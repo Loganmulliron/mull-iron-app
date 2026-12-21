@@ -9,7 +9,9 @@ import { localISODate } from '@/lib/domain';
 import { theme } from '@/lib/theme';
 import { statusLabel, type Shipment } from '../../../../shared/fieldOps';
 import { deliverySearchText, hideDelivered, type JobFill } from '../../../../shared/delivery';
-import { canEditDeliveries, canSeeDeliveries, deliverySection, type DeliverySection, type ShopReceipt } from '../../../../shared/shop';
+import { deliverySection, type DeliverySection, type ShopReceipt } from '../../../../shared/shop';
+import { usePermissions } from '@/lib/permissions';
+import { allows } from '../../../../shared/permissions';
 
 type Options = {
   statuses: string[];
@@ -49,7 +51,8 @@ export default function DeliveriesScreen() {
   const [draft, setDraft] = useState<Partial<Shipment>>({ status: 'Scheduled', deliveryTime: 'TBD', truckType: 'Trailer' });
   const [error, setError] = useState('');
   const today = localISODate(new Date());
-  const editable = view ? canEditDeliveries(view) : false;
+  const permissions = usePermissions();
+  const editable = allows(permissions.deliveries, 'edit');
 
   async function reload() {
     if (!token) return;
@@ -64,7 +67,7 @@ export default function DeliveriesScreen() {
   }
 
   useEffect(() => {
-    if (!token || !view || !canSeeDeliveries(view)) return;
+    if (!token || !view || !allows(permissions.deliveries, 'view')) return;
     void reload().catch((err) => setError(errorText(err)));
   }, [token, view]);
 
@@ -77,7 +80,7 @@ export default function DeliveriesScreen() {
     return !query || deliverySearchText(load).includes(query.trim().toLowerCase());
   }), [loads, hideDone, status, shipper, truckType, pm, bucket, query, today]);
 
-  if (!view || !canSeeDeliveries(view)) {
+  if (!view || !allows(permissions.deliveries, 'view')) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
         <TopBar title="Deliveries" />

@@ -16,6 +16,8 @@ import {
   type ScheduleTask,
 } from '../../shared/schedule';
 import { readXlsxSheets, writeXlsxTable } from '../../shared/xlsxTable';
+import { allows } from '../../shared/permissions';
+import { accessFor } from './access';
 import type { User } from '../../shared/types';
 import type { Database } from './db';
 import { HttpError } from './http';
@@ -57,19 +59,15 @@ export function mountScheduleRoutes(app: Express, db: Database, auth: Auth) {
   async function gate(req: Request, edit: boolean) {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
-    const companyRows = await db.query('SELECT features_json FROM companies WHERE id = $1', [user.companyId]);
-    const features = JSON.parse(String(companyRows[0]?.features_json || '{}')) as { schedule?: boolean };
-    if (features.schedule === false) throw new HttpError(403, 'Schedule is off for this company.');
-    if (!canSeeSchedule(view) || (edit && !canEditSchedule(view))) throw new HttpError(403, 'You do not have access to that.');
+    const access = await accessFor(db, user, view);
+    if (!allows(access.schedule, edit ? 'edit' : 'view')) throw new HttpError(403, 'You do not have access to that.');
     const budgets = await db.query('SELECT job_number, pm_user_id FROM job_budgets');
     const crew = await db.query('SELECT job_number FROM crew_assignments WHERE user_id = $1', [user.id]);
-    const allowed = new Set(visibleScheduleJobs(
-      view,
-      user.id,
-      budgets.map((row) => String(row.job_number)),
-      crew.map((row) => String(row.job_number)),
-      budgets.filter((row) => String(row.pm_user_id ?? '') === user.id).map((row) => String(row.job_number)),
-    ));
+    const all = budgets.map((row) => String(row.job_number));
+    const allowed = new Set(access.job_scope === 'all_company_jobs' ? all : [
+      ...budgets.filter((row) => String(row.pm_user_id ?? '') === user.id).map((row) => String(row.job_number)),
+      ...crew.map((row) => String(row.job_number)),
+    ]);
     return { user, view, allowed };
   }
 

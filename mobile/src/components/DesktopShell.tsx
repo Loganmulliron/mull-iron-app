@@ -8,7 +8,9 @@ import { useAuth } from '@/lib/auth';
 import { useCompany } from '@/lib/company';
 import { theme } from '@/lib/theme';
 import { DESKTOP_BREAKPOINT, desktopNav, isOfficeView } from '../../../shared/desktop';
-import { canUseAssistant, heldRoles, viewLabel, type ViewRole } from '../../../shared/roles';
+import { heldRoles, viewLabel, type ViewRole } from '../../../shared/roles';
+import { usePermissions } from '@/lib/permissions';
+import { allows } from '../../../shared/permissions';
 
 type Filters = { job: string; search: string; setJob: (value: string) => void; setSearch: (value: string) => void };
 const FiltersContext = createContext<Filters>({ job: '', search: '', setJob: () => undefined, setSearch: () => undefined });
@@ -29,6 +31,7 @@ export function useDesktop(): boolean {
 export function DesktopShell({ children }: { children: ReactNode }) {
   const { user, view, setView, signOut } = useAuth();
   const company = useCompany();
+  const permissions = usePermissions();
   const router = useRouter();
   const path = usePathname();
   const [job, setJob] = useState('');
@@ -40,8 +43,11 @@ export function DesktopShell({ children }: { children: ReactNode }) {
   const nav = desktopNav(view).filter((item) => {
     if (item.href === '/weather' && company && !company.features.weather) return false;
     if (item.href === '/integrations' && company && !company.features.workmax) return false;
-    if ((item.href === '/shipping' || item.href === '/shop') && company && !company.features.shop) return false;
-    if (item.href === '/schedule' && company && company.features.schedule === false) return false;
+    if ((item.href === '/shipping' || item.href === '/shop') && !allows(permissions.deliveries, 'view')) return false;
+    if (item.href === '/schedule' && !allows(permissions.schedule, 'view')) return false;
+    if (item.href === '/hours' && !allows(permissions.job_hours, 'view')) return false;
+    if (item.href === '/weather' && !allows(permissions.weather, 'view')) return false;
+    if (item.href === '/certifications' && !allows(permissions.certs, 'view')) return false;
     return true;
   });
   if (view === 'admin' && !nav.some((item) => item.href === '/company')) nav.push({ id: 'company', label: 'Company', href: '/company' });
@@ -83,7 +89,7 @@ export function DesktopShell({ children }: { children: ReactNode }) {
               style={{ flex: 1, maxWidth: 280, height: 36, borderWidth: 1, borderColor: theme.line, borderRadius: 8, paddingHorizontal: 10, color: theme.ink }}
             />
             <View style={{ flex: 1 }} />
-            {office && canUseAssistant(view) ? (
+            {office && allows(permissions.assistant, 'use') ? (
               <Pressable testID="ask-bar" onPress={() => setAsk((value) => !value)} style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
                 <Text style={{ color: theme.blue, fontWeight: '700' }}>{ask ? 'Hide Ask' : company?.assistantName ?? 'Ask'}</Text>
               </Pressable>
@@ -108,7 +114,7 @@ export function DesktopShell({ children }: { children: ReactNode }) {
           ) : null}
           <View style={{ flex: 1, flexDirection: 'row' }}>
             <View style={{ flex: 1 }}>{children}</View>
-            {ask && office && canUseAssistant(view) ? <AskPanel /> : null}
+            {ask && office && allows(permissions.assistant, 'use') ? <AskPanel /> : null}
           </View>
         </View>
       </View>

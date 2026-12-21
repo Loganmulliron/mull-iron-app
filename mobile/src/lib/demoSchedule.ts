@@ -15,6 +15,8 @@ import {
   type ScheduleTask,
 } from '../../../shared/schedule';
 import { readXlsxSheets, writeXlsxTable } from '../../../shared/xlsxTable';
+import { allows } from '../../../shared/permissions';
+import { demoAccess } from './demoPermissions';
 import { defaultView, type ViewRole } from '../../../shared/roles';
 import { getActiveView } from './viewRole';
 import type { User } from './domain';
@@ -44,11 +46,15 @@ export function routeDemoSchedule(db: Db, method: string, path: string, body: Re
   if (!path.startsWith('/api/schedule')) return null;
   const user = requireUser(token);
   const view = ((getActiveView() as ViewRole | null) ?? defaultView(user));
-  if (!canSeeSchedule(view)) throw new DemoScheduleHttp(403, 'You do not have access to that.');
-  if (method !== 'GET' && !canEditSchedule(view)) throw new DemoScheduleHttp(403, 'You do not have access to that.');
+  const access = demoAccess(db as never, user);
+  if (!allows(access.schedule, method === 'GET' ? 'view' : 'edit')) throw new DemoScheduleHttp(403, 'You do not have access to that.');
   ensure(db);
   const budgets = db.budgets ?? (db.companyId === 'co-demo' ? DEMO_BUDGETS : JOB_BUDGETS);
-  const allowed = new Set(visibleScheduleJobs(view, user.id, budgets.map((job) => job.jobNumber), db.crew.filter((row) => row.userId === user.id).map((row) => row.jobNumber), budgets.filter((job) => job.pmUserId === user.id).map((job) => job.jobNumber)));
+  const allJobs = budgets.map((job) => job.jobNumber);
+  const allowed = new Set(access.job_scope === 'all_company_jobs' ? allJobs : [
+    ...budgets.filter((job) => job.pmUserId === user.id).map((job) => job.jobNumber),
+    ...db.crew.filter((row) => row.userId === user.id).map((row) => row.jobNumber),
+  ]);
   const visible = () => (db.scheduleTasks ?? []).filter((task) => allowed.has(task.jobNumber));
 
   if (method === 'GET' && path === '/api/schedule') {

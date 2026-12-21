@@ -10,13 +10,14 @@ import { MULL_COMPANY } from '../../../../shared/company';
 import { DEFAULT_WIND } from '../../../../shared/compliance';
 import { statusLabel, type Shipment } from '../../../../shared/fieldOps';
 import { defaultDeliverySettings } from '../../../../shared/delivery';
+import { usePermissions } from '@/lib/permissions';
+import { allows } from '../../../../shared/permissions';
 import {
   applyBoardChange,
   BOARD_COLUMNS,
   boardEditable,
   dropStatus,
   loadColumn,
-  canSeeDeliveries,
   companyClock,
   isLate,
   onBoard,
@@ -54,7 +55,8 @@ export default function LiveBoard() {
   const editing = useRef(false);
   const zone = company.timezone || 'America/New_York';
   const today = companyClock(now, zone).date;
-  const editable = view ? boardEditable(view, display) : false;
+  const permissions = usePermissions();
+  const editable = allows(permissions.deliveries, 'edit') && !display;
 
   useEffect(() => () => setKiosk(false), [setKiosk]);
 
@@ -93,7 +95,7 @@ export default function LiveBoard() {
   }, [company, zone]);
 
   useEffect(() => {
-    if (!token || !view || !canSeeDeliveries(view)) return;
+    if (!token || !view || !allows(permissions.deliveries, 'view')) return;
     let stop = false;
     async function reload() {
       if (editing.current) return;
@@ -135,7 +137,7 @@ export default function LiveBoard() {
     return row.expectedOn === today || (row.status === 'expected' && row.expectedOn < today);
   });
 
-  if (!view || !canSeeDeliveries(view)) {
+  if (!view || !allows(permissions.deliveries, 'view')) {
     return <View style={{ flex: 1, backgroundColor: theme.bg, padding: 24 }}><Text>You do not have access to the live board.</Text></View>;
   }
 

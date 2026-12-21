@@ -7,7 +7,9 @@ import { useCompany } from '@/lib/company';
 import { downloadExport } from '@/lib/exportFile';
 import { localISODate } from '@/lib/domain';
 import { theme } from '@/lib/theme';
-import { canEditSchedule, canSeeSchedule, categoryColor, isOverdue, type ScheduleCategory, type ScheduleHoliday, type ScheduleTask } from '../../../../shared/schedule';
+import { categoryColor, isOverdue, type ScheduleCategory, type ScheduleHoliday, type ScheduleTask } from '../../../../shared/schedule';
+import { usePermissions } from '@/lib/permissions';
+import { allows } from '../../../../shared/permissions';
 
 type Zoom = 'day' | 'week' | 'month' | 'quarter';
 
@@ -34,7 +36,8 @@ export default function ScheduleScreen() {
   const [preview, setPreview] = useState('');
   const [pendingFile, setPendingFile] = useState('');
   const [error, setError] = useState('');
-  const editable = view ? canEditSchedule(view) : false;
+  const permissions = usePermissions();
+  const editable = allows(permissions.schedule, 'edit');
 
   async function reload() {
     if (!token) return;
@@ -45,7 +48,7 @@ export default function ScheduleScreen() {
   }
 
   useEffect(() => {
-    if (!token || !view || !canSeeSchedule(view)) return;
+    if (!token || !view || !allows(permissions.schedule, 'view')) return;
     void reload().catch((err) => setError(errorText(err)));
   }, [token, view]);
 
@@ -64,7 +67,7 @@ export default function ScheduleScreen() {
     return { start: dates[0] ?? today, end: dates.at(-1) ?? today };
   }, [visible, today]);
 
-  if (!view || !canSeeSchedule(view) || company?.features.schedule === false) {
+  if (!view || !allows(permissions.schedule, 'view')) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
         <TopBar title="Schedule" />

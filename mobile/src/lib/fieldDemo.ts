@@ -13,7 +13,9 @@ import {
   type ToolboxTalk,
 } from '../../../shared/fieldOps';
 import { JOB_BUDGETS } from '../../../content/jobBudgetSeed';
-import { applyBoardChange, canEditDeliveries, canSeeDeliveries, readBoardCreate, visibleJobNumbers } from '../../../shared/shop';
+import { applyBoardChange, readBoardCreate } from '../../../shared/shop';
+import { allows } from '../../../shared/permissions';
+import { demoAccess } from './demoPermissions';
 import { canCloseNcrs, jobsForOffice } from '../../../shared/desktop';
 import { canSeeJha, canSubmitJhaPhoto, readPhotoJha } from '../../../shared/jhaPhoto';
 import { defaultView, type ViewRole } from '../../../shared/roles';
@@ -257,7 +259,8 @@ export function routeField(
   if ((method === 'GET' && path === '/api/shipments') || path === '/api/shop/deliveries') {
     const user = userFrom(token);
     const view = (getActiveView() as ViewRole | null) ?? defaultView(user);
-    if (!canSeeDeliveries(view)) {
+    const access = demoAccess(db as never, user);
+    if (!allows(access.deliveries, 'view')) {
       if (path === '/api/shop/deliveries') throw new FieldHttp(403, 'You do not have access to that.');
       return { status: 200, json: { shipments: [] } };
     }
@@ -265,14 +268,14 @@ export function routeField(
     const all = budgets.map((item) => item.jobNumber);
     const pm = budgets.filter((item) => item.pmUserId === user.id).map((item) => item.jobNumber);
     const mine = db.crew.filter((row) => row.userId === user.id).map((row) => row.jobNumber);
-    const allowed = new Set(visibleJobNumbers(view, user.id, all, mine, pm) ?? []);
+    const allowed = new Set(access.job_scope === 'all_company_jobs' ? all : [...pm, ...mine]);
     const shipments = db.shipments.filter((item) => allowed.has(item.jobNumber) && (!job || item.jobNumber === job)).sort((a, b) => a.shipDate.localeCompare(b.shipDate));
     return { status: 200, json: { shipments } };
   }
   if (method === 'POST' && path === '/api/shipments') {
     const user = userFrom(token);
     const view = (getActiveView() as ViewRole | null) ?? defaultView(user);
-    if (!canEditDeliveries(view)) throw new FieldHttp(403, 'You do not have access to that.');
+    if (!allows(demoAccess(db as never, user).deliveries, 'edit')) throw new FieldHttp(403, 'You do not have access to that.');
     if (body.board) {
       const created = readBoardCreate(body);
       if (!created.ok) throw new FieldHttp(400, created.error);
@@ -321,7 +324,7 @@ export function routeField(
   if (shipMatch && method === 'PUT') {
     const user = userFrom(token);
     const view = (getActiveView() as ViewRole | null) ?? defaultView(user);
-    if (!canEditDeliveries(view)) throw new FieldHttp(403, 'You do not have access to that.');
+    if (!allows(demoAccess(db as never, user).deliveries, 'edit')) throw new FieldHttp(403, 'You do not have access to that.');
     const shipment = db.shipments.find((item) => item.id === decodeURIComponent(shipMatch[1]));
     if (!shipment) throw new FieldHttp(404, 'Load not found.');
     if (body.board) {

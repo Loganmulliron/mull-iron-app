@@ -56,6 +56,7 @@ import { mountHourAlertRoutes, runHourAlertCheck } from './hourAlerts';
 import { mountFieldRoutes } from './fieldRoutes';
 import { mountDeliveryRoutes, userFromApiToken } from './deliveryRoutes';
 import { mountScheduleRoutes } from './scheduleRoutes';
+import { mountPermissionRoutes } from './permissionRoutes';
 import { mountHoursRoutes } from './hoursRoutes';
 import { mountReportRoutes } from './reports';
 import { mountWorkmaxRoutes } from './workmaxRoutes';
@@ -1304,6 +1305,7 @@ export function buildApp(rawDb: Database) {
   mountFieldRoutes(app, db, { requireUser, requireRole });
   mountDeliveryRoutes(app, db, rawDb, { requireUser });
   mountScheduleRoutes(app, db, { requireUser });
+  mountPermissionRoutes(app, db, { requireUser });
   mountReportRoutes(app, db, { requireUser, requireRole });
   mountHoursRoutes(app, db, { requireUser });
   mountAssistant(app, db, { requireUser });

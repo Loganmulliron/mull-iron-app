@@ -11,6 +11,8 @@ import { readPlanInput, type SitePlan } from '../../../shared/plans';
 import { FieldHttp, freshField, routeField } from './fieldDemo';
 import { DemoDeliveryHttp, routeDemoDeliveries } from './demoDeliveries';
 import { DemoScheduleHttp, routeDemoSchedule } from './demoSchedule';
+import { demoAccess, routeDemoPermissions } from './demoPermissions';
+import { allows } from '../../../shared/permissions';
 import { defaultDeliverySettings, readDeliverySettings } from '../../../shared/delivery';
 import { answerDemoQuestion } from '../../../shared/assistantAnswer';
 import { demoReport } from '../../../shared/demoReport';
@@ -95,6 +97,8 @@ type DemoDb = {
   version: 6;
   scheduleTasks?: import('../../../shared/schedule').ScheduleTask[];
   scheduleHolidays?: import('../../../shared/schedule').ScheduleHoliday[];
+  permissionRoles?: Record<string, import('../../../shared/permissions').PermissionOverride>;
+  permissionUsers?: Record<string, import('../../../shared/permissions').PermissionOverride>;
   companyId?: string;
   budgets?: JobBudget[];
   hourAlerts?: import('../../../shared/hourAlerts').StoredAlert[];
@@ -606,8 +610,9 @@ function hourLines(db: DemoDb) {
 
 function visibleBudgets(user: User, view: ViewRole, db: DemoDb): JobBudget[] {
   const budgets = budgetList(db);
-  if (!canSeeJobHours(view)) return [];
-  if (seesEveryJob(view)) return budgets;
+  const access = demoAccess(db, user);
+  if (!allows(access.job_hours, 'view')) return [];
+  if (access.job_scope === 'all_company_jobs') return budgets;
   if (view === 'projectManager') return budgets.filter((budget) => budget.pmUserId === user.id);
   const own = new Set<string>();
   for (const row of db.crew) if (row.userId === user.id) own.add(row.jobNumber);
@@ -753,7 +758,7 @@ function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: R
   const user = requireUser(token);
   const view = activeView(user);
   if (method === 'POST' && path === '/api/assistant/export') {
-    if (!canUseAssistant(view)) throw new DemoHttp(403, `You do not have access to ${companyById(user.companyId ?? CO_MULL)?.assistantName ?? 'Ask'}.`);
+    if (!allows(demoAccess(db, user).assistant, 'use')) throw new DemoHttp(403, `You do not have access to ${companyById(user.companyId ?? CO_MULL)?.assistantName ?? 'Ask'}.`);
     const query: ReportQuery = {
       kind: String(body.kind ?? '') as ReportQuery['kind'],
       format: body.format === 'xlsx' ? 'xlsx' : 'pdf',
@@ -791,7 +796,7 @@ function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: R
   }
   if (method === 'POST' && path === '/api/assistant') {
     const assistantName = companyById(user.companyId ?? CO_MULL)?.assistantName ?? 'Ask';
-    if (!canUseAssistant(view)) throw new DemoHttp(403, `You do not have access to ${assistantName}.`);
+    if (!allows(demoAccess(db, user).assistant, 'use')) throw new DemoHttp(403, `You do not have access to ${assistantName}.`);
     const question = String(body.question ?? '').trim();
     if (question.length < 2) throw new DemoHttp(400, 'Ask a question.');
     const result = answerDemoQuestion(question, user.id, localISODate(new Date()), view, {
@@ -805,7 +810,7 @@ function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: R
     if (user.role !== 'admin' || view !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
     return json(200, { questions: [] });
   }
-  if (!canSeeJobHours(view)) throw new DemoHttp(403, 'You do not have access to job hours.');
+  if (!allows(demoAccess(db, user).job_hours, 'view')) throw new DemoHttp(403, 'You do not have access to job hours.');
   const from = url.searchParams.get('from') || undefined;
   const to = url.searchParams.get('to') || undefined;
   const lines = hourLines(db);
@@ -915,6 +920,16 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     if (delivery) return delivery;
     const schedule = routeDemoSchedule(db, method, path, body, options.token, requireUser, url.searchParams.get('format') ?? '');
     if (schedule) return schedule;
+    if (path === '/api/me/permissions' || path.startsWith('/api/admin/permissions')) {
+      const user = requireUser(options.token);
+      const result = routeDemoPermissions(db, method, path, body, user);
+      if (result) {
+        if (result.status === 200 && method === 'PUT') {
+          pushAudit(db, { actorId: user.id, actorName: user.name, role: user.role, action: path.includes('/users/') ? 'permission.user' : 'permission.role', target: path.split('/').pop() ?? '', ip: 'local', device: 'Web', userAgent: '', outcome: 'ok', jobNumber: '', detail: 'Permissions saved' });
+        }
+        return result;
+      }
+    }
   } catch (error) {
     if (error instanceof DemoDeliveryHttp) throw new DemoHttp(error.status, error.message);
     if (error instanceof DemoScheduleHttp) throw new DemoHttp(error.status, error.message);
@@ -1394,6 +1409,20 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
   } catch (error) {
     if (error instanceof FieldHttp) throw new DemoHttp(error.status, error.message);
     throw error;
+  }
+
+  const roleMatch = path.match(/^\/api\/people\/([^/]+)\/role$/);
+  if (roleMatch && method === 'PUT') {
+    const user = requireUser(options.token);
+    if (user.role !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
+    const id = decodeURIComponent(roleMatch[1]);
+    const target = findTenantUser(id);
+    if (!target || target.companyId !== (user.companyId ?? CO_MULL)) throw new DemoHttp(404, 'Person not found.');
+    if (target.role === 'admin' && String(body.role ?? '') !== 'admin') {
+      const admins = usersForCompany(user.companyId ?? CO_MULL).filter((person) => person.role === 'admin');
+      if (admins.length <= 1) throw new DemoHttp(400, 'The last admin cannot be removed.');
+    }
+    return json(200, { ok: true });
   }
 
   throw new DemoHttp(404, 'Not found.');

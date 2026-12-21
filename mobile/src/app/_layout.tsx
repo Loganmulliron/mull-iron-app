@@ -7,6 +7,7 @@ import { DesktopShell, useDesktop } from '@/components/DesktopShell';
 import { AccessProvider } from '@/lib/access';
 import { CompanyProvider } from '@/lib/company';
 import { AuthProvider, useAuth } from '@/lib/auth';
+import { PermissionProvider } from '@/lib/permissions';
 import { PlansProvider } from '@/lib/plans';
 import { SitesProvider } from '@/lib/sites';
 import { theme } from '@/lib/theme';
@@ -24,6 +25,7 @@ export default function RootLayout() {
       <AccessProvider>
         <CompanyProvider>
         <AuthProvider>
+          <PermissionProvider>
           <SitesProvider>
             <PlansProvider>
               <StatusBar style="light" />
@@ -34,6 +36,7 @@ export default function RootLayout() {
               </AppGate>
             </PlansProvider>
           </SitesProvider>
+          </PermissionProvider>
         </AuthProvider>
         </CompanyProvider>
       </AccessProvider>

@@ -280,6 +280,40 @@ test('browser demo store covers sign-in, timesheets, contacts, and export', () =
   setActiveView(null);
 });
 
+test('demo permissions stay in the company and honor user overrides', () => {
+  resetDemoStore();
+  setActiveView('admin');
+  const admin = handleDemo('/api/auth/login', { method: 'POST', body: { email: 'avery.chen@example.com', password: 'demo1234' } });
+  const adminToken = (admin.json as { token: string }).token;
+  const saved = handleDemo('/api/admin/permissions/roles/foreman', { method: 'PUT', token: adminToken, body: { deliveries: 'edit' } });
+  assert.equal(saved.status, 200);
+  setActiveView('foreman');
+  const foreman = handleDemo('/api/auth/pin', { method: 'POST', body: { userId: 'user-dana', pin: '1111', view: 'foreman' } });
+  const foremanToken = (foreman.json as { token: string }).token;
+  const granted = handleDemo('/api/me/permissions', { token: foremanToken });
+  assert.equal((granted.json as { permissions: { deliveries: string } }).permissions.deliveries, 'edit');
+  const edit = handleDemo('/api/deliveries/load-260152-2', { method: 'PATCH', token: foremanToken, body: { status: 'Ready to Ship' } });
+  assert.equal(edit.status, 200);
+  setActiveView('admin');
+  handleDemo('/api/admin/permissions/users/user-dana', { method: 'PUT', token: adminToken, body: { deliveries: 'none' } });
+  setActiveView('foreman');
+  assert.equal(handleDemo('/api/shop/deliveries', { token: foremanToken }).status, 403);
+  setActiveView('admin');
+  const activity = handleDemo('/api/admin/activity', { token: adminToken });
+  assert.equal((activity.json as { events: { action: string }[] }).events.some((event) => event.action === 'permission.role' || event.action === 'permission.user'), true);
+  const last = handleDemo('/api/people/user-avery/role', { method: 'PUT', token: adminToken, body: { role: 'worker' } });
+  assert.equal(last.status, 400);
+  setActiveView('admin');
+  const demo = handleDemo('/api/auth/pin', { method: 'POST', body: { userId: 'user-riley', pin: '1111', view: 'admin', code: '2020' } });
+  const demoPerms = handleDemo('/api/me/permissions', { token: (demo.json as { token: string }).token });
+  assert.equal((demoPerms.json as { permissions: { deliveries: string } }).permissions.deliveries, 'edit');
+  setActiveView('foreman');
+  const casey = handleDemo('/api/auth/pin', { method: 'POST', body: { userId: 'user-casey', pin: '1111', view: 'foreman', code: '2020' } });
+  const caseyPerms = handleDemo('/api/me/permissions', { token: (casey.json as { token: string }).token });
+  assert.equal((caseyPerms.json as { permissions: { deliveries: string } }).permissions.deliveries, 'view');
+  setActiveView(null);
+});
+
 test('demo schedule stays inside the role and the company', () => {
   resetDemoStore();
   setActiveView('admin');

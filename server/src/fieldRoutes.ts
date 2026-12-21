@@ -14,7 +14,9 @@ import {
 } from '../../shared/fieldOps';
 import { canSeeJha, canSubmitJhaPhoto, readPhotoJha } from '../../shared/jhaPhoto';
 import { companyById, MULL_COMPANY } from '../../shared/company';
-import { applyBoardChange, canEditDeliveries, canSeeDeliveries, readBoardCreate, visibleJobNumbers } from '../../shared/shop';
+import { applyBoardChange, readBoardCreate } from '../../shared/shop';
+import { allows } from '../../shared/permissions';
+import { accessFor } from './access';
 import { readDeliverySettings, statusAllowed } from '../../shared/delivery';
 import { clientIp, deviceName, writeAudit } from './security';
 import type { User } from '../../shared/types';
@@ -338,14 +340,16 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
   });
 
   async function allowedJobs(user: User, view: ReturnType<typeof viewFrom>) {
-    const company = companyById(user.companyId) ?? MULL_COMPANY;
-    if (!company.features.shop || !canSeeDeliveries(view)) return new Set<string>();
+    const access = await accessFor(db, user, view);
+    if (!allows(access.deliveries, 'view')) return new Set<string>();
     const budgets = await db.query('SELECT job_number, pm_user_id FROM job_budgets');
     const crew = await db.query('SELECT job_number FROM crew_assignments WHERE user_id = $1', [user.id]);
     const all = budgets.map((row) => String(row.job_number));
-    const pm = budgets.filter((row) => String(row.pm_user_id ?? '') === user.id).map((row) => String(row.job_number));
-    const mine = crew.map((row) => String(row.job_number));
-    return new Set(visibleJobNumbers(view, user.id, all, mine, pm) ?? []);
+    if (access.job_scope === 'all_company_jobs') return new Set(all);
+    return new Set([
+      ...budgets.filter((row) => String(row.pm_user_id ?? '') === user.id).map((row) => String(row.job_number)),
+      ...crew.map((row) => String(row.job_number)),
+    ]);
   }
 
   app.get('/api/shipments', async (req, res) => {
@@ -363,7 +367,7 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
   app.post('/api/shipments', async (req, res) => {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
-    if (!canEditDeliveries(view)) throw new HttpError(403, 'You do not have access to that.');
+    if (!allows((await accessFor(db, user, view)).deliveries, 'edit')) throw new HttpError(403, 'You do not have access to that.');
     const parsed = req.body?.board ? readBoardCreate(req.body) : readShipmentInput(req.body);
     if (!parsed.ok) throw new HttpError(400, parsed.error);
     const allowed = await allowedJobs(user, view);
@@ -384,7 +388,7 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
   app.put('/api/shipments/:id', async (req, res) => {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
-    if (!canEditDeliveries(view)) throw new HttpError(403, 'You do not have access to that.');
+    if (!allows((await accessFor(db, user, view)).deliveries, 'edit')) throw new HttpError(403, 'You do not have access to that.');
     const id = param(req.params.id);
     const existing = await db.query('SELECT * FROM shipments WHERE id = $1', [id]);
     if (!existing[0]) throw new HttpError(404, 'Load not found.');
@@ -420,7 +424,7 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
     const company = companyById(user.companyId) ?? MULL_COMPANY;
-    if (!company.features.shop || !canSeeDeliveries(view)) throw new HttpError(403, 'You do not have access to that.');
+    if (!allows((await accessFor(db, user, view)).deliveries, 'view')) throw new HttpError(403, 'You do not have access to that.');
     const rows = await db.query(`SELECT * FROM shop_receipts ORDER BY expected_on DESC`);
     res.json({
       receipts: rows.map((row) => ({
@@ -439,7 +443,7 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
   app.put('/api/shop/receipts/:id', async (req, res) => {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
-    if (!canEditDeliveries(view)) throw new HttpError(403, 'You do not have access to that.');
+    if (!allows((await accessFor(db, user, view)).deliveries, 'edit')) throw new HttpError(403, 'You do not have access to that.');
     const id = param(req.params.id);
     const status = String(req.body?.status ?? '');
     if (!['expected', 'received', 'partial', 'issue'].includes(status)) throw new HttpError(400, 'Pick a status.');

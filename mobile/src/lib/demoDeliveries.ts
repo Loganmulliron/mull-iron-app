@@ -19,7 +19,8 @@ import {
   TRUCK_TYPES,
 } from '../../../shared/delivery';
 import { readShipmentInput, type Shipment } from '../../../shared/fieldOps';
-import { canEditDeliveries, canSeeDeliveries, visibleJobNumbers } from '../../../shared/shop';
+import { allows } from '../../../shared/permissions';
+import { demoAccess } from './demoPermissions';
 import { readXlsxTable, writeXlsxTable } from '../../../shared/xlsxTable';
 import { defaultView, type ViewRole } from '../../../shared/roles';
 import { usersForCompany } from '../../../shared/tenantUsers';
@@ -55,12 +56,14 @@ function viewOf(user: User): ViewRole {
 
 function allowedJobs(db: DemoDb, user: User): Set<string> {
   const view = viewOf(user);
-  if (!canSeeDeliveries(view)) return new Set();
+  const access = demoAccess(db as never, user);
+  if (!allows(access.deliveries, 'view')) return new Set();
   const budgets = db.budgets ?? (db.companyId === 'co-demo' ? DEMO_BUDGETS : JOB_BUDGETS);
   const all = budgets.map((item) => item.jobNumber);
+  if (access.job_scope === 'all_company_jobs') return new Set(all);
   const pm = budgets.filter((item) => item.pmUserId === user.id).map((item) => item.jobNumber);
   const mine = db.crew.filter((row) => row.userId === user.id).map((row) => row.jobNumber);
-  return new Set(visibleJobNumbers(view, user.id, all, mine, pm) ?? []);
+  return new Set([...pm, ...mine]);
 }
 
 function settingsOf(db: DemoDb) {
@@ -133,7 +136,7 @@ export function routeDemoDeliveries(
     return { status: 200, json: { tokens: (db.apiTokens ?? []).map((item) => ({ ...publicToken(item), userId: item.userId })) } };
   }
 
-  if (!canSeeDeliveries(view)) throw new DemoDeliveryHttp(403, 'You do not have access to that.');
+  if (!allows(demoAccess(db as never, user).deliveries, 'view')) throw new DemoDeliveryHttp(403, 'You do not have access to that.');
   const allowed = allowedJobs(db, user);
   const visible = db.shipments.filter((item) => allowed.has(item.jobNumber));
 
@@ -186,7 +189,7 @@ export function routeDemoDeliveries(
     return { status: 200, json: { filename: 'deliveries.csv', contentType: 'text/csv', text: toDeliveryCsv(rows) } };
   }
 
-  if (!canEditDeliveries(view)) throw new DemoDeliveryHttp(403, 'You do not have access to that.');
+  if (!allows(demoAccess(db as never, user).deliveries, 'edit')) throw new DemoDeliveryHttp(403, 'You do not have access to that.');
   const settings = settingsOf(db);
 
   if (method === 'POST' && path === '/api/deliveries') {

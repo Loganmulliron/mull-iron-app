@@ -3,12 +3,14 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { TopBar } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
 import { theme } from '@/lib/theme';
-import { canSeeDeliveries } from '../../../../shared/shop';
+import { usePermissions } from '@/lib/permissions';
+import { allows } from '../../../../shared/permissions';
 
 export default function ShopHub() {
   const router = useRouter();
   const { view } = useAuth();
-  if (!view || !canSeeDeliveries(view)) {
+  const permissions = usePermissions();
+  if (!view || !allows(permissions.deliveries, 'view')) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
         <TopBar title="Shop" />
