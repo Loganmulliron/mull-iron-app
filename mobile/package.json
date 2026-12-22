@@ -39,5 +39,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "expo lint"
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "plist": ">=5.0.1"
+  }
 }

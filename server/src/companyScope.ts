@@ -31,6 +31,8 @@ const TENANT_TABLES = new Set([
   'api_tokens',
   'schedule_books',
   'user_permissions',
+  'backup_settings',
+  'backup_runs',
 ]);
 
 const ALIAS_WORDS = new Set(['set', 'where', 'join', 'left', 'right', 'inner', 'outer', 'on', 'order', 'group', 'limit', 'returning', 'values', 'select', 'as']);

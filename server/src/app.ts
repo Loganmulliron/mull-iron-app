@@ -52,6 +52,7 @@ import { CO_MULL, type Company } from '../../shared/company';
 import type { Database, Row } from './db';
 import { closeDb, getDb, migrate } from './db';
 import { mountAssistant } from './assistant';
+import { mountBackupRoutes, startBackupScheduler } from './backupRoutes';
 import { mountHourAlertRoutes, runHourAlertCheck } from './hourAlerts';
 import { mountFieldRoutes } from './fieldRoutes';
 import { mountDeliveryRoutes, userFromApiToken } from './deliveryRoutes';
@@ -1313,6 +1314,7 @@ export function buildApp(rawDb: Database) {
   mountReportRoutes(app, db, { requireUser, requireRole });
   mountHoursRoutes(app, db, { requireUser });
   mountAssistant(app, db, { requireUser });
+  mountBackupRoutes(app, db, { requireUser });
   mountHourAlertRoutes(app, db, { requireUser });
   mountWorkmaxRoutes(app, db, { requireUser });
   mountOfficeRoutes(app, db, { requireUser });
@@ -1355,6 +1357,7 @@ export async function start(port = Number(process.env.PORT ?? 4000)) {
     }
   }
   const app = buildApp(db);
+  startBackupScheduler(db);
   const { createServer } = await import('node:http');
   const server = createServer(app);
   await new Promise<void>((resolve) => {
