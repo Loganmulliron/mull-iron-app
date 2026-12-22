@@ -18,6 +18,7 @@ import { answerDemoQuestion } from '../../../shared/assistantAnswer';
 import { answerFromSnapshot, applyAssistantAction, quickPrompts, validateAction, type AssistantSnapshot } from '../../../shared/assistantEngine';
 import { SEED_SCHEDULE, DEMO_SCHEDULE } from '../../../content/scheduleSeed';
 import { certLabel } from '../../../shared/compliance';
+import { buildBackupZip, bytesToBase64, companySlug, DEFAULT_BACKUP_SETTINGS, publicEmployee, readBackupSettings, verifySnapshot } from '../../../shared/backupBundle';
 import { demoReport } from '../../../shared/demoReport';
 import { deliveryAddress, reportMessage, type ReportQuery } from '../../../shared/reports';
 import { renderReport } from '../../../server/src/reportFiles';
@@ -137,6 +138,8 @@ type DemoDb = {
   assistantInstructions?: string;
   assistantName?: string;
   pendingActions?: Record<string, import('../../../shared/assistantEngine').AssistantAction>;
+  backupSettings?: import('../../../shared/backupBundle').BackupSettings;
+  backupRuns?: { id: string; createdAt: string; trigger: string; counts: Record<string, number>; sizeBytes: number; sha256: string; status: string; filename: string }[];
 };
 
 export type DemoResult = {
@@ -995,6 +998,54 @@ function routeWorkmax(db: DemoDb, method: string, path: string, url: URL, body: 
   throw new DemoHttp(404, 'Not found.');
 }
 
+async function routeDemoBackups(db: DemoDb, method: string, path: string, body: Record<string, unknown>, token?: string | null): Promise<DemoResult> {
+  const user = requireUser(token);
+  if (user.role !== 'admin' || activeView(user) !== 'admin') throw new DemoHttp(403, 'Backups are for this company admin.');
+  const company = companyById(db.companyId ?? CO_MULL);
+  const settings = readBackupSettings(db.backupSettings ?? DEFAULT_BACKUP_SETTINGS);
+  if (method === 'GET' && path === '/api/backups/settings') return json(200, { settings, backupDir: false });
+  if (method === 'PUT' && path === '/api/backups/settings') {
+    db.backupSettings = readBackupSettings(body);
+    pushAudit(db, { actorId: user.id, actorName: user.name, role: 'admin', action: 'backup.settings', target: db.companyId ?? CO_MULL, ip: 'demo', device: 'demo', userAgent: 'demo', outcome: 'ok', jobNumber: '', detail: 'Backup settings saved' });
+    return json(200, { settings: db.backupSettings });
+  }
+  if (method === 'GET' && path === '/api/backups/history') return json(200, { runs: db.backupRuns ?? [] });
+  if (method === 'POST' && path === '/api/backups/verify') {
+    const snapshot = body.snapshot ?? body;
+    const result = verifySnapshot(snapshot);
+    if (result.ok && snapshot && typeof snapshot === 'object' && 'companyId' in snapshot && String((snapshot as { companyId: string }).companyId) !== (db.companyId ?? CO_MULL)) {
+      throw new DemoHttp(403, 'That snapshot belongs to another company.');
+    }
+    return json(200, result);
+  }
+  if ((method === 'GET' && path === '/api/backups/export') || (method === 'POST' && path === '/api/backups/run')) {
+    if (!db.scheduleTasks) db.scheduleTasks = JSON.parse(JSON.stringify(db.companyId === 'co-demo' ? DEMO_SCHEDULE : SEED_SCHEDULE));
+    const built = await buildBackupZip({
+      companyId: db.companyId ?? CO_MULL,
+      companySlug: companySlug(company?.shortName ?? 'company'),
+      companyName: company?.shortName ?? 'Company',
+      generatedAt: new Date().toISOString(),
+      deliveries: db.shipments.map((row) => ({ id: row.id, jobNumber: row.jobNumber, jobName: row.jobName, loadNumber: row.loadNumber, pieces: row.pieces, shipDate: row.shipDate, status: row.status, trailer: row.trailer ?? '', shipper: row.shipper ?? '', truckType: row.truckType ?? '', deliveryTime: row.deliveryTime ?? '', deliveryAddress: row.deliveryAddress ?? '', siteContacts: row.siteContacts ?? '', pmName: row.pmName ?? '', notes: row.notes ?? '' })),
+      schedule: (db.scheduleTasks ?? []).map((task) => ({ id: task.id, wbs: task.wbs, level: task.level, jobNumber: task.jobNumber, task: task.task, tons: task.tons ?? '', assignedTo: task.assignedTo, predecessors: task.predecessors, startDate: task.startDate, endDate: task.endDate, category: task.category, percentDone: task.percentDone, priority: task.priority, notes: task.notes, Hidden: task.hidden ? 'yes' : 'no' })),
+      jobs: db.sites.map((site) => ({ id: site.id, jobNumber: site.jobNumber, name: site.name, active: true, siteAddress: site.siteAddress ?? '' })),
+      dailyReports: (db.companyId === 'co-demo' ? [] : SEED_DAILY).map((row) => ({ id: row.id, jobNumber: row.jobNumber, reportDate: row.reportDate, foremanName: row.foremanName, workCompleted: row.workCompleted, delays: row.delays, notes: row.notes })),
+      jhas: db.jhas.map((row) => ({ id: row.id, jobNumber: row.jobNumber, jobName: row.jobName, title: row.title, jhaDate: row.jhaDate, ppe: row.ppe, source: row.source })),
+      certifications: (db.companyId === 'co-demo' ? [] : SEED_CERTS).map((row) => ({ id: row.id, personName: row.personName, type: row.type, otherLabel: row.otherLabel, issuedOn: row.issuedOn, expiresOn: row.expiresOn })),
+      nonconformances: db.nonconformances.map((row) => ({ id: row.id, jobNumber: row.jobNumber, jobName: row.jobName, description: row.description, reportedBy: row.reportedBy, reportedAt: row.reportedAt })),
+      employees: usersForCompany(db.companyId ?? CO_MULL).map((person) => publicEmployee({ id: person.id, email: person.email, name: person.name, role: person.role, phone: person.phone, title: person.title, department: person.department })),
+    });
+    if (method === 'POST') {
+      const run = { id: `backup-${(db.backupRuns?.length ?? 0) + 1}`, createdAt: new Date().toISOString(), trigger: 'Manual', counts: built.counts, sizeBytes: built.bytes.length, sha256: built.sha256, status: 'ok', filename: built.filename };
+      db.backupRuns = [run, ...(db.backupRuns ?? [])].slice(0, 30);
+      pushAudit(db, { actorId: user.id, actorName: user.name, role: 'admin', action: 'backup.run', target: built.filename, ip: 'demo', device: 'demo', userAgent: 'demo', outcome: 'ok', jobNumber: '', detail: `Manual backup ${built.sha256.slice(0, 12)}` });
+      return json(200, { run, filename: built.filename, contentType: 'application/zip', base64: bytesToBase64(built.bytes) });
+    }
+    pushAudit(db, { actorId: user.id, actorName: user.name, role: 'admin', action: 'backup.export', target: built.filename, ip: 'demo', device: 'demo', userAgent: 'demo', outcome: 'ok', jobNumber: '', detail: `Downloaded backup ${built.sha256.slice(0, 12)}` });
+    return json(200, { filename: built.filename, contentType: 'application/zip', base64: bytesToBase64(built.bytes), sha256: built.sha256, counts: built.counts, sizeBytes: built.bytes.length });
+  }
+  throw new DemoHttp(404, 'That backup route is not available.');
+}
+
 function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): DemoResult | Promise<DemoResult> {
   bindLive(db);
   const path = url.pathname;
@@ -1019,6 +1070,7 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     if (error instanceof DemoScheduleHttp) throw new DemoHttp(error.status, error.message);
     throw error;
   }
+  if (path.startsWith('/api/backups')) return routeDemoBackups(db, method, path, body, options.token);
   if (method === 'GET' && path === '/api/shop/receipts') {
     const user = requireUser(options.token);
     const view = activeView(user);

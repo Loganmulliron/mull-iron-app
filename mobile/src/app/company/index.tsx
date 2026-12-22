@@ -8,6 +8,8 @@ import { theme } from '@/lib/theme';
 import type { Company } from '../../../../shared/company';
 import { DEFAULT_CATEGORIES, type ScheduleCategory } from '../../../../shared/schedule';
 import { DEFAULT_SECURITY } from '../../../../shared/security';
+import { downloadExport } from '@/lib/exportFile';
+import { DEFAULT_BACKUP_SETTINGS, type BackupSettings } from '../../../../shared/backupBundle';
 
 export default function CompanyScreen() {
   const { token, user, view } = useAuth();
@@ -17,12 +19,17 @@ export default function CompanyScreen() {
   const [note, setNote] = useState('');
   const [colors, setColors] = useState<ScheduleCategory[]>(DEFAULT_CATEGORIES);
   const [aiStatus, setAiStatus] = useState('Demo Local Engine');
+  const [backupSettings, setBackupSettings] = useState<BackupSettings>(DEFAULT_BACKUP_SETTINGS);
+  const [backupRuns, setBackupRuns] = useState<{ id: string; createdAt: string; trigger: string; counts: Record<string, number>; sizeBytes: number; sha256: string; status: string; filename: string }[]>([]);
+  const [backupBusy, setBackupBusy] = useState(false);
 
   useEffect(() => {
     if (!token) return;
     void api<{ company: Company }>('/api/company', { token }).then((data) => setDraft(data.company)).catch((err) => setError(errorText(err)));
     void api<{ categories: ScheduleCategory[] }>('/api/schedule', { token }).then((data) => setColors(data.categories)).catch(() => undefined);
     void api<{ engine: string }>('/api/assistant/status', { token }).then((data) => setAiStatus(data.engine === 'live' ? 'Live AI Connected' : 'Demo Local Engine')).catch(() => undefined);
+    void api<{ settings: BackupSettings }>('/api/backups/settings', { token }).then((data) => setBackupSettings(data.settings)).catch(() => undefined);
+    void api<{ runs: typeof backupRuns }>('/api/backups/history', { token }).then((data) => setBackupRuns(data.runs)).catch(() => undefined);
   }, [token]);
 
   if (!user || view !== 'admin') {
@@ -134,6 +141,55 @@ export default function CompanyScreen() {
             setNote('Schedule colors saved for this company.');
           }).catch((err) => setError(errorText(err)));
         }} />
+      </View>
+      <View testID="company-backups" style={{ gap: 8, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 12 }}>
+        <Text style={{ fontWeight: '800' }}>Backups</Text>
+        <Text style={{ color: theme.muted }}>Fail-safe copies stay inside this company. Password, PIN, and API token hashes are never included.</Text>
+        <Text testID="backup-health">Database snapshots: {backupRuns.length ? 'Ready' : 'None yet'} · Versioned file storage: browser download · Nightly CSV/JSON: {backupSettings.enabled ? 'On' : 'Off'}</Text>
+        <Text>Last backup: {backupRuns[0] ? `${backupRuns[0].createdAt} · ${backupRuns[0].sizeBytes} bytes` : 'No backup yet'}</Text>
+        <Button testID="backup-download" label={backupBusy ? 'Preparing…' : 'Download Full Backup (.zip)'} disabled={backupBusy} onPress={() => {
+          if (!token) return;
+          setBackupBusy(true);
+          void api<{ filename: string; contentType: string; base64: string }>('/api/backups/export', { token }).then((file) => {
+            downloadExport(file);
+            setNote(`Downloaded ${file.filename}`);
+          }).catch((err) => setError(errorText(err))).finally(() => setBackupBusy(false));
+        }} />
+        <Button testID="backup-run" label="Run Backup Now" tone="outline" disabled={backupBusy} onPress={() => {
+          if (!token) return;
+          setBackupBusy(true);
+          void api<{ run: (typeof backupRuns)[number] }>('/api/backups/run', { method: 'POST', token, body: {} }).then((data) => {
+            setBackupRuns((rows) => [data.run, ...rows]);
+            setNote('Backup snapshot saved.');
+          }).catch((err) => setError(errorText(err))).finally(() => setBackupBusy(false));
+        }} />
+        <Pressable testID="backup-enabled" onPress={() => setBackupSettings((value) => ({ ...value, enabled: !value.enabled }))}>
+          <Text style={{ fontWeight: '700' }}>{backupSettings.enabled ? 'On' : 'Off'} · Nightly Auto-Backup</Text>
+        </Pressable>
+        <TextField label="Nightly time" value={backupSettings.nightlyTime} onChangeText={(nightlyTime) => setBackupSettings((value) => ({ ...value, nightlyTime }))} />
+        <TextField label="Retention days" value={String(backupSettings.retentionDays)} onChangeText={(retentionDays) => setBackupSettings((value) => ({ ...value, retentionDays: Number(retentionDays) || 30 }))} />
+        <Text style={{ fontWeight: '700' }}>Cloud sync destination</Text>
+        {(['Server Storage', 'OneDrive', 'Google Drive', 'S3-R2'] as const).map((destination) => (
+          <Pressable key={destination} testID={`backup-dest-${destination}`} onPress={() => setBackupSettings((value) => ({ ...value, destination }))}>
+            <Text style={{ fontWeight: backupSettings.destination === destination ? '800' : '600' }}>{backupSettings.destination === destination ? 'Selected' : 'Choose'} · {destination === 'S3-R2' ? 'Cloud Bucket' : destination}</Text>
+          </Pressable>
+        ))}
+        <Button label="Save backup settings" tone="outline" onPress={() => {
+          if (!token) return;
+          void api<{ settings: BackupSettings }>('/api/backups/settings', { method: 'PUT', token, body: backupSettings }).then((data) => {
+            setBackupSettings(data.settings);
+            setNote('Backup settings saved for this company.');
+          }).catch((err) => setError(errorText(err)));
+        }} />
+        <Text style={{ fontWeight: '800' }}>Backup History</Text>
+        {backupRuns.length === 0 ? <Text style={{ color: theme.muted }}>No snapshots yet.</Text> : null}
+        {backupRuns.map((run) => (
+          <View key={run.id} testID="backup-history-row" style={{ borderTopWidth: 1, borderTopColor: theme.line, paddingTop: 6, gap: 2 }}>
+            <Text style={{ fontWeight: '700' }}>{run.createdAt} · {run.trigger} · {run.status}</Text>
+            <Text>{Object.entries(run.counts).map(([key, count]) => `${key} ${count}`).join(' · ')}</Text>
+            <Text testID="backup-checksum">SHA-256 {run.sha256.slice(0, 16)}</Text>
+          </View>
+        ))}
       </View>
       <Text style={{ fontWeight: '800' }}>Features</Text>
       {(['weather', 'workmax', 'shop', 'schedule'] as const).map((key) => (

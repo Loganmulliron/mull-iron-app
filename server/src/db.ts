@@ -494,6 +494,24 @@ export async function migrate(db: Database): Promise<void> {
       holidays_json TEXT NOT NULL DEFAULT '[]'
     );
     ALTER TABLE schedule_books ADD COLUMN IF NOT EXISTS categories_json TEXT NOT NULL DEFAULT '[]';
+    CREATE TABLE IF NOT EXISTS backup_settings (
+      company_id TEXT PRIMARY KEY,
+      enabled BOOLEAN NOT NULL DEFAULT FALSE,
+      nightly_time TEXT NOT NULL DEFAULT '02:00',
+      retention_days INTEGER NOT NULL DEFAULT 30,
+      destination TEXT NOT NULL DEFAULT 'Server Storage'
+    );
+    CREATE TABLE IF NOT EXISTS backup_runs (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      trigger TEXT NOT NULL,
+      row_counts_json TEXT NOT NULL DEFAULT '{}',
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      sha256 TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'ok',
+      filename TEXT NOT NULL DEFAULT ''
+    );
     CREATE TABLE IF NOT EXISTS api_tokens (
       id TEXT PRIMARY KEY,
       company_id TEXT NOT NULL,
