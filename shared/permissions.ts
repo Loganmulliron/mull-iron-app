@@ -33,7 +33,7 @@ export const PERMISSION_MODULES: { key: keyof PermissionSet; label: string; leve
 
 const FIELD: PermissionSet = {
   deliveries: 'none', schedule: 'none', job_hours: 'none', weather: 'none', safety: 'edit', certs: 'view',
-  assistant: 'none', exports: 'none', bot_api: 'use', job_scope: 'assigned_only',
+  assistant: 'use', exports: 'none', bot_api: 'use', job_scope: 'assigned_only',
 };
 
 export function builtinPermissions(view: ViewRole): PermissionSet {

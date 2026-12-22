@@ -12,7 +12,7 @@ import { exportAllowed, type ReportFormat, type ReportQuery } from '../../../../
 
 type Link = { label: string; href: string };
 type Mailed = { sentTo: string; filename: string; subject: string; text: string; message?: string; base64?: string; contentType?: string };
-type Turn = { question: string; answer: string; links: Link[]; note?: string; report: ReportQuery | null; mailed?: Mailed | null };
+type Turn = { question: string; answer: string; links: Link[]; note?: string; report: ReportQuery | null; mailed?: Mailed | null; action?: { id: string; summary: string } | null; done?: string };
 
 const EXAMPLES = [
   'How many hours are used to date on job 260149?',
@@ -54,14 +54,14 @@ export default function AssistantScreen() {
     setBusy(true);
     setError('');
     try {
-      const data = await api<{ answer: string; links: Link[]; note?: string; report?: ReportQuery | null; emailed?: Mailed | null }>('/api/assistant', {
+      const data = await api<{ answer: string; links: Link[]; note?: string; report?: ReportQuery | null; emailed?: Mailed | null; action?: { id: string; summary: string } | null }>('/api/assistant/ask', {
         method: 'POST',
         token,
         body: { question: text },
       });
       let mailed = data.emailed ?? null;
       if (!mailed && data.report?.format) mailed = await deliver(data.report, data.report.format);
-      setTurns((current) => [...current, { question: text, answer: data.answer, links: data.links ?? [], note: data.note, report: data.report ?? null, mailed }]);
+      setTurns((current) => [...current, { question: text, answer: data.answer, links: data.links ?? [], note: data.note, report: data.report ?? null, mailed, action: data.action ?? null }]);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -100,6 +100,19 @@ export default function AssistantScreen() {
           <View key={`${turn.question}-${index}`} testID={index === turns.length - 1 ? 'ask-answer' : undefined} style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 14, padding: 12, gap: 8 }}>
             <Text style={{ fontWeight: '800' }}>{turn.question}</Text>
             <Text>{turn.answer}</Text>
+            {turn.action ? (
+              <View testID="ask-action-card" style={{ gap: 8 }}>
+                <Text style={{ fontWeight: '800' }}>{turn.action.summary}</Text>
+                <Button testID="ask-confirm" label="Confirm" onPress={() => {
+                  if (!token || !turn.action) return;
+                  void api<{ summary: string }>('/api/assistant/confirm-action', { method: 'POST', token, body: { actionId: turn.action.id } }).then((data) => {
+                    setTurns((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, action: null, done: data.summary } : item)));
+                  }).catch((err) => setError(errorText(err)));
+                }} />
+                <Button testID="ask-cancel" label="Cancel" tone="outline" onPress={() => setTurns((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, action: null, done: 'Cancelled. Nothing changed.' } : item)))} />
+              </View>
+            ) : null}
+            {turn.done ? <Text testID="ask-action-done">{turn.done}</Text> : null}
             {turn.note ? <Text style={{ color: theme.muted }}>{turn.note}</Text> : null}
             {turn.report && exportAllowed(view as ViewRole, turn.report.kind) ? (
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>

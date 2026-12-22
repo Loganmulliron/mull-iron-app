@@ -16,11 +16,13 @@ export default function CompanyScreen() {
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [colors, setColors] = useState<ScheduleCategory[]>(DEFAULT_CATEGORIES);
+  const [aiStatus, setAiStatus] = useState('Demo Local Engine');
 
   useEffect(() => {
     if (!token) return;
     void api<{ company: Company }>('/api/company', { token }).then((data) => setDraft(data.company)).catch((err) => setError(errorText(err)));
     void api<{ categories: ScheduleCategory[] }>('/api/schedule', { token }).then((data) => setColors(data.categories)).catch(() => undefined);
+    void api<{ engine: string }>('/api/assistant/status', { token }).then((data) => setAiStatus(data.engine === 'live' ? 'Live AI Connected' : 'Demo Local Engine')).catch(() => undefined);
   }, [token]);
 
   if (!user || view !== 'admin') {
@@ -74,6 +76,15 @@ export default function CompanyScreen() {
       <TextField label="Timezone" value={draft.timezone} onChangeText={(timezone) => patch({ timezone })} />
       <TextField label="Address" value={draft.address} onChangeText={(address) => patch({ address })} />
       <TextField label="Assistant name" value={draft.assistantName} onChangeText={(assistantName) => patch({ assistantName })} />
+      <View testID="company-ai-settings" style={{ gap: 8, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 12 }}>
+        <Text style={{ fontWeight: '800' }}>AI Assistant</Text>
+        <Text testID="company-ai-status" style={{ fontWeight: '700' }}>{aiStatus}</Text>
+        <Pressable testID="company-ai-enabled" onPress={() => patch({ assistantEnabled: draft.assistantEnabled === false })}>
+          <Text style={{ fontWeight: '700' }}>{draft.assistantEnabled === false ? 'Off' : 'On'} · Assistant</Text>
+        </Pressable>
+        <TextField label="Assistant label" value={draft.assistantName} onChangeText={(assistantName) => patch({ assistantName })} />
+        <TextField label="Company instructions" value={draft.assistantInstructions ?? ''} onChangeText={(assistantInstructions) => patch({ assistantInstructions })} />
+      </View>
       <TextField label="Email from name" value={draft.emailFromName} onChangeText={(emailFromName) => patch({ emailFromName })} />
       <TextField label="Reply-to" value={draft.emailReplyTo} onChangeText={(emailReplyTo) => patch({ emailReplyTo })} />
       <TextField label="Tagline" value={draft.tagline} onChangeText={(tagline) => patch({ tagline })} />

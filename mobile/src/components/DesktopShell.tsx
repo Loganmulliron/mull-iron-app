@@ -7,7 +7,7 @@ import { Wordmark } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
 import { useCompany } from '@/lib/company';
 import { theme } from '@/lib/theme';
-import { DESKTOP_BREAKPOINT, desktopNav, isOfficeView } from '../../../shared/desktop';
+import { DESKTOP_BREAKPOINT, desktopNav } from '../../../shared/desktop';
 import { heldRoles, viewLabel, type ViewRole } from '../../../shared/roles';
 import { usePermissions } from '@/lib/permissions';
 import { allows } from '../../../shared/permissions';
@@ -51,8 +51,6 @@ export function DesktopShell({ children }: { children: ReactNode }) {
     return true;
   });
   if (view === 'admin' && !nav.some((item) => item.href === '/company')) nav.push({ id: 'company', label: 'Company', href: '/company' });
-  const office = isOfficeView(view);
-
   const frame = (
     <FiltersContext.Provider value={{ job, search, setJob, setSearch }}>
       <View testID={kiosk ? 'kiosk-frame' : 'desktop-shell'} style={{ flex: 1, flexDirection: 'row', backgroundColor: theme.bg }}>
@@ -89,7 +87,7 @@ export function DesktopShell({ children }: { children: ReactNode }) {
               style={{ flex: 1, maxWidth: 280, height: 36, borderWidth: 1, borderColor: theme.line, borderRadius: 8, paddingHorizontal: 10, color: theme.ink }}
             />
             <View style={{ flex: 1 }} />
-            {office && allows(permissions.assistant, 'use') ? (
+            {allows(permissions.assistant, 'use') && company?.assistantEnabled !== false ? (
               <Pressable testID="ask-bar" onPress={() => setAsk((value) => !value)} style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
                 <Text style={{ color: theme.blue, fontWeight: '700' }}>{ask ? 'Hide Ask' : company?.assistantName ?? 'Ask'}</Text>
               </Pressable>
@@ -114,7 +112,7 @@ export function DesktopShell({ children }: { children: ReactNode }) {
           ) : null}
           <View style={{ flex: 1, flexDirection: 'row' }}>
             <View style={{ flex: 1 }}>{children}</View>
-            {ask && office && allows(permissions.assistant, 'use') ? <AskPanel /> : null}
+            {ask && allows(permissions.assistant, 'use') && company?.assistantEnabled !== false ? <AskPanel onClose={() => setAsk(false)} /> : null}
           </View>
         </View>
       </View>

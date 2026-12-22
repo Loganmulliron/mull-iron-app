@@ -15,6 +15,9 @@ import { demoAccess, routeDemoPermissions } from './demoPermissions';
 import { allows } from '../../../shared/permissions';
 import { defaultDeliverySettings, readDeliverySettings } from '../../../shared/delivery';
 import { answerDemoQuestion } from '../../../shared/assistantAnswer';
+import { answerFromSnapshot, applyAssistantAction, quickPrompts, validateAction, type AssistantSnapshot } from '../../../shared/assistantEngine';
+import { SEED_SCHEDULE, DEMO_SCHEDULE } from '../../../content/scheduleSeed';
+import { certLabel } from '../../../shared/compliance';
 import { demoReport } from '../../../shared/demoReport';
 import { deliveryAddress, reportMessage, type ReportQuery } from '../../../shared/reports';
 import { renderReport } from '../../../server/src/reportFiles';
@@ -130,6 +133,10 @@ type DemoDb = {
   securitySettings?: SecuritySettings;
   deliverySettings?: import('../../../shared/delivery').DeliverySettings;
   apiTokens?: { id: string; userId: string; name: string; token: string; prefix: string; createdAt: string; revoked: boolean }[];
+  assistantEnabled?: boolean;
+  assistantInstructions?: string;
+  assistantName?: string;
+  pendingActions?: Record<string, import('../../../shared/assistantEngine').AssistantAction>;
 };
 
 export type DemoResult = {
@@ -675,6 +682,43 @@ function officeInput(db: DemoDb, user: User, view: ViewRole): OfficeBoardInput {
   };
 }
 
+function demoSnapshot(db: DemoDb, user: User, view: ViewRole): AssistantSnapshot {
+  const company = companyById(user.companyId ?? db.companyId ?? CO_MULL);
+  const access = demoAccess(db, user);
+  const companyJobs = [...new Set(budgetList(db).map((row) => row.jobNumber))];
+  let jobs = companyJobs;
+  if (access.job_scope === 'assigned_only') {
+    const mine = new Set(db.crew.filter((row) => row.userId === user.id).map((row) => row.jobNumber));
+    if (view === 'projectManager') {
+      for (const row of budgetList(db)) if (row.pmUserId === user.id) mine.add(row.jobNumber);
+    }
+    jobs = companyJobs.filter((job) => mine.has(job));
+  }
+  const jobSet = new Set(jobs);
+  if (!db.scheduleTasks) db.scheduleTasks = JSON.parse(JSON.stringify(db.companyId === 'co-demo' ? DEMO_SCHEDULE : SEED_SCHEDULE));
+  const certs = db.companyId === 'co-demo' ? [] : SEED_CERTS;
+  const dailies = db.companyId === 'co-demo' ? [] : SEED_DAILY;
+  return {
+    companyId: db.companyId ?? CO_MULL,
+    companyName: company?.shortName ?? 'Company',
+    assistantName: db.assistantName ?? company?.assistantName ?? 'Ask',
+    view,
+    userId: user.id,
+    permissions: access,
+    jobs,
+    deliveries: db.shipments.filter((row) => jobSet.has(row.jobNumber)).map((row) => ({ id: row.id, jobNumber: row.jobNumber, loadNumber: row.loadNumber, shipDate: row.shipDate, status: row.status, pieces: row.pieces })),
+    schedule: (db.scheduleTasks ?? []).filter((task) => jobSet.has(task.jobNumber)),
+    jhas: db.jhas.filter((row) => jobSet.has(row.jobNumber)).map((row) => ({ jobNumber: row.jobNumber, jhaDate: row.jhaDate, title: row.title })),
+    talks: db.talks.filter((row) => jobSet.has(row.jobNumber)).map((row) => ({ jobNumber: row.jobNumber, talkDate: row.talkDate, topic: row.topic })),
+    dailies: dailies.filter((row) => jobSet.has(row.jobNumber)).map((row) => ({ jobNumber: row.jobNumber, reportDate: row.reportDate, foremanName: row.foremanName })),
+    nonconformances: db.nonconformances.filter((row) => jobSet.has(row.jobNumber)).map((row) => ({ jobNumber: row.jobNumber, description: row.description })),
+    certs: certs.map((row) => ({ personName: row.personName, name: certLabel(row.type, row.otherLabel), expiresOn: row.expiresOn })),
+    weatherOn: company?.features.weather !== false,
+    today: localISODate(new Date()),
+    instructions: db.assistantInstructions ?? '',
+  };
+}
+
 function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: Record<string, unknown>, token?: string | null): DemoResult | Promise<DemoResult> {
   if (path.startsWith('/api/office/')) {
     const user = requireUser(token);
@@ -794,17 +838,57 @@ function routeOffice(db: DemoDb, method: string, path: string, url: URL, body: R
       });
     })();
   }
+  if (method === 'GET' && path === '/api/assistant/status') {
+    const found = companyById(user.companyId ?? CO_MULL);
+    return json(200, { engine: 'demo', enabled: db.assistantEnabled !== false, label: db.assistantName ?? found?.assistantName ?? 'Ask' });
+  }
+  if ((method === 'POST' && path === '/api/assistant/ask') || (method === 'POST' && path === '/api/assistant/confirm-action')) {
+    const assistantName = db.assistantName ?? companyById(user.companyId ?? CO_MULL)?.assistantName ?? 'Ask';
+    if (db.assistantEnabled === false) throw new DemoHttp(403, `${assistantName} is turned off for this company.`);
+    if (!allows(demoAccess(db, user).assistant, 'use')) throw new DemoHttp(403, `You do not have access to ${assistantName}.`);
+    if (path === '/api/assistant/confirm-action') {
+      const id = String(body.actionId ?? '');
+      const pending = db.pendingActions?.[id];
+      if (!pending) throw new DemoHttp(404, 'That action is no longer waiting.');
+      const snapshot = demoSnapshot(db, user, view);
+      const action = validateAction(pending, snapshot);
+      if (!action) throw new DemoHttp(403, 'You do not have permission to confirm that change.');
+      const schedule = db.scheduleTasks ?? (JSON.parse(JSON.stringify(db.companyId === 'co-demo' ? DEMO_SCHEDULE : SEED_SCHEDULE)) as typeof SEED_SCHEDULE);
+      const applied = applyAssistantAction(action, { deliveries: db.shipments, schedule });
+      db.shipments = db.shipments.map((row) => {
+        const next = applied.deliveries.find((item) => item.id === row.id);
+        return next ? { ...row, status: next.status } : row;
+      });
+      db.scheduleTasks = applied.schedule;
+      delete db.pendingActions?.[id];
+      pushAudit(db, { actorId: user.id, actorName: user.name, role: view, action: 'assistant.action', target: action.kind, ip: 'demo', device: 'demo', userAgent: 'demo', outcome: 'ok', jobNumber: action.payload.jobNumber ?? '', detail: action.summary });
+      return json(200, { ok: true, summary: action.summary });
+    }
+    const question = String(body.question ?? '').trim();
+    if (question.length < 2) throw new DemoHttp(400, 'Ask a question.');
+    const snapshot = demoSnapshot(db, user, view);
+    const result = answerFromSnapshot(question, snapshot);
+    if (result.action) {
+      db.pendingActions ??= {};
+      db.pendingActions[result.action.id] = result.action;
+    }
+    pushAudit(db, { actorId: user.id, actorName: user.name, role: view, action: 'assistant.ask', target: 'assistant', ip: 'demo', device: 'demo', userAgent: 'demo', outcome: 'ok', jobNumber: '', detail: question.slice(0, 180) });
+    return json(200, { ...result, demo: true, engine: 'demo', prompts: quickPrompts(snapshot) });
+  }
   if (method === 'POST' && path === '/api/assistant') {
     const assistantName = companyById(user.companyId ?? CO_MULL)?.assistantName ?? 'Ask';
     if (!allows(demoAccess(db, user).assistant, 'use')) throw new DemoHttp(403, `You do not have access to ${assistantName}.`);
     const question = String(body.question ?? '').trim();
     if (question.length < 2) throw new DemoHttp(400, 'Ask a question.');
-    const result = answerDemoQuestion(question, user.id, localISODate(new Date()), view, {
-      time: db.workmaxTime,
-      tm: db.workmaxTm,
-      injuries: db.workmaxInjuries,
-    }, assistantName, db.shipments ?? []);
-    return json(200, { ...result, demo: true, note: 'Demo answers — full AI assistant turns on at launch' });
+    if (db.assistantEnabled === false) throw new DemoHttp(403, `${assistantName} is turned off for this company.`);
+    const snapshot = demoSnapshot(db, user, view);
+    const result = answerFromSnapshot(question, snapshot);
+    if (result.action) {
+      db.pendingActions ??= {};
+      db.pendingActions[result.action.id] = result.action;
+    }
+    pushAudit(db, { actorId: user.id, actorName: user.name, role: view, action: 'assistant.ask', target: 'assistant', ip: 'demo', device: 'demo', userAgent: 'demo', outcome: 'ok', jobNumber: '', detail: question.slice(0, 180) });
+    return json(200, { ...result, demo: true, engine: 'demo', note: 'Demo local engine' });
   }
   if (method === 'GET' && path === '/api/assistant/log') {
     if (user.role !== 'admin' || view !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
@@ -978,7 +1062,7 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     const user = requireUser(options.token);
     const found = companyById(user.companyId ?? CO_MULL);
     if (!found) throw new DemoHttp(404, 'Company not found.');
-    return json(200, { company: { ...found, features: { ...found.features, schedule: found.features.schedule !== false }, delivery: db.deliverySettings ?? defaultDeliverySettings(found.shortName) } });
+    return json(200, { company: { ...found, assistantName: db.assistantName ?? found.assistantName, assistantEnabled: db.assistantEnabled !== false, assistantInstructions: db.assistantInstructions ?? '', features: { ...found.features, schedule: found.features.schedule !== false }, delivery: db.deliverySettings ?? defaultDeliverySettings(found.shortName) } });
   }
   if (method === 'PUT' && path === '/api/company') {
     const user = requireUser(options.token);
@@ -988,7 +1072,10 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     if (!current) throw new DemoHttp(404, 'Company not found.');
     const delivery = readDeliverySettings(body.delivery, String(body.shortName ?? current.shortName));
     db.deliverySettings = delivery;
-    const next = { ...current, ...body, id: current.id, code: current.code, features: { ...current.features, ...(body.features as object) }, delivery };
+    db.assistantEnabled = body.assistantEnabled !== false;
+    db.assistantInstructions = String(body.assistantInstructions ?? '').slice(0, 500);
+    if (typeof body.assistantName === 'string' && body.assistantName.trim()) db.assistantName = body.assistantName.trim().slice(0, 40);
+    const next = { ...current, ...body, id: current.id, code: current.code, assistantName: db.assistantName ?? current.assistantName, assistantEnabled: db.assistantEnabled, assistantInstructions: db.assistantInstructions, features: { ...current.features, ...(body.features as object) }, delivery };
     return json(200, { company: next });
   }
   if (method === 'POST' && path === '/api/auth/role-directory') {
@@ -1393,7 +1480,7 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     return json(200, { ok: true });
   }
 
-  if (path.startsWith('/api/office/') || path.startsWith('/api/job-hours') || path === '/api/assistant' || path === '/api/assistant/export' || path === '/api/assistant/log' || path === '/api/reports/job-hour-alerts' || path === '/api/notifications' || path.startsWith('/api/notifications/') || path === '/api/demo/log-hours') {
+  if (path.startsWith('/api/office/') || path.startsWith('/api/job-hours') || path === '/api/assistant' || path === '/api/assistant/ask' || path === '/api/assistant/confirm-action' || path === '/api/assistant/status' || path === '/api/assistant/export' || path === '/api/assistant/log' || path === '/api/reports/job-hour-alerts' || path === '/api/notifications' || path.startsWith('/api/notifications/') || path === '/api/demo/log-hours') {
     return routeOffice(db, method, path, url, body, options.token);
   }
 

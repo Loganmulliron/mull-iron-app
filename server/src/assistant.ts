@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Express, Request } from 'express';
 import { SITE_PLANS } from '../../content/sitePlans';
-import { DEFAULT_WIND, expiringCerts, groupByPerson, isSafetyCoordinator, type Certification } from '../../shared/compliance';
+import { DEMO_SCHEDULE, SEED_SCHEDULE } from '../../content/scheduleSeed';
+import { DEFAULT_WIND, certLabel, expiringCerts, groupByPerson, isSafetyCoordinator, type Certification } from '../../shared/compliance';
 import { canUseAssistant, holds, type ViewRole } from '../../shared/roles';
 import { allows } from '../../shared/permissions';
 import { accessFor } from './access';
@@ -16,6 +17,9 @@ import { exportReport } from './exportReport';
 import { clientIp, deviceName, noteExport, writeAudit } from './security';
 import { loadHoursContext, viewFrom, visibleBudgets } from './hoursRoutes';
 import { jobSnapshot } from '../../shared/jobHours';
+import { answerFromSnapshot, snapshotForPrompt, validateAction, type AssistantAction, type AssistantSnapshot } from '../../shared/assistantEngine';
+import { recalculateSchedule, setScheduleHidden, type ScheduleTask } from '../../shared/schedule';
+import { SEED_HOLIDAYS } from '../../content/scheduleSeed';
 
 type Auth = { requireUser(req: Request): Promise<User> };
 
@@ -262,66 +266,183 @@ async function complete(baseUrl: string, apiKey: string, model: string, messages
   return (await response.json()) as { choices?: { message?: ChatMessage }[] };
 }
 
+type PendingAction = { userId: string; companyId: string; action: AssistantAction };
+
+const pendingActions = new Map<string, PendingAction>();
+
+function aiConfig() {
+  const apiKey = String(process.env.AI_API_KEY ?? process.env.ASSISTANT_API_KEY ?? '').trim();
+  const baseUrl = String(process.env.AI_BASE_URL ?? process.env.ASSISTANT_BASE_URL ?? 'https://api.openai.com/v1').trim();
+  const model = String(process.env.AI_MODEL ?? process.env.ASSISTANT_MODEL ?? 'gpt-4o-mini').trim();
+  return { apiKey, baseUrl, model, live: Boolean(apiKey) };
+}
+
+async function companyAssistant(db: Database, companyId: string) {
+  const rows = await db.query('SELECT assistant_name, short_name, features_json FROM companies WHERE id = $1', [companyId]);
+  const features = JSON.parse(String(rows[0]?.features_json || '{}')) as { assistantEnabled?: boolean; assistantInstructions?: string; weather?: boolean };
+  return {
+    assistantName: String(rows[0]?.assistant_name || companyById(companyId)?.assistantName || 'Ask'),
+    companyName: String(rows[0]?.short_name || companyById(companyId)?.shortName || 'Company'),
+    enabled: features.assistantEnabled !== false,
+    instructions: String(features.assistantInstructions ?? ''),
+    weatherOn: features.weather !== false,
+  };
+}
+
+async function loadSnapshot(db: Database, user: User, view: ViewRole): Promise<AssistantSnapshot> {
+  const companyId = user.companyId ?? MULL_COMPANY.id;
+  const access = await accessFor(db, user, view);
+  const meta = await companyAssistant(db, companyId);
+  const sites = await db.query('SELECT job_number FROM job_sites');
+  const budgets = await db.query('SELECT job_number, pm_user_id FROM job_budgets');
+  const crew = await db.query('SELECT job_number, user_id FROM crew_assignments');
+  const companyJobs = [...new Set([...sites.map((row) => String(row.job_number)), ...budgets.map((row) => String(row.job_number))])];
+  let jobs = companyJobs;
+  if (access.job_scope === 'assigned_only') {
+    const mine = new Set(crew.filter((row) => String(row.user_id) === user.id).map((row) => String(row.job_number)));
+    if (view === 'projectManager') {
+      for (const row of budgets) if (String(row.pm_user_id ?? '') === user.id) mine.add(String(row.job_number));
+    }
+    jobs = companyJobs.filter((job) => mine.has(job));
+  }
+  const jobSet = new Set(jobs);
+  const shipments = await db.query('SELECT id, job_number, load_number, ship_date, status, pieces FROM shipments ORDER BY ship_date, load_number');
+  const books = await db.query('SELECT tasks_json FROM schedule_books WHERE company_id = $1', [companyId]);
+  const schedule = books[0] ? JSON.parse(String(books[0].tasks_json)) as ScheduleTask[] : (companyId === 'co-demo' ? DEMO_SCHEDULE : SEED_SCHEDULE);
+  const jhas = await db.query('SELECT job_number, jha_date, title FROM jhas');
+  const talks = await db.query('SELECT job_number, talk_date, topic FROM toolbox_talks');
+  const ncrs = await db.query('SELECT job_number, description FROM nonconformances');
+  const certRows = (await readJson(db, 'cert')) as Certification[];
+  const dailyRows = (await readJson(db, 'daily')) as { jobNumber?: string; reportDate?: string; foremanName?: string }[];
+  return {
+    companyId,
+    companyName: meta.companyName,
+    assistantName: meta.assistantName,
+    view,
+    userId: user.id,
+    permissions: access,
+    jobs,
+    deliveries: shipments.filter((row) => jobSet.has(String(row.job_number))).map((row) => ({
+      id: String(row.id),
+      jobNumber: String(row.job_number),
+      loadNumber: String(row.load_number),
+      shipDate: String(row.ship_date),
+      status: String(row.status),
+      pieces: String(row.pieces ?? ''),
+    })),
+    schedule: schedule.filter((task) => jobSet.has(task.jobNumber)),
+    jhas: jhas.filter((row) => jobSet.has(String(row.job_number))).map((row) => ({ jobNumber: String(row.job_number), jhaDate: String(row.jha_date), title: String(row.title) })),
+    talks: talks.filter((row) => jobSet.has(String(row.job_number))).map((row) => ({ jobNumber: String(row.job_number), talkDate: String(row.talk_date), topic: String(row.topic) })),
+    dailies: dailyRows.filter((row) => row.jobNumber && jobSet.has(row.jobNumber)).map((row) => ({ jobNumber: String(row.jobNumber), reportDate: String(row.reportDate ?? ''), foremanName: row.foremanName })),
+    nonconformances: ncrs.filter((row) => jobSet.has(String(row.job_number))).map((row) => ({ jobNumber: String(row.job_number), description: String(row.description) })),
+    certs: certRows.map((row) => ({ personName: row.personName, name: certLabel(row.type, row.otherLabel), expiresOn: row.expiresOn })),
+    weatherOn: meta.weatherOn,
+    today: today(),
+    instructions: meta.instructions,
+  };
+}
+
+async function askModel(snapshot: AssistantSnapshot, question: string): Promise<{ answer: string; links: { label: string; href: string }[]; action: AssistantAction | null }> {
+  const { apiKey, baseUrl, model } = aiConfig();
+  const response = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model,
+      messages: [
+        {
+          role: 'system',
+          content: `You are ${snapshot.assistantName}. Answer only from this JSON snapshot. Never mention another company. If the snapshot omits a topic, say this role cannot see it. Return JSON only: {"answer":"...","links":[{"label":"Open Schedule","href":"/schedule"}],"action":null}. A write action may be {"kind":"delivery-status"|"schedule-percent"|"schedule-hide","summary":"...","payload":{...}} and must match a record in the snapshot. Never claim a write already happened. ${snapshot.instructions ?? ''}`,
+        },
+        { role: 'user', content: `Snapshot: ${snapshotForPrompt(snapshot)}\nQuestion: ${question}` },
+      ],
+    }),
+  });
+  if (!response.ok) throw new HttpError(502, 'The assistant provider did not answer.');
+  const payload = await response.json() as { choices?: { message?: { content?: string } }[] };
+  const raw = payload.choices?.[0]?.message?.content ?? '';
+  const jsonText = raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1);
+  try {
+    const parsed = JSON.parse(jsonText) as { answer?: string; links?: { label: string; href: string }[]; action?: AssistantAction | null };
+    const action = parsed.action ? validateAction({ ...parsed.action, id: randomUUID() }, snapshot) : null;
+    return { answer: String(parsed.answer ?? ''), links: Array.isArray(parsed.links) ? parsed.links.slice(0, 4) : [], action };
+  } catch {
+    const local = answerFromSnapshot(question, snapshot);
+    return { answer: local.answer, links: local.links, action: local.action };
+  }
+}
+
+async function answerQuestion(db: Database, user: User, view: ViewRole, question: string) {
+  const snapshot = await loadSnapshot(db, user, view);
+  const local = answerFromSnapshot(question, snapshot);
+  const live = aiConfig().live && !local.refused;
+  const result = live ? await askModel(snapshot, question) : { answer: local.answer, links: local.links, action: local.action };
+  const action = result.action ? validateAction(result.action, snapshot) : local.action;
+  if (action) pendingActions.set(action.id, { userId: user.id, companyId: snapshot.companyId, action });
+  return { answer: result.answer || local.answer, links: result.links.length ? result.links : local.links, action, demo: !aiConfig().live, engine: aiConfig().live ? 'live' : 'demo' };
+}
+
 export function mountAssistant(app: Express, db: Database, auth: Auth) {
+  app.get('/api/assistant/status', async (req, res) => {
+    const user = await auth.requireUser(req);
+    const meta = await companyAssistant(db, user.companyId ?? MULL_COMPANY.id);
+    res.json({ engine: aiConfig().live ? 'live' : 'demo', enabled: meta.enabled, label: meta.assistantName });
+  });
+
+  app.post('/api/assistant/ask', async (req, res) => {
+    const user = await auth.requireUser(req);
+    const view = viewFrom(req, user);
+    const meta = await companyAssistant(db, user.companyId ?? MULL_COMPANY.id);
+    if (!meta.enabled) throw new HttpError(403, `${meta.assistantName} is turned off for this company.`);
+    if (!allows((await accessFor(db, user, view)).assistant, 'use') || !holds(user, view)) throw new HttpError(403, `You do not have access to ${meta.assistantName}.`);
+    const question = String(req.body?.question ?? '').trim();
+    if (question.length < 2) throw new HttpError(400, 'Ask a question.');
+    const result = await answerQuestion(db, user, view, question);
+    await db.query('INSERT INTO assistant_log (id, user_id, question, created_at) VALUES ($1,$2,$3,$4)', [randomUUID(), user.id, question.slice(0, 500), new Date().toISOString()]);
+    await writeAudit({ companyId: user.companyId ?? 'co-mull', actorId: user.id, actorName: user.name, role: view, action: 'assistant.ask', target: 'assistant', ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: question.slice(0, 180) });
+    res.json(result);
+  });
+
+  app.post('/api/assistant/confirm-action', async (req, res) => {
+    const user = await auth.requireUser(req);
+    const view = viewFrom(req, user);
+    const id = String(req.body?.actionId ?? '');
+    const pending = pendingActions.get(id);
+    if (!pending || pending.userId !== user.id || pending.companyId !== (user.companyId ?? MULL_COMPANY.id)) throw new HttpError(404, 'That action is no longer waiting.');
+    const snapshot = await loadSnapshot(db, user, view);
+    const action = validateAction(pending.action, snapshot);
+    if (!action) throw new HttpError(403, 'You do not have permission to confirm that change.');
+    if (action.kind === 'delivery-status') {
+      await db.query('UPDATE shipments SET status = $1 WHERE id = $2', [action.payload.status, action.payload.shipmentId]);
+    } else {
+      const books = await db.query('SELECT tasks_json, holidays_json FROM schedule_books WHERE company_id = $1', [snapshot.companyId]);
+      const tasks = books[0] ? JSON.parse(String(books[0].tasks_json)) as ScheduleTask[] : snapshot.schedule;
+      const holidays = books[0] ? JSON.parse(String(books[0].holidays_json || '[]')) : SEED_HOLIDAYS;
+      const nextTasks = action.kind === 'schedule-hide'
+        ? setScheduleHidden(tasks, action.payload.taskId, true)
+        : tasks.map((task) => task.id === action.payload.taskId ? { ...task, percentDone: Number(action.payload.percentDone) || 0 } : task);
+      const recalculated = recalculateSchedule(nextTasks, holidays);
+      const saved = recalculated.ok ? recalculated.tasks : nextTasks;
+      if (books[0]) await db.query('UPDATE schedule_books SET tasks_json = $1 WHERE company_id = $2', [JSON.stringify(saved), snapshot.companyId]);
+      else await db.query('INSERT INTO schedule_books (company_id, tasks_json, holidays_json, categories_json) VALUES ($1,$2,$3,$4)', [snapshot.companyId, JSON.stringify(saved), JSON.stringify(holidays), '[]']);
+    }
+    pendingActions.delete(id);
+    await writeAudit({ companyId: snapshot.companyId, actorId: user.id, actorName: user.name, role: view, action: 'assistant.action', target: action.kind, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: action.payload.jobNumber ?? '', detail: action.summary });
+    res.json({ ok: true, summary: action.summary });
+  });
+
   app.post('/api/assistant', async (req, res) => {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);
-    const assistantName = (companyById(user.companyId) ?? MULL_COMPANY).assistantName;
-    if (!allows((await accessFor(db, user, view)).assistant, 'use') || !holds(user, view)) throw new HttpError(403, `You do not have access to ${assistantName}.`);
+    const meta = await companyAssistant(db, user.companyId ?? MULL_COMPANY.id);
+    if (!meta.enabled) throw new HttpError(403, `${meta.assistantName} is turned off for this company.`);
+    if (!allows((await accessFor(db, user, view)).assistant, 'use') || !holds(user, view)) throw new HttpError(403, `You do not have access to ${meta.assistantName}.`);
     const question = String(req.body?.question ?? '').trim();
     if (question.length < 2) throw new HttpError(400, 'Ask a question.');
-    await db.query('INSERT INTO assistant_log (id, user_id, question, created_at) VALUES ($1,$2,$3,$4)', [
-      randomUUID(),
-      user.id,
-      question.slice(0, 500),
-      new Date().toISOString(),
-    ]);
-    const apiKey = String(process.env.ASSISTANT_API_KEY ?? '').trim();
-    if (!apiKey) throw new HttpError(503, `${assistantName} is not configured. Set ASSISTANT_API_KEY on the server.`);
-    const model = String(process.env.ASSISTANT_MODEL ?? 'gpt-4o-mini');
-    const baseUrl = String(process.env.ASSISTANT_BASE_URL ?? 'https://api.openai.com/v1');
-    const tools = assistantTools(db).filter((tool) => tool.allow(user, view));
-    const messages: ChatMessage[] = [
-      {
-        role: 'system',
-        content:
-          `You are ${assistantName}, a read-only field assistant. Call tools for every number. Cite the figures you receive. Do not invent hours, names, or wind speeds. Mention the screen that holds the detail. If a tool is missing, say this role cannot see that. If they ask for a PDF or Excel by email, call email_report. It always sends to the signed-in user and ignores any other address.`,
-      },
-      { role: 'user', content: question },
-    ];
-    const links: { label: string; href: string }[] = [];
-    let emailed: { sentTo: string; filename: string; subject: string; text: string } | null = null;
-    for (let step = 0; step < 4; step += 1) {
-      const payload = await complete(baseUrl, apiKey, model, messages, tools);
-      const message = payload.choices?.[0]?.message;
-      if (!message) throw new HttpError(502, 'The assistant provider did not answer.');
-      messages.push(message);
-      const calls = message.tool_calls ?? [];
-      if (!calls.length) {
-        res.json({ answer: message.content ?? '', links, demo: false, emailed });
-        return;
-      }
-      for (const call of calls) {
-        const tool = tools.find((item) => item.name === call.function.name);
-        let body: unknown = { error: 'That tool is not available for this role.' };
-        if (tool) {
-          let args: Record<string, unknown> = {};
-          try {
-            args = JSON.parse(call.function.arguments || '{}') as Record<string, unknown>;
-          } catch {
-            args = {};
-          }
-          body = await tool.run(user, view, args);
-          if (tool.name === 'job_hours' && args.jobNumber) links.push({ label: `Job ${args.jobNumber}`, href: `/hours/${args.jobNumber}` });
-          if (tool.name === 'email_report' && body && typeof body === 'object' && 'sentTo' in body) {
-            const sent = body as { sentTo: string; filename: string; subject: string; text: string };
-            emailed = sent;
-          }
-        }
-        messages.push({ role: 'tool', content: JSON.stringify(body), tool_call_id: call.id });
-      }
-    }
-    throw new HttpError(502, 'The assistant stopped before an answer.');
+    const result = await answerQuestion(db, user, view, question);
+    await db.query('INSERT INTO assistant_log (id, user_id, question, created_at) VALUES ($1,$2,$3,$4)', [randomUUID(), user.id, question.slice(0, 500), new Date().toISOString()]);
+    await writeAudit({ companyId: user.companyId ?? 'co-mull', actorId: user.id, actorName: user.name, role: view, action: 'assistant.ask', target: 'assistant', ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: question.slice(0, 180) });
+    res.json({ ...result, emailed: null, note: result.demo ? 'Demo local engine' : undefined });
   });
 
   app.post('/api/assistant/export', async (req, res) => {
