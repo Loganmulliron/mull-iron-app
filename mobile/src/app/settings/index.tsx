@@ -5,6 +5,7 @@ import { BotKitPanel } from '@/components/BotKitPanel';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { theme } from '@/lib/theme';
+import { ChangePasswordCard } from '@/components/ChangePasswordCard';
 
 type Settings = {
   wind: { cautionMph: number; stopMph: number };
@@ -91,6 +92,7 @@ export default function SettingsScreen() {
         <TextField label="Digest time" value={digest} onChangeText={setDigest} />
         <ErrorText text={error} />
         {note ? <Text style={{ color: theme.green, fontWeight: '700' }}>{note}</Text> : null}
+        <ChangePasswordCard token={token} />
         <Button testID="settings-save" label="Save operations" onPress={() => void save()} />
       </ScrollView>
     </View>

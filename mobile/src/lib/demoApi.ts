@@ -138,6 +138,7 @@ type DemoDb = {
   assistantInstructions?: string;
   assistantName?: string;
   pendingActions?: Record<string, import('../../../shared/assistantEngine').AssistantAction>;
+  passwordOverrides?: Record<string, string>;
   backupSettings?: import('../../../shared/backupBundle').BackupSettings;
   backupRuns?: { id: string; createdAt: string; trigger: string; counts: Record<string, number>; sizeBytes: number; sha256: string; status: string; filename: string }[];
 };
@@ -1055,6 +1056,29 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     if (delivery) return delivery;
     const schedule = routeDemoSchedule(db, method, path, body, options.token, requireUser, url.searchParams.get('format') ?? '');
     if (schedule) return schedule;
+    if (path.startsWith('/api/admin/users/') && path.endsWith('/reset-password') && method === 'POST') {
+      const actor = requireUser(options.token);
+      if (actor.role !== 'admin' || activeView(actor) !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
+      const password = String(body.password ?? '').trim();
+      if (password.length < 10) throw new DemoHttp(400, 'Use a password of at least 10 characters.');
+      const id = decodeURIComponent(path.split('/')[4] ?? '');
+      const person = findTenantUser(id);
+      if (!person || person.companyId !== (actor.companyId ?? CO_MULL)) throw new DemoHttp(404, 'Person not found.');
+      db.passwordOverrides = { ...(db.passwordOverrides ?? {}), [id]: password };
+      pushAudit(db, { actorId: actor.id, actorName: actor.name, role: 'admin', action: 'auth.password_reset', target: id, ip: 'demo', device: 'demo', userAgent: 'demo', outcome: 'ok', jobNumber: '', detail: 'Password reset' });
+      return json(200, { ok: true });
+    }
+    if (method === 'POST' && path === '/api/auth/change-password') {
+      const actor = requireUser(options.token);
+      const currentPassword = String(body.currentPassword ?? '');
+      const newPassword = String(body.newPassword ?? '').trim();
+      if (newPassword.length < 10) throw new DemoHttp(400, 'Use a password of at least 10 characters.');
+      const expected = db.passwordOverrides?.[actor.id] || DEMO_PASSWORD;
+      if (currentPassword !== expected) throw new DemoHttp(401, 'The current password is not right.');
+      db.passwordOverrides = { ...(db.passwordOverrides ?? {}), [actor.id]: newPassword };
+      pushAudit(db, { actorId: actor.id, actorName: actor.name, role: actor.role, action: 'auth.password_changed', target: actor.id, ip: 'demo', device: 'demo', userAgent: 'demo', outcome: 'ok', jobNumber: '', detail: 'Password changed' });
+      return json(200, { ok: true });
+    }
     if (path === '/api/me/permissions' || path.startsWith('/api/admin/permissions')) {
       const user = requireUser(options.token);
       const result = routeDemoPermissions(db, method, path, body, user);
@@ -1192,7 +1216,8 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     const companyId = user?.companyId ?? db.companyId ?? 'unknown';
     const existing = db.lockouts?.[email];
     if (existing?.lockedUntil && existing.lockedUntil > Date.now()) throw new DemoHttp(401, lockMessage(existing.lockedUntil, 'America/New_York'));
-    if (!user || password !== DEMO_PASSWORD) {
+    const expected = (user && db.passwordOverrides?.[user.id]) || DEMO_PASSWORD;
+    if (!user || password !== expected) {
       const failed = noteFailure(existing ?? null, Date.now());
       db.lockouts![email || 'missing'] = failed.state;
       pushAudit(db, { companyId, actorId: user?.id ?? '', actorName: '', role: '', action: 'auth.login', target: email, ip: 'local', device: 'Web', userAgent: '', outcome: 'denied', jobNumber: '', detail: failed.locked ? 'Password lockout' : 'Password rejected' });

@@ -10,6 +10,7 @@ import { DEFAULT_CATEGORIES, type ScheduleCategory } from '../../../../shared/sc
 import { DEFAULT_SECURITY } from '../../../../shared/security';
 import { downloadExport } from '@/lib/exportFile';
 import { DEFAULT_BACKUP_SETTINGS, type BackupSettings } from '../../../../shared/backupBundle';
+import { ChangePasswordCard } from '@/components/ChangePasswordCard';
 
 export default function CompanyScreen() {
   const { token, user, view } = useAuth();
@@ -198,6 +199,7 @@ export default function CompanyScreen() {
         </Pressable>
       ))}
       <Text style={{ color: theme.muted }}>Company code {draft.code} is assigned with the company.</Text>
+      <ChangePasswordCard token={token} />
       <Button label="Save company" onPress={() => void save()} />
       {note ? <Text style={{ fontWeight: '700' }}>{note}</Text> : null}
     </ScrollView>
