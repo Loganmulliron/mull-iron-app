@@ -18,6 +18,19 @@ export function frontendOrigin(): string {
   return String(process.env.APP_ORIGIN || '').replace(/\/+$/, '');
 }
 
+export function microsoftTokenBody(input: { clientId: string; code: string; redirectUri: string; verifier: string }): URLSearchParams {
+  const body = new URLSearchParams({
+    client_id: input.clientId,
+    grant_type: 'authorization_code',
+    code: input.code,
+    redirect_uri: input.redirectUri,
+    code_verifier: input.verifier,
+  });
+  const secret = String(process.env.MICROSOFT_CLIENT_SECRET ?? '').trim();
+  if (secret) body.set('client_secret', secret);
+  return body;
+}
+
 export function takeMicrosoftExchange(code: string, now = Date.now()): MicrosoftExchange | null {
   const row = microsoftExchanges.get(code);
   microsoftExchanges.delete(code);
