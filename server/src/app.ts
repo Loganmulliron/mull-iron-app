@@ -52,7 +52,7 @@ import { CO_MULL, type Company } from '../../shared/company';
 import type { Database, Row } from './db';
 import { closeDb, getDb, migrate } from './db';
 import { mountAssistant } from './assistant';
-import { apiCallbackUri, frontendOrigin, microsoftExchanges, takeMicrosoftExchange } from './microsoftAuth';
+import { apiCallbackUri, frontendOrigin, microsoftExchanges, microsoftTokenBody, takeMicrosoftExchange } from './microsoftAuth';
 import { mountBackupRoutes, startBackupScheduler } from './backupRoutes';
 import { mountHourAlertRoutes, runHourAlertCheck } from './hourAlerts';
 import { mountFieldRoutes } from './fieldRoutes';
@@ -678,6 +678,7 @@ export function buildApp(rawDb: Database) {
       throw new HttpError(401, 'Microsoft sign-in did not finish.');
     };
     if (queryValue(req.query.error)) {
+      console.error('Microsoft callback error', queryValue(req.query.error), queryValue(req.query.error_description).slice(0, 200));
       fail();
       return;
     }
@@ -686,6 +687,7 @@ export function buildApp(rawDb: Database) {
     const pending = microsoftPending.get(state);
     microsoftPending.delete(state);
     if (!pending || pending.exp < Date.now() || !code) {
+      console.error('Microsoft callback state missing or expired');
       fail();
       return;
     }
@@ -695,15 +697,19 @@ export function buildApp(rawDb: Database) {
     const tokenResponse = await fetch(`https://login.microsoftonline.com/${config.tenantId}/oauth2/v2.0/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        client_id: config.clientId,
-        grant_type: 'authorization_code',
-        code,
-        redirect_uri: redirect,
-        code_verifier: pending.verifier,
-      }),
+      body: microsoftTokenBody({ clientId: config.clientId, code, redirectUri: redirect, verifier: pending.verifier }),
     });
     if (!tokenResponse.ok) {
+      let tokenError = '';
+      let tokenDetail = '';
+      try {
+        const payload = await tokenResponse.json() as { error?: string; error_description?: string };
+        tokenError = String(payload.error ?? '');
+        tokenDetail = String(payload.error_description ?? '').slice(0, 200);
+      } catch {
+        tokenError = 'unreadable';
+      }
+      console.error('Microsoft token exchange failed', tokenResponse.status, tokenError, tokenDetail);
       fail();
       return;
     }
@@ -729,6 +735,7 @@ export function buildApp(rawDb: Database) {
       pairingToken = await issuePairing(user.companyId ?? pending.companyHint, user.id, deviceName(String(req.headers['user-agent'] ?? '')));
       await writeAudit({ companyId: user.companyId ?? pending.companyHint, actorId: user.id, actorName: user.name, role: user.role, action: 'auth.microsoft', target: user.id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'Microsoft sign-in' });
     } catch (error) {
+      console.error('Microsoft sign-in verification failed', error instanceof Error ? error.message : 'unknown error');
       if (origin) {
         res.redirect(`${origin}/?ms_error=1`);
         return;

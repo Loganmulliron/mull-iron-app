@@ -5,7 +5,20 @@ import path from 'node:path';
 import test from 'node:test';
 import type { Server } from 'node:http';
 import { DEMO_PASSWORD } from '../../content/publicSeed';
-import { microsoftExchanges } from '../src/microsoftAuth';
+import { microsoftExchanges, microsoftTokenBody } from '../src/microsoftAuth';
+
+test('microsoft token body includes client secret only when configured', () => {
+  const previous = process.env.MICROSOFT_CLIENT_SECRET;
+  delete process.env.MICROSOFT_CLIENT_SECRET;
+  const without = microsoftTokenBody({ clientId: 'client-example', code: 'auth-code', redirectUri: 'https://api.example.test/api/auth/microsoft/callback', verifier: 'verifier' });
+  assert.equal(without.get('client_secret'), null);
+  assert.equal(without.get('client_id'), 'client-example');
+  process.env.MICROSOFT_CLIENT_SECRET = ' placeholder-secret ';
+  const withSecret = microsoftTokenBody({ clientId: 'client-example', code: 'auth-code', redirectUri: 'https://api.example.test/api/auth/microsoft/callback', verifier: 'verifier' });
+  assert.equal(withSecret.get('client_secret'), 'placeholder-secret');
+  if (previous == null) delete process.env.MICROSOFT_CLIENT_SECRET;
+  else process.env.MICROSOFT_CLIENT_SECRET = previous;
+});
 
 test('microsoft callback uses API_ORIGIN and exchanges a one-time code', { timeout: 60_000 }, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'ms-'));

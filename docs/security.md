@@ -19,8 +19,8 @@ IT registration, about five minutes:
 1. In Microsoft Entra admin center, open App registrations and create an app for this company.
 2. Add a Web redirect URI of `https://YOUR-API-HOST/api/auth/microsoft/callback`. For a local API that is `http://localhost:4000/api/auth/microsoft/callback`.
 3. Under Token configuration, the ID token needs the email claim. API permissions stay at the default `openid`, `profile`, and `email`.
-4. Copy the Directory (tenant) ID and the Application (client) ID into Company settings. Add the email domain if only company addresses should sign in.
-5. Set `APP_ORIGIN` on the API to the site people open, so the callback can return there. When the API is on its own host, also set `API_ORIGIN` to that API host. The Microsoft redirect URI must match `API_ORIGIN`, and the browser returns to `APP_ORIGIN` with a one-time code rather than a session token.
+4. Copy the Directory (tenant) ID and the Application (client) ID into Company settings. Add the email domain if only company addresses should sign in. For a Web app registration, create a client secret under Certificates & secrets and set `MICROSOFT_CLIENT_SECRET` on the API server.
+5. Set `APP_ORIGIN` on the API to the site people open, so the callback can return there. When the API is on its own host, also set `API_ORIGIN` to that API host. The Microsoft redirect URI must match `API_ORIGIN`, and the browser returns to `APP_ORIGIN` with a one-time code rather than a session token. A Web redirect also needs `MICROSOFT_CLIENT_SECRET` on the API.
 
 The API starts the sign-in with PKCE, checks the ID token against that tenant's signing keys, and matches an existing user in the same company. It does not create an account. A token for another tenant, app, or domain is rejected.
 
