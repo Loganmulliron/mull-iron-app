@@ -99,6 +99,33 @@ test('spreadsheet parser maps a delivery CSV and a color-coded Gantt workbook', 
   assert.equal(field?.category, 'Field - Structural');
 });
 
+function buildSparseGantt(): Uint8Array {
+  const sheet = `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+    <row r="1"><c r="A1" t="inlineStr"><is><t>Job #</t></is></c><c r="B1" t="inlineStr"><is><t>Job Name</t></is></c><c r="D1" t="inlineStr"><is><t>Phase</t></is></c><c r="G1" t="inlineStr"><is><t>2026-12-21</t></is></c><c r="H1" t="inlineStr"><is><t>2026-12-22</t></is></c><c r="I1" t="inlineStr"><is><t>2026-12-23</t></is></c></row>
+    <row r="2"></row>
+    <row r="3"><c r="A3" t="inlineStr"><is><t>900501</t></is></c><c r="D3" t="inlineStr"><is><t>Shop fab</t></is></c><c r="G3" s="2" t="inlineStr"><is><t></t></is></c><c r="I3" s="2" t="inlineStr"><is><t></t></is></c></row>
+    <row r="4"><c r="A4" t="inlineStr"><is><t>900501</t></is></c><c r="B4" t="inlineStr"><is><t>Sample Yard</t></is></c></row>
+  </sheetData></worksheet>`;
+  return zipSync({
+    '[Content_Types].xml': strToU8('<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'),
+    '_rels/.rels': strToU8('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'),
+    'xl/workbook.xml': strToU8('<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="GanttChart" sheetId="1" r:id="rId1"/></sheets></workbook>'),
+    'xl/_rels/workbook.xml.rels': strToU8('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'),
+    'xl/styles.xml': strToU8('<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFC000"/></patternFill></fill></fills><cellXfs count="3"><xf numFmtId="0" fillId="0"/><xf numFmtId="0" fillId="0"/><xf numFmtId="0" fillId="2" applyFill="1"/></cellXfs></styleSheet>'),
+    'xl/worksheets/sheet1.xml': strToU8(sheet),
+  });
+}
+
+test('sparse Gantt rows with omitted cells preview without throwing', () => {
+  const preview = previewSpreadsheet(buildSparseGantt(), 'sparse-gantt.xlsx', { kind: 'schedule' });
+  assert.equal(preview.detectedType, 'schedule');
+  assert.equal(preview.parsedPayload.schedule.some((row) => row.jobNumber === '900501' && row.task === 'Shop fab'), true);
+  const shop = preview.parsedPayload.schedule.find((row) => row.task === 'Shop fab');
+  assert.equal(shop?.category, 'Shop');
+  assert.equal(shop?.startDate, '2026-12-21');
+  assert.equal(shop?.endDate, '2026-12-23');
+});
+
 test('smart import preview and apply stay inside the company', { timeout: 90_000 }, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'import-'));
   process.env.PGDATA = dir;
@@ -149,6 +176,23 @@ test('smart import preview and apply stay inside the company', { timeout: 90_000
       body: { filename: 'deliveries.csv', contentBase64: toBase64(new TextEncoder().encode(csv)), kind: 'auto' },
     });
     assert.equal(denied.status, 403);
+
+    const sparse = await call('/api/import/preview', {
+      method: 'POST',
+      token: admin.token,
+      body: { filename: 'sparse-gantt.xlsx', contentBase64: toBase64(buildSparseGantt()), kind: 'schedule' },
+    });
+    assert.equal(sparse.status, 200);
+    assert.equal(sparse.data.detectedType, 'schedule');
+    assert.equal((sparse.data.parsedPayload.schedule as { jobNumber: string; task: string }[]).some((row) => row.jobNumber === '900501' && row.task === 'Shop fab'), true);
+
+    const broken = await call('/api/import/preview', {
+      method: 'POST',
+      token: admin.token,
+      body: { filename: 'broken.xlsx', contentBase64: toBase64(Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x01])), kind: 'auto' },
+    });
+    assert.equal(broken.status, 400);
+    assert.match(String(broken.data.error ?? ''), /spreadsheet|xlsx|csv|read/i);
 
     const preview = await call('/api/import/preview', {
       method: 'POST',
