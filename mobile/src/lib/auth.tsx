@@ -162,7 +162,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       /* a dead session still clears this device */
     }
     await clearAuth();
-    await clearOfflineCache();
+    await clearOfflineCache({ keepDemo: true });
     setToken(null);
     setUser(null);
     setViewState(null);
