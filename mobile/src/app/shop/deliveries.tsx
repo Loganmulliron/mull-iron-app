@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Modal, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { Button, ErrorText, TopBar } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { downloadExport } from '@/lib/exportFile';
-import { callNumber } from '@/lib/links';
 import { localISODate } from '@/lib/domain';
 import { theme } from '@/lib/theme';
 import { statusLabel, type Shipment } from '../../../../shared/fieldOps';
-import { deliverySearchText, hideDelivered, type JobFill } from '../../../../shared/delivery';
-import { deliverySection, type DeliverySection, type ShopReceipt } from '../../../../shared/shop';
+import { deliverySearchText, hideDelivered, TRUCK_TYPES, type JobFill } from '../../../../shared/delivery';
+import type { ShopReceipt } from '../../../../shared/shop';
 import { usePermissions } from '@/lib/permissions';
 import { allows } from '../../../../shared/permissions';
 
@@ -22,13 +21,32 @@ type Options = {
   pmLabel: string;
 };
 
-const SECTIONS: { id: DeliverySection | ''; label: string }[] = [
-  { id: '', label: 'Any date' },
-  { id: 'today', label: 'Today' },
-  { id: 'week', label: 'This week' },
-  { id: 'later', label: 'Later' },
-  { id: 'past', label: 'Past' },
+const COLS: { key: string; label: string; width: number }[] = [
+  { key: 'done', label: 'Done', width: 52 },
+  { key: 'job', label: 'Job #', width: 78 },
+  { key: 'project', label: 'Project Name', width: 150 },
+  { key: 'load', label: 'Load', width: 88 },
+  { key: 'trailer', label: 'Trailer #', width: 78 },
+  { key: 'status', label: 'Status', width: 148 },
+  { key: 'shipper', label: 'Shipper', width: 120 },
+  { key: 'truck', label: 'Truck Type', width: 100 },
+  { key: 'due', label: 'Due Date', width: 96 },
+  { key: 'time', label: 'Delivery Time', width: 100 },
+  { key: 'address', label: 'Delivery Address', width: 200 },
+  { key: 'contact', label: 'Site Contact(s)', width: 130 },
+  { key: 'phone', label: 'Site Contact Number(s)', width: 140 },
+  { key: 'pm', label: 'PM', width: 110 },
+  { key: 'edit', label: '', width: 36 },
 ];
+
+function statusTone(status: string): { bg: string; fg: string } {
+  if (status === 'Delivered') return { bg: '#E5E7EB', fg: '#374151' };
+  if (status === 'Ready to Ship') return { bg: '#DCFCE7', fg: '#166534' };
+  if (status === 'Loading') return { bg: '#FEF3C7', fg: '#92400E' };
+  if (status === 'Fabrication') return { bg: '#DBEAFE', fg: '#1E40AF' };
+  if (status === 'Not started') return { bg: '#F3F4F6', fg: '#4B5563' };
+  return { bg: '#F3E8FF', fg: '#6B21A8' };
+}
 
 export default function DeliveriesScreen() {
   const { token, view } = useAuth();
@@ -38,14 +56,12 @@ export default function DeliveriesScreen() {
   const [loads, setLoads] = useState<Shipment[]>([]);
   const [receipts, setReceipts] = useState<ShopReceipt[]>([]);
   const [options, setOptions] = useState<Options | null>(null);
-  const [grouped, setGrouped] = useState(false);
   const [hideDone, setHideDone] = useState(true);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
-  const [shipper, setShipper] = useState('');
+  const [jobFilter, setJobFilter] = useState('');
   const [truckType, setTruckType] = useState('');
-  const [pm, setPm] = useState('');
-  const [bucket, setBucket] = useState<DeliverySection | ''>('');
+  const [menu, setMenu] = useState<string | null>(null);
   const [selected, setSelected] = useState<Shipment | null>(null);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState<Partial<Shipment>>({ status: 'Not started', deliveryTime: 'TBD', truckType: 'Trailer' });
@@ -71,14 +87,13 @@ export default function DeliveriesScreen() {
     void reload().catch((err) => setError(errorText(err)));
   }, [token, view]);
 
+  const hiddenCount = loads.filter((load) => statusLabel(load.status) === 'Delivered').length;
   const filtered = useMemo(() => hideDelivered(loads, hideDone).filter((load) => {
     if (status && statusLabel(load.status) !== status) return false;
-    if (shipper && (load.shipper ?? '') !== shipper) return false;
+    if (jobFilter && load.jobNumber !== jobFilter) return false;
     if (truckType && (load.truckType ?? '') !== truckType) return false;
-    if (pm && (load.pmName ?? '') !== pm) return false;
-    if (bucket && deliverySection(load.shipDate, today) !== bucket) return false;
     return !query || deliverySearchText(load).includes(query.trim().toLowerCase());
-  }), [loads, hideDone, status, shipper, truckType, pm, bucket, query, today]);
+  }), [loads, hideDone, status, jobFilter, truckType, query]);
 
   if (!view || !allows(permissions.deliveries, 'view')) {
     return (
@@ -91,23 +106,26 @@ export default function DeliveriesScreen() {
 
   async function savePatch(load: Shipment, patch: Partial<Shipment>) {
     if (!token) return;
-    const data = await api<{ delivery: Shipment }>(`/api/deliveries/${load.id}`, { method: 'PATCH', token, body: patch });
-    setLoads((rows) => rows.map((row) => (row.id === data.delivery.id ? data.delivery : row)));
-    setSelected(data.delivery);
+    try {
+      const data = await api<{ delivery: Shipment }>(`/api/deliveries/${load.id}`, { method: 'PATCH', token, body: patch });
+      setLoads((rows) => rows.map((row) => (row.id === data.delivery.id ? data.delivery : row)));
+      setSelected((current) => (current?.id === data.delivery.id ? data.delivery : current));
+      setMenu(null);
+    } catch (err) {
+      setError(errorText(err));
+    }
   }
 
-  function pickJob(jobNumber: string) {
+  function fillFor(jobNumber: string): Partial<Shipment> {
     const fill = options?.jobs.find((job) => job.jobNumber === jobNumber);
-    setDraft((current) => ({
-      ...current,
+    return {
       jobNumber,
-      jobName: fill?.jobName ?? current.jobName,
+      jobName: fill?.jobName ?? '',
       deliveryAddress: fill?.deliveryAddress ?? '',
       siteContacts: fill?.siteContacts ?? '',
       siteContactPhones: fill?.siteContactPhones ?? '',
       pmName: fill?.pmName ?? '',
-      shipper: current.shipper || options?.shippers[0] || '',
-    }));
+    };
   }
 
   async function createLoad() {
@@ -121,11 +139,21 @@ export default function DeliveriesScreen() {
     }
   }
 
-  async function exportSheet(format: 'csv' | 'xlsx') {
+  async function removeLoad(load: Shipment) {
     if (!token) return;
-    const file = await api<{ filename: string; contentType: string; text?: string; base64?: string }>(`/api/shop/deliveries/export?format=${format}`, { token });
-    if (file.text) downloadExport({ filename: file.filename, contentType: file.contentType, base64: btoa(file.text) });
-    else downloadExport(file);
+    try {
+      await api(`/api/deliveries/${load.id}`, { method: 'DELETE', token });
+      setSelected(null);
+      setLoads((rows) => rows.filter((row) => row.id !== load.id));
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  async function exportSheet() {
+    if (!token) return;
+    const file = await api<{ filename: string; contentType: string; base64?: string }>('/api/shop/deliveries/export?format=xlsx', { token });
+    downloadExport(file);
   }
 
   async function importSheet() {
@@ -148,139 +176,218 @@ export default function DeliveriesScreen() {
     input.click();
   }
 
-  const jobs = [...new Set(filtered.map((load) => load.jobNumber))];
+  const jobs = [...new Set(loads.map((load) => load.jobNumber))];
   const pmLabel = options?.pmLabel ?? 'PM';
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <TopBar title="Deliveries" subtitle={editable ? 'Delivery schedule' : 'Read only'} />
-      <ScrollView testID="deliveries-page" contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 40 }}>
+      <TopBar title="Deliveries" subtitle="Excel-style working list" />
+      <View testID="deliveries-toolbar" style={{ paddingHorizontal: 12, paddingVertical: 8, gap: 8, backgroundColor: theme.white, borderBottomWidth: 1, borderBottomColor: theme.line }}>
         <ErrorText text={error} />
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          <Pressable testID="deliveries-out" onPress={() => setTab('out')} style={{ padding: 8, borderRadius: 8, backgroundColor: tab === 'out' ? theme.blue : theme.white }}>
-            <Text style={{ color: tab === 'out' ? theme.white : theme.ink, fontWeight: '700' }}>Outbound</Text>
-          </Pressable>
-          <Pressable testID="deliveries-incoming" onPress={() => setTab('in')} style={{ padding: 8, borderRadius: 8, backgroundColor: tab === 'in' ? theme.blue : theme.white }}>
-            <Text style={{ color: tab === 'in' ? theme.white : theme.ink, fontWeight: '700' }}>Incoming</Text>
-          </Pressable>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+          <Pressable testID="deliveries-out" onPress={() => setTab('out')}><Text style={{ fontWeight: tab === 'out' ? '800' : '600', color: theme.blue }}>Outbound</Text></Pressable>
+          <Pressable testID="deliveries-incoming" onPress={() => setTab('in')}><Text style={{ fontWeight: tab === 'in' ? '800' : '600', color: theme.muted }}>Incoming</Text></Pressable>
+          <TextInput testID="deliveries-search" value={query} onChangeText={setQuery} placeholder="Search job, load, trailer, contact, address..." placeholderTextColor={theme.muted} style={{ flexGrow: 1, minWidth: 180, height: 34, borderWidth: 1, borderColor: theme.line, borderRadius: 8, paddingHorizontal: 8 }} />
+          <Chip testID="deliveries-hide-delivered" label={hideDone ? `Hide Delivered (${hiddenCount} hidden)` : 'Hide Delivered'} active={hideDone} onPress={() => setHideDone((value) => !value)} />
+          <Filter testID="deliveries-filter-job" label={jobFilter || 'Job #'} values={jobs} onPick={(value) => setJobFilter(jobFilter === value ? '' : value)} />
+          <Filter testID="deliveries-filter-status" label={status || 'Status'} values={options?.statuses ?? []} onPick={(value) => setStatus(status === value ? '' : value)} />
+          <Filter testID="deliveries-filter-truck" label={truckType || 'Truck Type'} values={[...(options?.truckTypes ?? TRUCK_TYPES)]} onPick={(value) => setTruckType(truckType === value ? '' : value)} />
+          {editable ? <Button testID="deliveries-add" label="+ Add Load" onPress={() => { setDraft({ status: 'Not started', deliveryTime: 'TBD', truckType: 'Trailer', shipDate: today }); setAdding(true); }} /> : null}
+          {editable ? <Button testID="deliveries-import" label="Import Excel" tone="outline" onPress={() => void importSheet()} /> : null}
+          <Button testID="deliveries-export" label="Export Excel" tone="outline" onPress={() => void exportSheet()} />
         </View>
-        {tab === 'out' ? (
-          <>
-            <TextInput testID="deliveries-search" value={query} onChangeText={setQuery} placeholder="Search job, load, trailer, contact, PM" placeholderTextColor={theme.muted} style={inputStyle} />
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              <Chip label={hideDone ? 'Hide Delivered: on' : 'Hide Delivered: off'} testID="deliveries-hide-delivered" onPress={() => setHideDone((value) => !value)} />
-              <Chip label={grouped ? 'One list' : 'By job'} testID="deliveries-group" onPress={() => setGrouped((value) => !value)} />
-              {(options?.statuses ?? []).map((item) => <Chip key={item} label={item} onPress={() => setStatus(status === item ? '' : item)} active={status === item} />)}
+      </View>
+      {tab === 'in' ? (
+        <ScrollView testID="incoming-list" contentContainerStyle={{ padding: 12, gap: 8 }}>
+          {receipts.map((row) => (
+            <View key={row.id} style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 10, padding: 10 }}>
+              <Text style={{ fontWeight: '800' }}>{row.supplier} · {row.poNumber}</Text>
+              <Text>{row.description}</Text>
+              <Text>Expected {row.expectedOn} · {row.status}</Text>
             </View>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {(options?.shippers ?? []).map((item) => <Chip key={item} label={item} onPress={() => setShipper(shipper === item ? '' : item)} active={shipper === item} />)}
-              {(options?.truckTypes ?? []).map((item) => <Chip key={item} label={item} onPress={() => setTruckType(truckType === item ? '' : item)} active={truckType === item} />)}
-              {(options?.pms ?? []).map((item) => <Chip key={item.id} label={item.name} onPress={() => setPm(pm === item.name ? '' : item.name)} active={pm === item.name} />)}
-              {SECTIONS.map((item) => <Chip key={item.label} label={item.label} onPress={() => setBucket(item.id)} active={bucket === item.id} />)}
+          ))}
+        </ScrollView>
+      ) : desktop ? (
+        <ScrollView testID="deliveries-page" style={{ flex: 1 }}>
+          <ScrollView horizontal testID="deliveries-table">
+            <View>
+              <View style={{ flexDirection: 'row', backgroundColor: '#EEF1FA', borderBottomWidth: 1, borderBottomColor: theme.line, position: 'sticky' as never, top: 0, zIndex: 3 }}>
+                {COLS.map((col) => <Text key={col.key} style={{ width: col.width, paddingHorizontal: 6, paddingVertical: 7, fontWeight: '800', fontSize: 12 }}>{col.key === 'pm' ? pmLabel : col.label}</Text>)}
+              </View>
+              {filtered.map((load, index) => (
+                <View key={load.id} testID={`delivery-${load.loadNumber}`} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 34, backgroundColor: index % 2 ? '#F8FAFC' : theme.white, borderBottomWidth: 1, borderBottomColor: theme.line, zIndex: menu?.endsWith(load.id) ? 12 : 1, overflow: 'visible' }}>
+                  <View style={{ width: 52, alignItems: 'center' }}>
+                    <Pressable testID={`delivery-done-${load.loadNumber}`} disabled={!editable} onPress={() => void savePatch(load, { status: statusLabel(load.status) === 'Delivered' ? 'Ready to Ship' : 'Delivered' })} style={{ width: 18, height: 18, borderWidth: 1, borderColor: theme.line, borderRadius: 4, backgroundColor: statusLabel(load.status) === 'Delivered' ? theme.blue : theme.white, alignItems: 'center', justifyContent: 'center' }}>
+                      {statusLabel(load.status) === 'Delivered' ? <Text style={{ color: theme.white, fontSize: 12, fontWeight: '800' }}>✓</Text> : null}
+                    </Pressable>
+                  </View>
+                  <MenuCell width={78} testID={`delivery-job-${load.loadNumber}`} value={load.jobNumber} open={menu === `job-${load.id}`} onToggle={() => setMenu(menu === `job-${load.id}` ? null : `job-${load.id}`)} options={(options?.jobs ?? []).map((job) => job.jobNumber)} optionPrefix={`delivery-job-option-${load.loadNumber}`} onPick={(jobNumber) => void savePatch(load, fillFor(jobNumber))} disabled={!editable} />
+                  <Text testID={`delivery-project-${load.loadNumber}`} numberOfLines={1} style={{ width: 150, paddingHorizontal: 6, fontSize: 12 }}>{load.jobName}</Text>
+                  <InlineCell width={88} testID={`delivery-load-${load.loadNumber}`} value={load.loadNumber} disabled={!editable} onSave={(loadNumber) => void savePatch(load, { loadNumber })} />
+                  <InlineCell width={78} testID={`delivery-trailer-${load.loadNumber}`} value={load.trailer || load.truck || ''} disabled={!editable} onSave={(trailer) => void savePatch(load, { trailer })} />
+                  <StatusCell load={load} open={menu === `status-${load.id}`} statuses={options?.statuses ?? []} disabled={!editable} onToggle={() => setMenu(menu === `status-${load.id}` ? null : `status-${load.id}`)} onPick={(next) => void savePatch(load, { status: next })} />
+                  <MenuCell width={120} testID={`delivery-shipper-${load.loadNumber}`} value={load.shipper ?? ''} open={menu === `shipper-${load.id}`} onToggle={() => setMenu(menu === `shipper-${load.id}` ? null : `shipper-${load.id}`)} options={options?.shippers ?? []} onPick={(shipper) => void savePatch(load, { shipper })} disabled={!editable} />
+                  <MenuCell width={100} testID={`delivery-truck-${load.loadNumber}`} value={load.truckType ?? ''} open={menu === `truck-${load.id}`} onToggle={() => setMenu(menu === `truck-${load.id}` ? null : `truck-${load.id}`)} options={[...TRUCK_TYPES]} onPick={(next) => void savePatch(load, { truckType: next })} disabled={!editable} />
+                  <InlineCell width={96} testID={`delivery-due-${load.loadNumber}`} value={load.shipDate} disabled={!editable} onSave={(shipDate) => void savePatch(load, { shipDate })} />
+                  <InlineCell width={100} testID={`delivery-time-${load.loadNumber}`} value={load.deliveryTime || load.shipTime || ''} disabled={!editable} onSave={(deliveryTime) => void savePatch(load, { deliveryTime })} />
+                  <InlineCell width={200} testID={`delivery-address-${load.loadNumber}`} value={load.deliveryAddress ?? ''} disabled={!editable} onSave={(deliveryAddress) => void savePatch(load, { deliveryAddress })} />
+                  <InlineCell width={130} testID={`delivery-contact-${load.loadNumber}`} value={load.siteContacts ?? ''} disabled={!editable} onSave={(siteContacts) => void savePatch(load, { siteContacts })} />
+                  <InlineCell width={140} testID={`delivery-phone-${load.loadNumber}`} value={load.siteContactPhones ?? ''} disabled={!editable} onSave={(siteContactPhones) => void savePatch(load, { siteContactPhones })} />
+                  <InlineCell width={110} testID={`delivery-pm-${load.loadNumber}`} value={load.pmName ?? ''} disabled={!editable} onSave={(pmName) => void savePatch(load, { pmName })} />
+                  <Pressable testID={`delivery-edit-${load.loadNumber}`} onPress={() => setSelected(load)} style={{ width: 36, alignItems: 'center' }}><Text>✎</Text></Pressable>
+                </View>
+              ))}
             </View>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              <Button label="Export CSV" tone="outline" onPress={() => void exportSheet('csv')} />
-              <Button label="Export Excel" tone="outline" onPress={() => void exportSheet('xlsx')} />
-              {editable ? <Button testID="deliveries-import" label="Import from Excel/CSV" tone="outline" onPress={() => void importSheet()} /> : null}
-              {editable ? <Button testID="deliveries-add" label="+ Load" onPress={() => { setDraft({ status: 'Not started', deliveryTime: 'TBD', truckType: 'Trailer', shipDate: today }); setAdding(true); }} /> : null}
+          </ScrollView>
+        </ScrollView>
+      ) : (
+        <ScrollView testID="deliveries-page" contentContainerStyle={{ padding: 8, gap: 6, paddingBottom: 24 }}>
+          {filtered.map((load) => (
+            <View key={load.id} testID={`delivery-${load.loadNumber}`} style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 10, padding: 8, gap: 4 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Pressable testID={`delivery-done-${load.loadNumber}`} disabled={!editable} onPress={() => void savePatch(load, { status: statusLabel(load.status) === 'Delivered' ? 'Ready to Ship' : 'Delivered' })} style={{ width: 18, height: 18, borderWidth: 1, borderColor: theme.line, borderRadius: 4, backgroundColor: statusLabel(load.status) === 'Delivered' ? theme.blue : theme.white }} />
+                <Pressable testID={`delivery-job-${load.loadNumber}`} onPress={() => editable && setMenu(menu === `job-${load.id}` ? null : `job-${load.id}`)}><Text style={{ fontWeight: '800' }}>{load.jobNumber}</Text></Pressable>
+                <Text style={{ flex: 1 }} numberOfLines={1}>{load.loadNumber} · {load.jobName}</Text>
+                <Pressable testID={`delivery-edit-${load.loadNumber}`} onPress={() => setSelected(load)}><Text>✎</Text></Pressable>
+              </View>
+              {menu === `job-${load.id}` ? (options?.jobs ?? []).map((job) => (
+                <Pressable key={job.jobNumber} testID={`delivery-job-option-${load.loadNumber}-${job.jobNumber}`} onPress={() => void savePatch(load, fillFor(job.jobNumber))}><Text style={{ color: theme.blue }}>{job.jobNumber} · {job.jobName}</Text></Pressable>
+              )) : null}
+              <StatusCell load={load} open={menu === `status-${load.id}`} statuses={options?.statuses ?? []} disabled={!editable} onToggle={() => setMenu(menu === `status-${load.id}` ? null : `status-${load.id}`)} onPick={(next) => void savePatch(load, { status: next })} />
+              <Text style={{ color: theme.muted, fontSize: 12 }}>{load.trailer || 'No trailer'} · {load.truckType} · {load.shipDate} · {load.deliveryTime || 'TBD'}</Text>
+              <Text numberOfLines={1} style={{ fontSize: 12 }}>{load.deliveryAddress}</Text>
+              <Text numberOfLines={1} style={{ fontSize: 12 }}>{load.siteContacts} · {load.siteContactPhones} · {load.pmName}</Text>
+            </View>
+          ))}
+        </ScrollView>
+      )}
+      <Modal visible={adding || Boolean(selected)} transparent animationType="fade" onRequestClose={() => { setAdding(false); setSelected(null); }}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.35)', justifyContent: 'center', padding: 16 }}>
+          <ScrollView testID={adding ? 'load-form' : 'delivery-detail'} style={{ maxHeight: '90%', backgroundColor: theme.white, borderRadius: 14 }} contentContainerStyle={{ padding: 14, gap: 8 }}>
+            <Text style={{ fontWeight: '800', fontSize: 16 }}>{adding ? 'Add load' : `${selected?.loadNumber ?? ''} details`}</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {(options?.jobs ?? []).map((job) => (
+                <Chip key={job.jobNumber} testID={`load-job-${job.jobNumber}`} label={job.jobNumber} active={(adding ? draft.jobNumber : selected?.jobNumber) === job.jobNumber} onPress={() => {
+                  if (adding) setDraft((current) => ({ ...current, ...fillFor(job.jobNumber), shipper: current.shipper || options?.shippers[0] || '' }));
+                  else if (selected) void savePatch(selected, fillFor(job.jobNumber));
+                }} />
+              ))}
             </View>
             {adding ? (
-              <View testID="load-form" style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 12, gap: 8 }}>
-                <Text style={{ fontWeight: '800' }}>New load</Text>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {(options?.jobs ?? []).map((job) => <Chip key={job.jobNumber} testID={`load-job-${job.jobNumber}`} label={job.jobNumber} active={draft.jobNumber === job.jobNumber} onPress={() => pickJob(job.jobNumber)} />)}
-                </View>
-                <Field label="Project Name" value={draft.jobName ?? ''} onChange={(jobName) => setDraft({ ...draft, jobName })} />
+              <>
                 <Field label="Load" value={draft.loadNumber ?? ''} onChange={(loadNumber) => setDraft({ ...draft, loadNumber })} />
                 <Field label="Trailer #" value={draft.trailer ?? ''} onChange={(trailer) => setDraft({ ...draft, trailer })} />
-                <Choice label="Status" testID="load-status" values={options?.statuses ?? []} value={draft.status ?? 'Not started'} onChange={(next) => setDraft({ ...draft, status: next })} />
-                <Choice label="Shipper" testID="load-shipper" values={options?.shippers ?? []} value={draft.shipper ?? ''} onChange={(next) => setDraft({ ...draft, shipper: next })} />
-                <Choice label="Truck Type" testID="load-truck-type" values={options?.truckTypes ?? []} value={draft.truckType ?? ''} onChange={(next) => setDraft({ ...draft, truckType: next })} />
                 <Field label="Due Date" value={draft.shipDate ?? ''} onChange={(shipDate) => setDraft({ ...draft, shipDate })} />
                 <Field label="Delivery Time" value={draft.deliveryTime ?? ''} onChange={(deliveryTime) => setDraft({ ...draft, deliveryTime })} />
-                <Field label="Delivery Address" value={draft.deliveryAddress ?? ''} onChange={(deliveryAddress) => setDraft({ ...draft, deliveryAddress })} />
-                <Field label="Site Contact(s)" value={draft.siteContacts ?? ''} onChange={(siteContacts) => setDraft({ ...draft, siteContacts })} />
-                <Field label="Site Contact Number(s)" value={draft.siteContactPhones ?? ''} onChange={(siteContactPhones) => setDraft({ ...draft, siteContactPhones })} />
-                <Choice label={pmLabel} values={(options?.pms ?? []).map((item) => item.name)} value={draft.pmName ?? ''} onChange={(pmName) => setDraft({ ...draft, pmName })} />
                 <Button testID="load-save" label="Save load" onPress={() => void createLoad()} />
-              </View>
+              </>
+            ) : selected ? (
+              <>
+                <Text testID="delivery-detail-project">{selected.jobName}</Text>
+                <Text testID="delivery-detail-address">{selected.deliveryAddress}</Text>
+                <Text testID="delivery-detail-contact">{selected.siteContacts} · {selected.siteContactPhones}</Text>
+                <Text testID="delivery-detail-pm">{selected.pmName}</Text>
+                {editable ? <Button testID="delivery-remove" label="Remove load" tone="outline" onPress={() => void removeLoad(selected)} /> : null}
+              </>
             ) : null}
-            {desktop ? (
-              <ScrollView horizontal testID="deliveries-table">
-                <View>
-                  <View style={{ flexDirection: 'row', backgroundColor: theme.brandLight, paddingVertical: 8 }}>
-                    {['Job #', 'Project', 'Load', 'Trailer #', 'Status', 'Shipper', 'Truck', 'Due', 'Time', pmLabel].map((label) => (
-                      <Text key={label} style={{ width: 120, fontWeight: '800', paddingHorizontal: 6 }}>{label}</Text>
-                    ))}
-                  </View>
-                  {(grouped ? jobs.flatMap((number) => filtered.filter((load) => load.jobNumber === number)) : filtered).map((load) => (
-                    <Pressable key={load.id} testID={`delivery-${load.loadNumber}`} onPress={() => setSelected(load)} style={{ flexDirection: 'row', borderBottomWidth: 1, borderColor: theme.line, backgroundColor: theme.white, paddingVertical: 8 }}>
-                      <Text style={cell}>{load.jobNumber}</Text>
-                      <Text style={cell}>{load.jobName}</Text>
-                      <Text style={cell}>{load.loadNumber}</Text>
-                      <Text style={cell}>{load.trailer || load.truck}</Text>
-                      <Text style={cell}>{statusLabel(load.status)}</Text>
-                      <Text style={cell}>{load.shipper}</Text>
-                      <Text style={cell}>{load.truckType}</Text>
-                      <Text style={cell}>{load.shipDate}</Text>
-                      <Text style={cell}>{load.deliveryTime || load.shipTime}</Text>
-                      <Text style={cell}>{load.pmName}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-              </ScrollView>
-            ) : filtered.map((load) => (
-              <Pressable key={load.id} testID={`delivery-${load.loadNumber}`} onPress={() => setSelected(load)} style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 12, gap: 2 }}>
-                <Text style={{ fontWeight: '800' }}>{load.jobNumber} · {load.loadNumber}</Text>
-                <Text>{load.jobName} · {statusLabel(load.status)}</Text>
-                <Text style={{ color: theme.muted }}>{load.trailer || load.truck} · {load.truckType} · {load.shipDate} · {load.deliveryTime || 'TBD'}</Text>
-                <Text>{load.deliveryAddress}</Text>
-                {load.siteContactPhones ? <Pressable onPress={() => void callNumber(load.siteContactPhones ?? '')}><Text style={{ color: theme.blue }}>{load.siteContacts} · {load.siteContactPhones}</Text></Pressable> : null}
-              </Pressable>
-            ))}
-            {selected ? (
-              <View testID="delivery-detail" style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 12, gap: 6 }}>
-                <Text style={{ fontWeight: '800' }}>{selected.loadNumber} · {statusLabel(selected.status)}</Text>
-                <Text>{selected.deliveryAddress}</Text>
-                <Text>{selected.siteContacts} · {selected.siteContactPhones}</Text>
-                {editable ? (
-                  <>
-                    <Choice label="Status" values={options?.statuses ?? []} value={statusLabel(selected.status)} onChange={(next) => void savePatch(selected, { status: next })} />
-                    <Choice label="Shipper" values={options?.shippers ?? []} value={selected.shipper ?? ''} onChange={(next) => void savePatch(selected, { shipper: next })} />
-                    <Choice label="Truck Type" values={options?.truckTypes ?? []} value={selected.truckType ?? ''} onChange={(next) => void savePatch(selected, { truckType: next })} />
-                    <Field label="Trailer #" value={selected.trailer || selected.truck} onChange={(trailer) => void savePatch(selected, { trailer })} />
-                    <Field label="Due Date" value={selected.shipDate} onChange={(shipDate) => void savePatch(selected, { shipDate })} />
-                    <Field label="Delivery Time" value={selected.deliveryTime || selected.shipTime || ''} onChange={(deliveryTime) => void savePatch(selected, { deliveryTime })} />
-                    <Field label="Delivery Address" value={selected.deliveryAddress ?? ''} onChange={(deliveryAddress) => void savePatch(selected, { deliveryAddress })} />
-                  </>
-                ) : <Text style={{ color: theme.muted }}>Read only.</Text>}
-              </View>
-            ) : null}
-          </>
-        ) : (
-          <View testID="incoming-list" style={{ gap: 8 }}>
-            {receipts.map((row) => (
-              <View key={row.id} style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 12, gap: 4 }}>
-                <Text style={{ fontWeight: '800' }}>{row.supplier} · {row.poNumber}</Text>
-                <Text>{row.description}</Text>
-                <Text>Expected {row.expectedOn} · {row.status}</Text>
-              </View>
-            ))}
-          </View>
-        )}
-      </ScrollView>
+            <Button label="Close" tone="outline" onPress={() => { setAdding(false); setSelected(null); }} />
+          </ScrollView>
+        </View>
+      </Modal>
     </View>
   );
 }
 
-const inputStyle = { height: 40, borderWidth: 1, borderColor: theme.line, borderRadius: 8, paddingHorizontal: 10, backgroundColor: theme.white } as const;
-const cell = { width: 120, paddingHorizontal: 6 } as const;
-
 function Chip({ label, onPress, active, testID }: { label: string; onPress: () => void; active?: boolean; testID?: string }) {
   return (
-    <Pressable testID={testID} onPress={onPress} style={{ borderWidth: 1, borderColor: theme.line, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6, backgroundColor: active ? theme.blue : theme.white }}>
-      <Text style={{ color: active ? theme.white : theme.ink, fontWeight: '700' }}>{label}</Text>
+    <Pressable testID={testID} onPress={onPress} style={{ borderWidth: 1, borderColor: theme.line, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 5, backgroundColor: active ? theme.blue : theme.white }}>
+      <Text style={{ color: active ? theme.white : theme.ink, fontWeight: '700', fontSize: 12 }}>{label}</Text>
     </Pressable>
+  );
+}
+
+function Filter({ label, values, onPick, testID }: { label: string; values: string[]; onPick: (value: string) => void; testID: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <View>
+      <Chip testID={testID} label={label} onPress={() => setOpen((value) => !value)} />
+      {open ? (
+        <View style={{ position: 'absolute', top: 30, left: 0, zIndex: 5, backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 8, padding: 6, minWidth: 140 }}>
+          {values.map((value) => <Pressable key={value} testID={`${testID}-${value}`} onPress={() => { onPick(value); setOpen(false); }}><Text style={{ paddingVertical: 4 }}>{value}</Text></Pressable>)}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function InlineCell({ value, onSave, width, testID, disabled }: { value: string; onSave: (value: string) => void; width: number; testID: string; disabled?: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(value);
+  useEffect(() => { setText(value); }, [value]);
+  if (!editing) {
+    return (
+      <Pressable testID={testID} disabled={disabled} onPress={() => setEditing(true)} style={{ width, paddingHorizontal: 6, paddingVertical: 6 }}>
+        <Text numberOfLines={1} style={{ fontSize: 12 }}>{value || '—'}</Text>
+      </Pressable>
+    );
+  }
+  return (
+    <TextInput
+      testID={`${testID}-input`}
+      autoFocus
+      selectTextOnFocus
+      value={text}
+      onChangeText={setText}
+      onBlur={() => { setEditing(false); if (text !== value) onSave(text); }}
+      onSubmitEditing={() => { setEditing(false); if (text !== value) onSave(text); }}
+      onKeyPress={(event) => {
+        if (event.nativeEvent.key === 'Escape') { setText(value); setEditing(false); }
+        if (event.nativeEvent.key === 'Enter') { setEditing(false); if (text !== value) onSave(text); }
+      }}
+      style={{ width, height: 28, borderWidth: 1, borderColor: theme.blue, paddingHorizontal: 4, fontSize: 12, backgroundColor: theme.white }}
+    />
+  );
+}
+
+function MenuCell({ value, options, onPick, width, testID, open, onToggle, optionPrefix, disabled }: { value: string; options: string[]; onPick: (value: string) => void; width: number; testID: string; open: boolean; onToggle: () => void; optionPrefix?: string; disabled?: boolean }) {
+  return (
+    <View style={{ width, position: 'relative', zIndex: open ? 20 : 1 }}>
+      <Pressable testID={testID} disabled={disabled} onPress={onToggle} style={{ paddingHorizontal: 6, paddingVertical: 6 }}>
+        <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '700' }}>{value || '—'}</Text>
+      </Pressable>
+      {open ? (
+        <View style={{ position: 'absolute', top: 28, left: 0, zIndex: 20, backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 8, padding: 4, minWidth: 120 }}>
+          {options.map((option) => (
+            <Pressable key={option} testID={optionPrefix ? `${optionPrefix}-${option}` : `${testID}-${option}`} onPress={() => onPick(option)} style={{ paddingVertical: 4, paddingHorizontal: 6 }}>
+              <Text style={{ fontSize: 12 }}>{option}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function StatusCell({ load, statuses, open, onToggle, onPick, disabled }: { load: Shipment; statuses: string[]; open: boolean; onToggle: () => void; onPick: (value: string) => void; disabled?: boolean }) {
+  const label = statusLabel(load.status);
+  const tone = statusTone(label);
+  return (
+    <View style={{ width: 148, position: 'relative', zIndex: open ? 20 : 1 }}>
+      <Pressable testID={`delivery-status-${load.loadNumber}`} disabled={disabled} onPress={onToggle} style={{ alignSelf: 'flex-start', marginLeft: 4, backgroundColor: tone.bg, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
+        <Text style={{ color: tone.fg, fontWeight: '800', fontSize: 11 }}>{label}</Text>
+      </Pressable>
+      <Modal visible={open} transparent animationType="none" onRequestClose={onToggle}>
+        <Pressable onPress={onToggle} style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.15)', justifyContent: 'center', alignItems: 'center' }}>
+          <View testID={`delivery-status-menu-${load.loadNumber}`} style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 10, padding: 8, minWidth: 220, gap: 2 }}>
+            {statuses.map((status) => (
+              <Pressable key={status} testID={`delivery-status-option-${load.loadNumber}-${status}`} onPress={() => onPick(status)} style={{ paddingVertical: 8, paddingHorizontal: 8 }}>
+                <Text style={{ fontWeight: '700' }}>{status}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </Pressable>
+      </Modal>
+    </View>
   );
 }
 
@@ -288,18 +395,7 @@ function Field({ label, value, onChange }: { label: string; value: string; onCha
   return (
     <View style={{ gap: 4 }}>
       <Text style={{ color: theme.muted }}>{label}</Text>
-      <TextInput value={value} onChangeText={onChange} style={inputStyle} />
-    </View>
-  );
-}
-
-function Choice({ label, values, value, onChange, testID }: { label: string; values: string[]; value: string; onChange: (value: string) => void; testID?: string }) {
-  return (
-    <View testID={testID} style={{ gap: 4 }}>
-      <Text style={{ color: theme.muted }}>{label}</Text>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-        {values.map((item) => <Chip key={item} label={item} active={item === value} onPress={() => onChange(item)} />)}
-      </View>
+      <TextInput value={value} onChangeText={onChange} style={{ height: 36, borderWidth: 1, borderColor: theme.line, borderRadius: 8, paddingHorizontal: 8 }} />
     </View>
   );
 }

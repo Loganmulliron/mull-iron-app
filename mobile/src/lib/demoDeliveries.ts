@@ -208,13 +208,23 @@ export function routeDemoDeliveries(
   if (patch && method === 'PATCH') {
     const shipment = db.shipments.find((item) => item.id === decodeURIComponent(patch[1]) && allowed.has(item.jobNumber));
     if (!shipment) throw new DemoDeliveryHttp(404, 'Load not found.');
-    const parsed = readShipmentInput({ ...shipment, ...body, jobNumber: shipment.jobNumber, shipDate: body.shipDate ?? shipment.shipDate, loadNumber: body.loadNumber ?? shipment.loadNumber });
+    const nextJob = String(body.jobNumber ?? shipment.jobNumber);
+    if (!allowed.has(nextJob)) throw new DemoDeliveryHttp(403, 'You do not have access to that job.');
+    const parsed = readShipmentInput({ ...shipment, ...body, jobNumber: nextJob, shipDate: body.shipDate ?? shipment.shipDate, loadNumber: body.loadNumber ?? shipment.loadNumber });
     if (!parsed.ok) throw new DemoDeliveryHttp(400, parsed.error);
     if (!statusAllowed(parsed.value.status, settings)) throw new DemoDeliveryHttp(400, 'Pick a status.');
     Object.assign(shipment, parsed.value);
     shipment.history = [...(shipment.history ?? []), { status: shipment.status, at: new Date().toISOString(), by: user.name, note: 'Updated' }];
     audit(db, user, token, 'delivery.update', shipment.id, shipment.status, shipment.jobNumber);
     return { status: 200, json: { delivery: shipment } };
+  }
+
+  if (patch && method === 'DELETE') {
+    const index = db.shipments.findIndex((item) => item.id === decodeURIComponent(patch[1]) && allowed.has(item.jobNumber));
+    if (index < 0) throw new DemoDeliveryHttp(404, 'Load not found.');
+    const [removed] = db.shipments.splice(index, 1);
+    audit(db, user, token, 'delivery.remove', removed.id, removed.loadNumber, removed.jobNumber);
+    return { status: 200, json: { ok: true } };
   }
 
   if (method === 'POST' && path === '/api/deliveries/bulk-status') {

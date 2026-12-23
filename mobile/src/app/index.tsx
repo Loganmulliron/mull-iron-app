@@ -114,6 +114,7 @@ function tilesFor(view: ViewRole): { title: string; items: Tile[] }[] {
         { title: 'Nonconformances', body: 'All jobs', href: '/nonconformances', testID: 'tile-nonconformances', icon: 'alert-circle-outline' },
         { title: 'Toolbox talks', body: 'All jobs', href: '/toolbox', testID: 'tile-toolbox', icon: 'people-outline' },
         { title: 'JHAs', body: 'All jobs', href: '/jha', testID: 'tile-jha', icon: 'document-text-outline' },
+        { title: 'Shop', body: 'Deliveries and live board', href: '/shop', testID: 'tile-shop', icon: 'cube-outline' },
         { title: 'Shipping', body: 'Loads and deliveries', href: '/shipping', testID: 'tile-shipping', icon: 'cube-outline' },
         { title: 'Contacts', body: 'Directory', href: '/contacts', testID: 'tile-contacts', icon: 'call-outline' },
       ],
