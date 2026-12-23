@@ -52,6 +52,7 @@ import { CO_MULL, type Company } from '../../shared/company';
 import type { Database, Row } from './db';
 import { closeDb, getDb, migrate } from './db';
 import { mountAssistant } from './assistant';
+import { apiCallbackUri, frontendOrigin, microsoftExchanges, takeMicrosoftExchange } from './microsoftAuth';
 import { mountBackupRoutes, startBackupScheduler } from './backupRoutes';
 import { mountHourAlertRoutes, runHourAlertCheck } from './hourAlerts';
 import { mountFieldRoutes } from './fieldRoutes';
@@ -653,7 +654,7 @@ export function buildApp(rawDb: Database) {
     const verifier = randomBytes(32).toString('base64url');
     const challenge = createHash('sha256').update(verifier).digest('base64url');
     microsoftPending.set(state, { verifier, nonce, companyHint: companyId, exp: Date.now() + 10 * 60 * 1000 });
-    const redirect = `${process.env.APP_ORIGIN || 'http://localhost:4000'}/api/auth/microsoft/callback`;
+    const redirect = apiCallbackUri();
     const url = new URL(`https://login.microsoftonline.com/${config.tenantId}/oauth2/v2.0/authorize`);
     url.searchParams.set('client_id', config.clientId);
     url.searchParams.set('response_type', 'code');
@@ -668,14 +669,29 @@ export function buildApp(rawDb: Database) {
   });
 
   app.get('/api/auth/microsoft/callback', async (req, res) => {
+    const origin = frontendOrigin();
+    const fail = () => {
+      if (origin) {
+        res.redirect(`${origin}/?ms_error=1`);
+        return;
+      }
+      throw new HttpError(401, 'Microsoft sign-in did not finish.');
+    };
+    if (queryValue(req.query.error)) {
+      fail();
+      return;
+    }
     const state = queryValue(req.query.state);
     const code = queryValue(req.query.code);
     const pending = microsoftPending.get(state);
     microsoftPending.delete(state);
-    if (!pending || pending.exp < Date.now() || !code) throw new HttpError(401, 'Microsoft sign-in did not finish.');
+    if (!pending || pending.exp < Date.now() || !code) {
+      fail();
+      return;
+    }
     const company = await rawDb.query('SELECT * FROM companies WHERE id = $1', [pending.companyHint]);
     const config = readMicrosoftConfig(JSON.parse(String(company[0]?.microsoft_json || '{}')));
-    const redirect = `${process.env.APP_ORIGIN || 'http://localhost:4000'}/api/auth/microsoft/callback`;
+    const redirect = apiCallbackUri();
     const tokenResponse = await fetch(`https://login.microsoftonline.com/${config.tenantId}/oauth2/v2.0/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -687,30 +703,59 @@ export function buildApp(rawDb: Database) {
         code_verifier: pending.verifier,
       }),
     });
-    if (!tokenResponse.ok) throw new HttpError(401, 'Microsoft sign-in did not finish.');
-    const tokens = (await tokenResponse.json()) as { id_token?: string };
-    const idToken = String(tokens.id_token ?? '');
-    const [head] = idToken.split('.');
-    const header = JSON.parse(Buffer.from(head, 'base64url').toString()) as { kid?: string };
-    const jwksResponse = await fetch(`https://login.microsoftonline.com/${config.tenantId}/discovery/v2.0/keys`);
-    const jwks = (await jwksResponse.json()) as { keys: JsonWebKey[] };
-    const jwk = jwks.keys.find((key) => (key as { kid?: string }).kid === header.kid);
-    if (!jwk) throw new HttpError(401, 'Microsoft sign-in could not be verified.');
-    const key = createPublicKey({ key: jwk, format: 'jwk' });
-    const claims = jwt.verify(idToken, key, { algorithms: ['RS256'] }) as Record<string, unknown>;
-    const email = assertMicrosoftClaims(claims, { tenantId: config.tenantId, clientId: config.clientId, nonce: pending.nonce, domains: config.domains });
-    const users = await rawDb.query('SELECT * FROM users WHERE lower(email) = $1 AND company_id = $2 AND active = TRUE', [email, pending.companyHint]);
-    if (!users[0]) throw new HttpError(403, 'No account in this company matches that Microsoft sign-in.');
-    const user = mapUser(users[0]);
-    const session = await issueSession(req, user);
-    const pairingToken = await issuePairing(user.companyId ?? pending.companyHint, user.id, deviceName(String(req.headers['user-agent'] ?? '')));
-    await writeAudit({ companyId: user.companyId ?? pending.companyHint, actorId: user.id, actorName: user.name, role: user.role, action: 'auth.microsoft', target: user.id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'Microsoft sign-in' });
-    const origin = process.env.APP_ORIGIN || '';
+    if (!tokenResponse.ok) {
+      fail();
+      return;
+    }
+    let user;
+    let session;
+    let pairingToken;
+    try {
+      const tokens = (await tokenResponse.json()) as { id_token?: string };
+      const idToken = String(tokens.id_token ?? '');
+      const [head] = idToken.split('.');
+      const header = JSON.parse(Buffer.from(head, 'base64url').toString()) as { kid?: string };
+      const jwksResponse = await fetch(`https://login.microsoftonline.com/${config.tenantId}/discovery/v2.0/keys`);
+      const jwks = (await jwksResponse.json()) as { keys: JsonWebKey[] };
+      const jwk = jwks.keys.find((key) => (key as { kid?: string }).kid === header.kid);
+      if (!jwk) throw new HttpError(401, 'Microsoft sign-in could not be verified.');
+      const key = createPublicKey({ key: jwk, format: 'jwk' });
+      const claims = jwt.verify(idToken, key, { algorithms: ['RS256'] }) as Record<string, unknown>;
+      const email = assertMicrosoftClaims(claims, { tenantId: config.tenantId, clientId: config.clientId, nonce: pending.nonce, domains: config.domains });
+      const users = await rawDb.query('SELECT * FROM users WHERE lower(email) = $1 AND company_id = $2 AND active = TRUE', [email, pending.companyHint]);
+      if (!users[0]) throw new HttpError(403, 'No account in this company matches that Microsoft sign-in.');
+      user = mapUser(users[0]);
+      session = await issueSession(req, user);
+      pairingToken = await issuePairing(user.companyId ?? pending.companyHint, user.id, deviceName(String(req.headers['user-agent'] ?? '')));
+      await writeAudit({ companyId: user.companyId ?? pending.companyHint, actorId: user.id, actorName: user.name, role: user.role, action: 'auth.microsoft', target: user.id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'Microsoft sign-in' });
+    } catch (error) {
+      if (origin) {
+        res.redirect(`${origin}/?ms_error=1`);
+        return;
+      }
+      throw error;
+    }
     if (origin) {
-      res.redirect(`${origin}/?microsoft=1`);
+      const msCode = randomBytes(24).toString('hex');
+      microsoftExchanges.set(msCode, {
+        token: session.token,
+        refreshToken: session.refreshToken,
+        user,
+        pairingToken,
+        company: mapCompany(company[0]),
+        exp: Date.now() + 60_000,
+      });
+      res.redirect(`${origin}/?ms_code=${msCode}`);
       return;
     }
     res.json({ token: session.token, refreshToken: session.refreshToken, user, pairingToken, company: mapCompany(company[0]) });
+  });
+
+  app.post('/api/auth/microsoft/exchange', async (req, res) => {
+    const code = String(req.body?.code ?? '');
+    const row = code ? takeMicrosoftExchange(code) : null;
+    if (!row) throw new HttpError(401, 'Microsoft sign-in did not finish.');
+    res.json({ token: row.token, refreshToken: row.refreshToken, user: row.user, pairingToken: row.pairingToken, company: row.company });
   });
 
   app.post('/api/auth/microsoft/demo', async (req, res) => {
