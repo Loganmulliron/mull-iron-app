@@ -11,6 +11,7 @@ import { readPlanInput, type SitePlan } from '../../../shared/plans';
 import { FieldHttp, freshField, routeField } from './fieldDemo';
 import { DemoDeliveryHttp, routeDemoDeliveries } from './demoDeliveries';
 import { DemoScheduleHttp, routeDemoSchedule } from './demoSchedule';
+import { DemoImportHttp, routeDemoImport } from './demoImport';
 import { demoAccess, routeDemoPermissions } from './demoPermissions';
 import { allows } from '../../../shared/permissions';
 import { defaultDeliverySettings, readDeliverySettings } from '../../../shared/delivery';
@@ -666,6 +667,9 @@ function officeInput(db: DemoDb, user: User, view: ViewRole): OfficeBoardInput {
       reportedAt: row.reportedAt,
       reportedBy: row.reportedBy,
       closedAt: row.closedAt ?? null,
+      occurredIn: row.occurredIn,
+      correctiveAction: row.correctiveAction,
+      improvementNote: row.improvementNote,
     })),
     dailies: dailies.map((row) => ({
       id: row.id,
@@ -715,7 +719,7 @@ function demoSnapshot(db: DemoDb, user: User, view: ViewRole): AssistantSnapshot
     jhas: db.jhas.filter((row) => jobSet.has(row.jobNumber)).map((row) => ({ jobNumber: row.jobNumber, jhaDate: row.jhaDate, title: row.title })),
     talks: db.talks.filter((row) => jobSet.has(row.jobNumber)).map((row) => ({ jobNumber: row.jobNumber, talkDate: row.talkDate, topic: row.topic })),
     dailies: dailies.filter((row) => jobSet.has(row.jobNumber)).map((row) => ({ jobNumber: row.jobNumber, reportDate: row.reportDate, foremanName: row.foremanName })),
-    nonconformances: db.nonconformances.filter((row) => jobSet.has(row.jobNumber)).map((row) => ({ jobNumber: row.jobNumber, description: row.description })),
+    nonconformances: db.nonconformances.filter((row) => jobSet.has(row.jobNumber)).map((row) => ({ jobNumber: row.jobNumber, description: row.description, occurredIn: row.occurredIn, correctiveAction: row.correctiveAction, improvementNote: row.improvementNote })),
     certs: certs.map((row) => ({ personName: row.personName, name: certLabel(row.type, row.otherLabel), expiresOn: row.expiresOn })),
     weatherOn: company?.features.weather !== false,
     today: localISODate(new Date()),
@@ -1032,7 +1036,7 @@ async function routeDemoBackups(db: DemoDb, method: string, path: string, body: 
       dailyReports: (db.companyId === 'co-demo' ? [] : SEED_DAILY).map((row) => ({ id: row.id, jobNumber: row.jobNumber, reportDate: row.reportDate, foremanName: row.foremanName, workCompleted: row.workCompleted, delays: row.delays, notes: row.notes })),
       jhas: db.jhas.map((row) => ({ id: row.id, jobNumber: row.jobNumber, jobName: row.jobName, title: row.title, jhaDate: row.jhaDate, ppe: row.ppe, source: row.source })),
       certifications: (db.companyId === 'co-demo' ? [] : SEED_CERTS).map((row) => ({ id: row.id, personName: row.personName, type: row.type, otherLabel: row.otherLabel, issuedOn: row.issuedOn, expiresOn: row.expiresOn })),
-      nonconformances: db.nonconformances.map((row) => ({ id: row.id, jobNumber: row.jobNumber, jobName: row.jobName, description: row.description, reportedBy: row.reportedBy, reportedAt: row.reportedAt })),
+      nonconformances: db.nonconformances.map((row) => ({ id: row.id, jobNumber: row.jobNumber, jobName: row.jobName, description: row.description, reportedBy: row.reportedBy, reportedAt: row.reportedAt, occurredIn: row.occurredIn, correctiveAction: row.correctiveAction, improvementNote: row.improvementNote, closedAt: row.closedAt })),
       employees: usersForCompany(db.companyId ?? CO_MULL).map((person) => publicEmployee({ id: person.id, email: person.email, name: person.name, role: person.role, phone: person.phone, title: person.title, department: person.department })),
     });
     if (method === 'POST') {
@@ -1056,6 +1060,8 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     if (delivery) return delivery;
     const schedule = routeDemoSchedule(db, method, path, body, options.token, requireUser, url.searchParams.get('format') ?? '');
     if (schedule) return schedule;
+    const imported = routeDemoImport(db, method, path, body, options.token, requireUser);
+    if (imported) return imported;
     if (path.startsWith('/api/admin/users/') && path.endsWith('/reset-password') && method === 'POST') {
       const actor = requireUser(options.token);
       if (actor.role !== 'admin' || activeView(actor) !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
@@ -1092,6 +1098,7 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
   } catch (error) {
     if (error instanceof DemoDeliveryHttp) throw new DemoHttp(error.status, error.message);
     if (error instanceof DemoScheduleHttp) throw new DemoHttp(error.status, error.message);
+    if (error instanceof DemoImportHttp) throw new DemoHttp(error.status, error.message);
     throw error;
   }
   if (path.startsWith('/api/backups')) return routeDemoBackups(db, method, path, body, options.token);

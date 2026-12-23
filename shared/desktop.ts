@@ -84,6 +84,7 @@ export function desktopNav(view: ViewRole): DesktopNavItem[] {
   if (view === 'admin' || view === 'safetyCoordinator' || view === 'fieldSuperintendent') {
     items.push({ id: 'near', label: 'Near misses', href: '/near-miss' });
   }
+  if (view === 'admin') items.push({ id: 'import', label: 'Import', href: '/import' });
   if (view === 'admin') items.push({ id: 'admin', label: 'Admin', href: '/admin' });
   return items;
 }
@@ -124,7 +125,7 @@ export type OfficeKpis = {
   windAlerts: number;
 };
 
-export type OfficeNcr = { id: string; jobNumber: string; description: string; reportedAt: string; reportedBy: string; closedAt?: string | null };
+export type OfficeNcr = { id: string; jobNumber: string; description: string; reportedAt: string; reportedBy: string; closedAt?: string | null; occurredIn?: string; correctiveAction?: string; improvementNote?: string };
 export type OfficeDaily = { id: string; jobNumber: string; reportDate: string; foremanName: string; workCompleted: string; photoCount: number };
 export type OfficeJha = { id: string; jobNumber: string; jhaDate: string; title: string; source: string };
 export type OfficeTalk = { id: string; jobNumber: string; talkDate: string; topic: string };

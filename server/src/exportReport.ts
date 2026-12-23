@@ -83,6 +83,7 @@ export async function exportReport(db: Database, user: User, view: ViewRole, bod
   }
   const tmRows = query.kind === 'tm' ? await db.query(`SELECT * FROM workmax_tm`) : [];
   const injuryRows = query.kind === 'injury' ? await db.query(`SELECT * FROM workmax_injuries`) : [];
+  const shipmentRows = query.kind === 'shipping' ? await db.query(`SELECT job_number, load_number, ship_date, status, pieces FROM shipments ORDER BY ship_date`) : [];
   const composed = composeReport(query, {
     view,
     userId: user.id,
@@ -101,12 +102,15 @@ export async function exportReport(db: Database, user: User, view: ViewRole, bod
       hours: Number(row.hours),
       status: String(row.status),
     })),
-    ncrs: (query.kind === 'ncr' ? await db.query(`SELECT job_number, description, reported_at, reported_by, closed_at FROM nonconformances`) : []).map((row) => ({
+    ncrs: (query.kind === 'ncr' ? await db.query(`SELECT job_number, description, reported_at, reported_by, closed_at, occurred_in, corrective_action, improvement_note FROM nonconformances`) : []).map((row) => ({
       jobNumber: String(row.job_number),
       description: String(row.description),
       reportedAt: String(row.reported_at),
       reportedBy: String(row.reported_by),
       closedAt: row.closed_at == null || row.closed_at === '' ? null : String(row.closed_at),
+      occurredIn: String(row.occurred_in ?? ''),
+      correctiveAction: String(row.corrective_action ?? ''),
+      improvementNote: String(row.improvement_note ?? ''),
     })),
     shipments: shipmentRows.map((row) => ({
       jobNumber: String(row.job_number),
@@ -123,7 +127,6 @@ export async function exportReport(db: Database, user: User, view: ViewRole, bod
     })),
   });
   if (!composed.ok) throw new HttpError(403, composed.error);
-  const shipmentRows = query.kind === 'shipping' ? await db.query(`SELECT job_number, load_number, ship_date, status, pieces FROM shipments ORDER BY ship_date`) : [];
   const company = companyById(user.companyId) ?? MULL_COMPANY;
   const brand = { name: company.shortName, color: company.primaryColor };
   const file = renderReport(composed.document, format, brand);

@@ -187,12 +187,12 @@ export function assistantTools(db: Database): Tool[] {
       parameters: { type: 'object', properties: {} },
       allow: (_user, view) => view === 'admin' || view === 'projectManager' || view === 'fieldSuperintendent',
       async run(user, view) {
-        const rows = await db.query('SELECT job_number, job_name, description, reported_by, reported_at FROM nonconformances');
+        const rows = await db.query('SELECT job_number, job_name, description, reported_by, reported_at, occurred_in, corrective_action, improvement_note FROM nonconformances');
         const ctx = await loadHoursContext(db);
         const allowed = new Set(visibleBudgets(user, view === 'fieldSuperintendent' ? 'fieldSuperintendent' : view, ctx).map((job) => job.jobNumber));
         return rows
           .filter((row) => view === 'admin' || view === 'fieldSuperintendent' || allowed.has(String(row.job_number)))
-          .map((row) => ({ jobNumber: row.job_number, description: row.description, reportedBy: row.reported_by }));
+          .map((row) => ({ jobNumber: row.job_number, description: row.description, reportedBy: row.reported_by, occurredIn: row.occurred_in, correctiveAction: row.corrective_action, improvementNote: row.improvement_note }));
       },
     },
     {
@@ -311,7 +311,7 @@ async function loadSnapshot(db: Database, user: User, view: ViewRole): Promise<A
   const schedule = books[0] ? JSON.parse(String(books[0].tasks_json)) as ScheduleTask[] : (companyId === 'co-demo' ? DEMO_SCHEDULE : SEED_SCHEDULE);
   const jhas = await db.query('SELECT job_number, jha_date, title FROM jhas');
   const talks = await db.query('SELECT job_number, talk_date, topic FROM toolbox_talks');
-  const ncrs = await db.query('SELECT job_number, description FROM nonconformances');
+  const ncrs = await db.query('SELECT job_number, description, occurred_in, corrective_action, improvement_note FROM nonconformances');
   const certRows = (await readJson(db, 'cert')) as Certification[];
   const dailyRows = (await readJson(db, 'daily')) as { jobNumber?: string; reportDate?: string; foremanName?: string }[];
   return {
@@ -334,7 +334,7 @@ async function loadSnapshot(db: Database, user: User, view: ViewRole): Promise<A
     jhas: jhas.filter((row) => jobSet.has(String(row.job_number))).map((row) => ({ jobNumber: String(row.job_number), jhaDate: String(row.jha_date), title: String(row.title) })),
     talks: talks.filter((row) => jobSet.has(String(row.job_number))).map((row) => ({ jobNumber: String(row.job_number), talkDate: String(row.talk_date), topic: String(row.topic) })),
     dailies: dailyRows.filter((row) => row.jobNumber && jobSet.has(row.jobNumber)).map((row) => ({ jobNumber: String(row.jobNumber), reportDate: String(row.reportDate ?? ''), foremanName: row.foremanName })),
-    nonconformances: ncrs.filter((row) => jobSet.has(String(row.job_number))).map((row) => ({ jobNumber: String(row.job_number), description: String(row.description) })),
+    nonconformances: ncrs.filter((row) => jobSet.has(String(row.job_number))).map((row) => ({ jobNumber: String(row.job_number), description: String(row.description), occurredIn: String(row.occurred_in ?? ''), correctiveAction: String(row.corrective_action ?? ''), improvementNote: String(row.improvement_note ?? '') })),
     certs: certRows.map((row) => ({ personName: row.personName, name: certLabel(row.type, row.otherLabel), expiresOn: row.expiresOn })),
     weatherOn: meta.weatherOn,
     today: today(),
@@ -375,7 +375,8 @@ async function askModel(snapshot: AssistantSnapshot, question: string): Promise<
 async function answerQuestion(db: Database, user: User, view: ViewRole, question: string) {
   const snapshot = await loadSnapshot(db, user, view);
   const local = answerFromSnapshot(question, snapshot);
-  const live = aiConfig().live && !local.refused;
+  const importHelp = local.links.some((link) => link.href === '/import');
+  const live = aiConfig().live && !local.refused && !importHelp;
   const result = live ? await askModel(snapshot, question) : { answer: local.answer, links: local.links, action: local.action };
   const action = result.action ? validateAction(result.action, snapshot) : local.action;
   if (action) pendingActions.set(action.id, { userId: user.id, companyId: snapshot.companyId, action });

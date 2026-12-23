@@ -41,7 +41,7 @@ export type AssistantSnapshot = {
   jhas: { jobNumber: string; jhaDate: string; title: string }[];
   talks: { jobNumber: string; talkDate: string; topic: string }[];
   dailies: { jobNumber: string; reportDate: string; foremanName?: string }[];
-  nonconformances: { jobNumber: string; description: string }[];
+  nonconformances: { jobNumber: string; description: string; occurredIn?: string; correctiveAction?: string; improvementNote?: string }[];
   certs: { personName: string; name: string; expiresOn: string }[];
   weatherOn: boolean;
   today: string;
@@ -188,6 +188,11 @@ export function answerFromSnapshot(question: string, snapshot: AssistantSnapshot
     return refuse(`Job ${job} is not one of your assigned jobs.`);
   }
 
+  if (/\b(import|upload)\b/.test(text) && /(schedule|gantt|deliver|excel|csv|xlsx|spreadsheet|sheet)/.test(text) || /how do i import/.test(text)) {
+    if (snapshot.view !== 'admin') return refuse('Spreadsheet import is for a company admin.');
+    return ok('Upload an .xlsx or .csv file in Import. The app inspects the sheet, maps jobs, the Gantt, and shop deliveries, and shows a preview before anything is saved.', [{ label: 'Open Smart Import', href: '/import' }]);
+  }
+
   if (/deliver|shipping|ready to ship|live board|load\s/.test(text)) {
     if (!allows(snapshot.permissions.deliveries, 'view')) return refuse('Your role does not have access to the Delivery Schedule.');
     const rows = snapshot.deliveries.filter((row) => inJobs(snapshot, row.jobNumber) && (!job || row.jobNumber === job));
@@ -254,7 +259,12 @@ export function answerFromSnapshot(question: string, snapshot: AssistantSnapshot
   if (/nonconformance/.test(text)) {
     if (snapshot.view === 'worker' || snapshot.view === 'shop' || snapshot.view === 'foreman') return refuse();
     const rows = snapshot.nonconformances.filter((row) => inJobs(snapshot, row.jobNumber));
-    const list = rows.map((row) => `job ${row.jobNumber}: ${row.description}`).join('; ') || 'none open';
+    const list = rows.map((row) => {
+      const where = row.occurredIn ? ` (${row.occurredIn})` : '';
+      const corrected = row.correctiveAction ? `; corrected: ${row.correctiveAction}` : '';
+      const improve = row.improvementNote ? `; how can we improve: ${row.improvementNote}` : '';
+      return `job ${row.jobNumber}: ${row.description}${where}${corrected}${improve}`;
+    }).join('; ') || 'none open';
     return ok(`Open nonconformances: ${list}.`, [{ label: 'Open nonconformances', href: '/nonconformances' }]);
   }
 

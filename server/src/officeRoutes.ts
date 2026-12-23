@@ -17,7 +17,7 @@ function read<T>(row: { payload: unknown }): T {
 async function boardInput(db: Database, user: User, view: ReturnType<typeof viewFrom>): Promise<OfficeBoardInput> {
   const ctx = await loadHoursContext(db);
   const people = await db.query(`SELECT id, name FROM users WHERE active = TRUE`);
-  const ncrs = await db.query(`SELECT id, job_number, description, reported_at, reported_by, closed_at FROM nonconformances`);
+  const ncrs = await db.query(`SELECT id, job_number, description, reported_at, reported_by, closed_at, occurred_in, corrective_action, improvement_note FROM nonconformances`);
   const dailies = await db.query(`SELECT payload FROM ops_records WHERE kind = 'daily'`);
   const jhas = await db.query(`SELECT id, job_number, jha_date, title, source FROM jhas`);
   const talks = await db.query(`SELECT id, job_number, talk_date, topic FROM toolbox_talks`);
@@ -40,6 +40,9 @@ async function boardInput(db: Database, user: User, view: ReturnType<typeof view
       reportedAt: String(row.reported_at),
       reportedBy: String(row.reported_by),
       closedAt: row.closed_at == null || row.closed_at === '' ? null : String(row.closed_at),
+      occurredIn: String(row.occurred_in ?? ''),
+      correctiveAction: String(row.corrective_action ?? ''),
+      improvementNote: String(row.improvement_note ?? ''),
     })),
     dailies: dailies.map((row) => {
       const report = read<DailyReport>(row);

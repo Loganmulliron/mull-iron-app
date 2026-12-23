@@ -102,6 +102,13 @@ export function mountDeliveryRoutes(app: Express, db: Database, rawDb: Database,
     res.json({ deliveries: loads });
   });
 
+  app.get('/api/shop/deliveries', async (req, res) => {
+    const user = await auth.requireUser(req);
+    const view = viewFrom(req, user);
+    if (!allows((await accessFor(db, user, view)).deliveries, 'view')) throw new HttpError(403, 'You do not have access to that.');
+    res.json({ shipments: await visibleLoads(user, view) });
+  });
+
   app.get('/api/shop/delivery-options', async (req, res) => {
     const user = await auth.requireUser(req);
     const view = viewFrom(req, user);

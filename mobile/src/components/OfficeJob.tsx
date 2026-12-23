@@ -15,7 +15,7 @@ type Detail = {
   people: { name: string; hours: number }[];
   jhas: { id: string; jhaDate: string; title: string; source: string }[];
   talks: { id: string; talkDate: string; topic: string }[];
-  ncrs: { id: string; description: string; reportedAt: string; reportedBy: string; closedAt?: string | null }[];
+  ncrs: { id: string; description: string; reportedAt: string; reportedBy: string; closedAt?: string | null; occurredIn?: string; correctiveAction?: string; improvementNote?: string }[];
   dailies: { id: string; reportDate: string; foremanName: string; workCompleted: string; photoCount: number }[];
   tickets: { jobNumber: string; ticketDate?: string; description?: string; hours?: number; status?: string }[];
   injuries: { occurredOn: string; employeeName: string; summary: string }[];
@@ -111,7 +111,7 @@ export function OfficeJob({ jobNumber }: { jobNumber: string }) {
       {tab === 'Quality' ? (
         <View style={{ gap: 6 }}>
           {(detail?.ncrs ?? []).map((item) => (
-            <Text key={item.id}>{item.reportedAt} · {item.reportedBy} · {item.closedAt ? 'Closed' : 'Open'} · {item.description}</Text>
+            <Text key={item.id}>{item.reportedAt} · {item.reportedBy} · {item.closedAt ? 'Closed' : 'Open'}{item.occurredIn ? ` · ${item.occurredIn}` : ''} · {item.description}{item.correctiveAction ? ` · Corrected: ${item.correctiveAction}` : ''}{item.improvementNote ? ` · How can we improve: ${item.improvementNote}` : ''}</Text>
           ))}
           {!detail?.ncrs.length ? <Text style={{ color: theme.muted }}>No nonconformances.</Text> : null}
         </View>

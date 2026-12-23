@@ -63,6 +63,8 @@ import { mountHoursRoutes } from './hoursRoutes';
 import { mountReportRoutes } from './reports';
 import { mountWorkmaxRoutes } from './workmaxRoutes';
 import { mountOfficeRoutes } from './officeRoutes';
+import { mountImportRoutes } from './importRoutes';
+import { mountNcrDigestRoutes, startNcrDigestScheduler } from './ncrDigest';
 import { HttpError } from './http';
 import { seed } from './seed';
 
@@ -244,7 +246,7 @@ export function buildApp(rawDb: Database) {
   const app = express();
   const origins = (process.env.CORS_ORIGINS ?? '').split(',').map((item) => item.trim()).filter(Boolean);
   app.use(cors({ origin: origins.length ? origins : true, allowedHeaders: ['Content-Type', 'Authorization', 'x-view-as', 'x-step-up-pin'] }));
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '16mb' }));
   app.use((req, res, next) => {
     applySecurityHeaders(req, res);
     const path = req.path;
@@ -1406,6 +1408,8 @@ export function buildApp(rawDb: Database) {
   mountHourAlertRoutes(app, db, { requireUser });
   mountWorkmaxRoutes(app, db, { requireUser });
   mountOfficeRoutes(app, db, { requireUser });
+  mountImportRoutes(app, db, rawDb, { requireUser });
+  mountNcrDigestRoutes(app, db, rawDb, { requireUser });
 
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (error instanceof HttpError) {
@@ -1446,6 +1450,7 @@ export async function start(port = Number(process.env.PORT ?? 4000)) {
   }
   const app = buildApp(db);
   startBackupScheduler(db);
+  startNcrDigestScheduler(db);
   const { createServer } = await import('node:http');
   const server = createServer(app);
   await new Promise<void>((resolve) => {
