@@ -100,6 +100,20 @@ test('admin gets live Gantt and delivery answers, and writes wait for confirm', 
   assert.equal(admin.deliveries[0].status, 'Fabrication');
 });
 
+test('admin is sent to Smart Import for spreadsheet questions', () => {
+  const admin = snap({
+    companyId: 'co-mull',
+    companyName: 'Mull Iron',
+    view: 'admin',
+    jobs: ['260149'],
+  });
+  const answer = answerFromSnapshot('How do I import Excel?', admin);
+  assert.match(answer.answer, /Import/);
+  assert.equal(answer.links[0]?.href, '/import');
+  assert.equal(answer.links[0]?.label, 'Open Smart Import');
+  assert.equal(answerFromSnapshot('import my schedule', admin).links[0]?.href, '/import');
+});
+
 test('foreman cannot read a job outside the assignment', () => {
   const foreman = snap({
     companyId: 'co-mull',

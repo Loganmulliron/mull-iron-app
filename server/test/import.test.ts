@@ -1,0 +1,236 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import type { Server } from 'node:http';
+import { strToU8, zipSync } from 'fflate';
+import { DEMO_LOGINS, DEMO_PASSWORD } from '../../content/publicSeed';
+import { previewSpreadsheet } from '../../shared/spreadsheetImport';
+
+function colLetter(index: number): string {
+  let n = index + 1;
+  let out = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+function xml(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function buildXlsx(options: {
+  sheetName: string;
+  rows: string[][];
+  fills?: Record<string, string>;
+}): Uint8Array {
+  const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'];
+  const fillIndex = new Map<string, number>();
+  const styleFor = (hex: string) => {
+    const key = hex.replace('#', '').toUpperCase();
+    if (!fillIndex.has(key)) {
+      fillIndex.set(key, fills.length);
+      fills.push(`<fill><patternFill patternType="solid"><fgColor rgb="FF${key}"/></patternFill></fill>`);
+    }
+    return fillIndex.get(key)!;
+  };
+  const sheetRows = options.rows.map((row, rowIndex) => {
+    const cells = row.map((value, colIndex) => {
+      const ref = `${colLetter(colIndex)}${rowIndex + 1}`;
+      const fill = options.fills?.[ref];
+      const style = fill ? ` s="${styleFor(fill)}"` : '';
+      return `<c r="${ref}" t="inlineStr"${style}><is><t>${xml(value)}</t></is></c>`;
+    }).join('');
+    return `<row r="${rowIndex + 1}">${cells}</row>`;
+  }).join('');
+  const xfs = ['<xf numFmtId="0" fillId="0"/>', '<xf numFmtId="0" fillId="0"/>', ...[...fillIndex.values()].map((id) => `<xf numFmtId="0" fillId="${id}" applyFill="1"/>`)].join('');
+  return zipSync({
+    '[Content_Types].xml': strToU8('<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'),
+    '_rels/.rels': strToU8('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'),
+    'xl/workbook.xml': strToU8(`<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${xml(options.sheetName)}" sheetId="1" r:id="rId1"/></sheets></workbook>`),
+    'xl/_rels/workbook.xml.rels': strToU8('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'),
+    'xl/styles.xml': strToU8(`<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fills count="${fills.length}">${fills.join('')}</fills><cellXfs count="${2 + fillIndex.size}">${xfs}</cellXfs></styleSheet>`),
+    'xl/worksheets/sheet1.xml': strToU8(`<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRows}</sheetData></worksheet>`),
+  });
+}
+
+function toBase64(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString('base64');
+}
+
+test('spreadsheet parser maps a delivery CSV and a color-coded Gantt workbook', () => {
+  const csv = [
+    'Job Number,Project Name,Load,Delivery Date,Status,Vendor,Notes,Weight',
+    '900101,Acme Warehouse,L-1,12/24/2026,Delivered,Sample Steel,"Gate, north",12',
+    '900102,Sample Yard,L-2,2026-12-28,Fabrication,Sample Steel,Call ahead,8',
+  ].join('\n');
+  const deliveries = previewSpreadsheet(new TextEncoder().encode(csv), 'deliveries.csv', { kind: 'auto' });
+  assert.equal(deliveries.detectedType, 'deliveries');
+  assert.equal(deliveries.deliveryCount, 2);
+  assert.equal(deliveries.parsedPayload.deliveries[0]?.jobNumber, '900101');
+  assert.equal(deliveries.parsedPayload.deliveries[0]?.status, 'Delivered');
+  assert.equal(deliveries.parsedPayload.deliveries[0]?.shipDate, '2026-12-24');
+
+  const gantt = buildXlsx({
+    sheetName: 'GanttChart',
+    rows: [
+      ['Job #', 'Job Name', 'PM', 'Phase', 'Start', 'End', '2026-12-21', '2026-12-22', '2026-12-23'],
+      ['900201', 'Acme Warehouse', 'Alex Sample', 'Shop fab', '', '', '', '', ''],
+      ['900201', 'Acme Warehouse', 'Alex Sample', 'Field steel', '', '', '', '', ''],
+    ],
+    fills: {
+      G2: 'FFC000',
+      H2: 'FFC000',
+      I3: 'E52521',
+    },
+  });
+  const schedule = previewSpreadsheet(gantt, 'gantt.xlsx', { kind: 'auto' });
+  assert.equal(schedule.detectedType, 'schedule');
+  assert.equal(schedule.jobCount, 1);
+  const shop = schedule.parsedPayload.schedule.find((row) => row.task === 'Shop fab');
+  const field = schedule.parsedPayload.schedule.find((row) => row.task === 'Field steel');
+  assert.equal(shop?.category, 'Shop');
+  assert.equal(shop?.startDate, '2026-12-21');
+  assert.equal(shop?.endDate, '2026-12-22');
+  assert.equal(field?.category, 'Field - Structural');
+});
+
+test('smart import preview and apply stay inside the company', { timeout: 90_000 }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'import-'));
+  process.env.PGDATA = dir;
+  process.env.JWT_SECRET = 'test-secret';
+  process.env.COMPANY_ACCESS_CODE = 'test-gate';
+  process.env.NODE_ENV = 'test';
+  delete process.env.DATABASE_URL;
+
+  const { start, shutdown } = await import('../src/app');
+  let server: Server | null = null;
+  try {
+    server = await start(0);
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    const base = `http://127.0.0.1:${port}`;
+
+    async function call(pathname: string, options: { method?: string; token?: string; body?: unknown } = {}) {
+      const response = await fetch(base + pathname, {
+        method: options.method ?? 'GET',
+        headers: {
+          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+        },
+        body: options.body ? JSON.stringify(options.body) : undefined,
+      });
+      const text = await response.text();
+      const data = text ? JSON.parse(text) : {};
+      return { status: response.status, data };
+    }
+
+    async function login(email: string) {
+      const result = await call('/api/auth/login', { method: 'POST', body: { email, password: DEMO_PASSWORD } });
+      assert.equal(result.status, 200);
+      return result.data as { token: string };
+    }
+
+    const admin = await login(DEMO_LOGINS.admin.email);
+    const shop = await login(DEMO_LOGINS.shop.email);
+    const otherAdmin = await login('riley.brooks@demo-steel.example');
+
+    const csv = [
+      'Job #,Project Name,Load,Due Date,Status,Shipper / Carrier,Notes',
+      '900101,Acme Warehouse,L-9,2026-12-24,Ready to Ship,Sample Steel,Sample load',
+    ].join('\n');
+    const denied = await call('/api/import/preview', {
+      method: 'POST',
+      token: shop.token,
+      body: { filename: 'deliveries.csv', contentBase64: toBase64(new TextEncoder().encode(csv)), kind: 'auto' },
+    });
+    assert.equal(denied.status, 403);
+
+    const preview = await call('/api/import/preview', {
+      method: 'POST',
+      token: admin.token,
+      body: { filename: 'deliveries.csv', contentBase64: toBase64(new TextEncoder().encode(csv)), kind: 'deliveries' },
+    });
+    assert.equal(preview.status, 200);
+    assert.equal(preview.data.detectedType, 'deliveries');
+    assert.equal(preview.data.deliveryCount, 1);
+    assert.ok(preview.data.previewId);
+
+    const stolen = await call('/api/import/apply', {
+      method: 'POST',
+      token: otherAdmin.token,
+      body: { previewId: preview.data.previewId, mode: 'merge' },
+    });
+    assert.equal(stolen.status, 403);
+
+    const applied = await call('/api/import/apply', {
+      method: 'POST',
+      token: admin.token,
+      body: { previewId: preview.data.previewId, mode: 'merge' },
+    });
+    assert.equal(applied.status, 200);
+    assert.equal(applied.data.importedDeliveries, 1);
+    assert.equal(applied.data.importedJobs, 1);
+
+    const loads = await call('/api/deliveries?includeDelivered=true', { token: admin.token });
+    assert.equal(loads.status, 200);
+    assert.equal(loads.data.deliveries.some((row: { jobNumber: string; loadNumber: string }) => row.jobNumber === '900101' && row.loadNumber === 'L-9'), true);
+    const shopLoads = await call('/api/shop/deliveries', { token: admin.token });
+    assert.equal(shopLoads.status, 200);
+    assert.equal(shopLoads.data.shipments.some((row: { jobNumber: string; loadNumber: string }) => row.jobNumber === '900101' && row.loadNumber === 'L-9'), true);
+
+    const otherLoads = await call('/api/deliveries?includeDelivered=true', { token: otherAdmin.token });
+    assert.equal(otherLoads.data.deliveries.some((row: { jobNumber: string }) => row.jobNumber === '900101'), false);
+
+    const beforeSchedule = await call('/api/schedule', { token: admin.token });
+    const beforeExisting = beforeSchedule.data.tasks.find((row: { jobNumber: string; wbs: string }) => row.jobNumber === '260149' && row.wbs === '1.2');
+
+    const gantt = buildXlsx({
+      sheetName: 'Master Gantt',
+      rows: [
+        ['Job #', 'Job Name', 'PM', 'Phase', 'Start', 'End', 'Color'],
+        ['900301', 'Sample Yard', 'Alex Sample', 'Drawings', '2026-12-21', '2026-12-23', 'G'],
+        ['900301', 'Sample Yard', 'Alex Sample', 'Shop fab', '2026-12-24', '2026-12-29', 'O'],
+      ],
+    });
+    const schedulePreview = await call('/api/import/preview', {
+      method: 'POST',
+      token: admin.token,
+      body: { filename: 'schedule.xlsx', contentBase64: toBase64(gantt), kind: 'schedule' },
+    });
+    assert.equal(schedulePreview.status, 200);
+    assert.equal(schedulePreview.data.detectedType, 'schedule');
+    assert.ok(schedulePreview.data.scheduleRowCount >= 2);
+
+    const scheduleApplied = await call('/api/import/apply', {
+      method: 'POST',
+      token: admin.token,
+      body: { previewId: schedulePreview.data.previewId, mode: 'merge' },
+    });
+    assert.equal(scheduleApplied.status, 200);
+    assert.ok(scheduleApplied.data.importedScheduleRows >= 2);
+
+    const schedule = await call('/api/schedule', { token: admin.token });
+    assert.equal(schedule.status, 200);
+    assert.equal(schedule.data.tasks.some((row: { jobNumber: string; task: string; category: string }) => row.jobNumber === '900301' && row.task === 'Shop fab' && row.category === 'Shop'), true);
+    const existing = schedule.data.tasks.find((row: { jobNumber: string; wbs: string }) => row.jobNumber === '260149' && row.wbs === '1.2');
+    assert.equal(existing?.predecessors, beforeExisting.predecessors);
+    assert.equal(existing?.startDate, beforeExisting.startDate);
+    assert.equal(existing?.endDate, beforeExisting.endDate);
+
+    const otherSchedule = await call('/api/schedule', { token: otherAdmin.token });
+    assert.equal(otherSchedule.data.tasks.some((row: { jobNumber: string }) => row.jobNumber === '900301'), false);
+
+    const ask = await call('/api/assistant/ask', { method: 'POST', token: admin.token, body: { question: 'How do I import Excel?' } });
+    assert.equal(ask.status, 200);
+    assert.equal(ask.data.links?.[0]?.href, '/import');
+  } finally {
+    if (server) await new Promise<void>((resolve, reject) => server!.close((error) => (error ? reject(error) : resolve())));
+    await shutdown();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
