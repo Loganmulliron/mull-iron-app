@@ -12,5 +12,8 @@ export const SEED_NONCONFORMANCES: Nonconformance[] = [
     reportedById: 'user-dana',
     reportedAt: '2026-12-08',
     notifyPm: 'later',
+    occurredIn: 'Field',
+    correctiveAction: '',
+    improvementNote: '',
   },
 ];

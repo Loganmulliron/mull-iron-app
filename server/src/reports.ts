@@ -43,7 +43,7 @@ function today(): string {
 
 async function windLimits(db: Database) {
   const stored = await db.query<{ key: string; value: string }>(
-    `SELECT key, value FROM app_settings WHERE key IN ('wind_caution', 'wind_stop', 'digest_time', 'hour_alerts_enabled', 'hour_alert_thresholds', 'hour_alert_cc')`,
+    `SELECT key, value FROM app_settings WHERE key IN ('wind_caution', 'wind_stop', 'digest_time', 'hour_alerts_enabled', 'hour_alert_thresholds', 'hour_alert_cc', 'ncr_digest_schedule')`,
   );
   const map = Object.fromEntries(stored.map((row) => [row.key, row.value]));
   return {
@@ -52,6 +52,7 @@ async function windLimits(db: Database) {
       stopMph: Number(map.wind_stop ?? DEFAULT_WIND.stopMph),
     },
     digest: { time: map.digest_time ?? DEFAULT_DIGEST.time, timezone: DEFAULT_DIGEST.timezone },
+    nonconformanceDigestSchedule: map.ncr_digest_schedule === 'friday' || map.ncr_digest_schedule === 'both' || map.ncr_digest_schedule === 'off' ? map.ncr_digest_schedule : 'monday',
     alerts: {
       enabled: map.hour_alerts_enabled == null ? DEFAULT_ALERTS.enabled : map.hour_alerts_enabled !== 'false',
       thresholds: map.hour_alert_thresholds ? parseThresholds(map.hour_alert_thresholds) : DEFAULT_ALERTS.thresholds,
@@ -323,6 +324,11 @@ export function mountReportRoutes(app: Express, db: Database, auth: Auth) {
     if (req.body?.cautionMph != null) pairs.push(['wind_caution', String(req.body.cautionMph)]);
     if (req.body?.stopMph != null) pairs.push(['wind_stop', String(req.body.stopMph)]);
     if (req.body?.digestTime) pairs.push(['digest_time', String(req.body.digestTime)]);
+    if (req.body?.nonconformanceDigestSchedule) {
+      const schedule = String(req.body.nonconformanceDigestSchedule);
+      if (!['monday', 'friday', 'both', 'off'].includes(schedule)) throw new HttpError(400, 'Pick Monday, Friday, both, or off.');
+      pairs.push(['ncr_digest_schedule', schedule]);
+    }
     if (req.body?.alertEnabled != null) pairs.push(['hour_alerts_enabled', req.body.alertEnabled === false ? 'false' : 'true']);
     if (req.body?.alertThresholds != null) pairs.push(['hour_alert_thresholds', parseThresholds(req.body.alertThresholds).join(',')]);
     if (req.body?.alertCc != null) pairs.push(['hour_alert_cc', parseCc(req.body.alertCc).join(',')]);

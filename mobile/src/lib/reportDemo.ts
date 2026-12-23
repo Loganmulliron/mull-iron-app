@@ -33,6 +33,7 @@ type Store = FieldState & {
   windCaution?: number;
   windStop?: number;
   digestTime?: string;
+  ncrDigestSchedule?: 'monday' | 'friday' | 'both' | 'off';
   alertEnabled?: boolean;
   alertThresholds?: number[];
   alertCc?: string[];
@@ -299,6 +300,7 @@ export function routeReport(db: Store, method: string, url: URL, body: Record<st
         wind: limits(db),
         digest: { time: db.digestTime ?? DEFAULT_DIGEST.time, timezone: DEFAULT_DIGEST.timezone },
         alerts: alertSettings(db),
+        nonconformanceDigestSchedule: db.ncrDigestSchedule ?? 'monday',
       },
     };
   }
@@ -311,7 +313,10 @@ export function routeReport(db: Store, method: string, url: URL, body: Record<st
     if (body.alertEnabled != null) db.alertEnabled = body.alertEnabled !== false;
     if (body.alertThresholds != null) db.alertThresholds = String(body.alertThresholds).split(/[^0-9.]+/).map(Number).filter((value) => value > 0);
     if (body.alertCc != null) db.alertCc = String(body.alertCc).split(/[,;\s]+/).map((item) => item.trim().toLowerCase()).filter((item) => item.includes('@'));
-    return { status: 200, json: { wind: limits(db), digest: { time: db.digestTime ?? DEFAULT_DIGEST.time, timezone: DEFAULT_DIGEST.timezone }, alerts: alertSettings(db) } };
+    if (body.nonconformanceDigestSchedule === 'monday' || body.nonconformanceDigestSchedule === 'friday' || body.nonconformanceDigestSchedule === 'both' || body.nonconformanceDigestSchedule === 'off') {
+      db.ncrDigestSchedule = body.nonconformanceDigestSchedule;
+    }
+    return { status: 200, json: { wind: limits(db), digest: { time: db.digestTime ?? DEFAULT_DIGEST.time, timezone: DEFAULT_DIGEST.timezone }, alerts: alertSettings(db), nonconformanceDigestSchedule: db.ncrDigestSchedule ?? 'monday' } };
   }
 
   return null;

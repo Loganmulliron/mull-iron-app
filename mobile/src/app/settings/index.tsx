@@ -11,6 +11,7 @@ type Settings = {
   wind: { cautionMph: number; stopMph: number };
   digest: { time: string };
   alerts?: { enabled: boolean; thresholds: number[]; cc: string[] };
+  nonconformanceDigestSchedule?: 'monday' | 'friday' | 'both' | 'off';
 };
 
 export default function SettingsScreen() {
@@ -21,6 +22,8 @@ export default function SettingsScreen() {
   const [caution, setCaution] = useState('20');
   const [stop, setStop] = useState('30');
   const [digest, setDigest] = useState('05:30');
+  const [ncrDigest, setNcrDigest] = useState<'monday' | 'friday' | 'both' | 'off'>('monday');
+  const [digestNote, setDigestNote] = useState('');
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
 
@@ -36,6 +39,7 @@ export default function SettingsScreen() {
           setThresholds(data.alerts.thresholds.join(', '));
           setCc(data.alerts.cc.join(', '));
         }
+        if (data.nonconformanceDigestSchedule) setNcrDigest(data.nonconformanceDigestSchedule);
       })
       .catch((err) => setError(errorText(err)));
   }, [token]);
@@ -54,6 +58,7 @@ export default function SettingsScreen() {
           alertEnabled: enabled,
           alertThresholds: thresholds,
           alertCc: cc,
+          nonconformanceDigestSchedule: ncrDigest,
         },
       });
       setNote('Saved.');
@@ -90,6 +95,22 @@ export default function SettingsScreen() {
         <TextField label="Caution mph" value={caution} onChangeText={setCaution} keyboardType="decimal-pad" />
         <TextField label="Stop mph" value={stop} onChangeText={setStop} keyboardType="decimal-pad" />
         <TextField label="Digest time" value={digest} onChangeText={setDigest} />
+        <Text style={{ fontSize: 18, fontWeight: '800', marginTop: 8 }}>Weekly nonconformance digest</Text>
+        <Text style={{ color: theme.muted }}>Email the field superintendent. Monday covers the previous week. Friday covers this week so far.</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {([['monday', 'Monday'], ['friday', 'Friday'], ['both', 'Both'], ['off', 'Off']] as const).map(([id, label]) => (
+            <Pressable key={id} testID={`ncr-digest-${id}`} onPress={() => setNcrDigest(id)} style={{ paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, backgroundColor: ncrDigest === id ? theme.blue : theme.white, borderWidth: 1, borderColor: theme.line }}>
+              <Text style={{ color: ncrDigest === id ? theme.white : theme.ink, fontWeight: '700' }}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Button testID="ncr-digest-send" label="Send weekly nonconformance digest now" tone="outline" onPress={() => {
+          if (!token) return;
+          void api<{ total: number; from: string; to: string; message: string; recipients: { email: string }[] }>('/api/nonconformances/digest/send', { method: 'POST', token, body: {} })
+            .then((data) => setDigestNote(`${data.from} to ${data.to}: ${data.total} items. ${data.message}`))
+            .catch((err) => setError(errorText(err)));
+        }} />
+        {digestNote ? <Text>{digestNote}</Text> : null}
         <ErrorText text={error} />
         {note ? <Text style={{ color: theme.green, fontWeight: '700' }}>{note}</Text> : null}
         <ChangePasswordCard token={token} />

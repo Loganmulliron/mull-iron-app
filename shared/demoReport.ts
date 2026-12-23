@@ -16,7 +16,7 @@ export function demoReport(
   userId: string,
   view: ViewRole,
   weather: { jobNumber: string; jobName: string; line: string }[] = [],
-  workmax: { time?: WorkMaxTimeEntry[]; tm?: WorkMaxTmTicket[]; injuries?: WorkMaxInjury[]; ncrs?: { jobNumber: string; description: string; reportedAt: string; reportedBy: string; closedAt?: string | null }[] } = {},
+  workmax: { time?: WorkMaxTimeEntry[]; tm?: WorkMaxTmTicket[]; injuries?: WorkMaxInjury[]; ncrs?: { jobNumber: string; description: string; reportedAt: string; reportedBy: string; closedAt?: string | null; occurredIn?: string; correctiveAction?: string; improvementNote?: string }[] } = {},
   shipments: { jobNumber: string; loadNumber: string; shipDate: string; status: string; pieces: string }[] = SEED_SHIPMENTS,
 ) {
   const user = SEED_USERS.find((item) => item.id === userId);

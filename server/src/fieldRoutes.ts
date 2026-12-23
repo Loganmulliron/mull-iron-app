@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Express, Request } from 'express';
 import { companyDirectory } from '../../content/publicSeed';
 import { canCloseNcrs, jobsForOffice } from '../../shared/desktop';
-import { readNonconformanceInput, type Nonconformance } from '../../shared/nonconformance';
+import { readNonconformanceInput, readNonconformanceUpdate, type Nonconformance } from '../../shared/nonconformance';
 import {
   readJhaInput,
   readShipmentInput,
@@ -60,6 +60,9 @@ function mapNc(row: Row): Nonconformance {
     reportedAt: String(row.reported_at),
     notifyPm: 'later',
     closedAt: row.closed_at == null || row.closed_at === '' ? null : String(row.closed_at),
+    occurredIn: String(row.occurred_in ?? ''),
+    correctiveAction: String(row.corrective_action ?? ''),
+    improvementNote: String(row.improvement_note ?? ''),
   };
 }
 
@@ -149,9 +152,9 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
     const value = parsed.value;
     await db.query(
       `INSERT INTO nonconformances
-        (id, job_number, job_name, description, photo_data, reported_by, reported_by_id, reported_at, notify_pm)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'later')`,
-      [id, value.jobNumber, value.jobName, value.description, value.photoDataUrl, value.reportedBy, value.reportedById, value.reportedAt],
+        (id, job_number, job_name, description, photo_data, reported_by, reported_by_id, reported_at, notify_pm, occurred_in, corrective_action, improvement_note)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'later',$9,$10,$11)`,
+      [id, value.jobNumber, value.jobName, value.description, value.photoDataUrl, value.reportedBy, value.reportedById, value.reportedAt, value.occurredIn, value.correctiveAction, value.improvementNote],
     );
     const rows = await db.query('SELECT * FROM nonconformances WHERE id = $1', [id]);
     res.status(201).json({ nonconformance: mapNc(rows[0]) });
@@ -175,6 +178,37 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
       closed += 1;
     }
     res.json({ ok: true, closed });
+  });
+
+  async function updateNonconformance(req: Request, res: { json(body: unknown): void }) {
+    const user = await auth.requireUser(req);
+    const id = param(req.params.id);
+    const existing = await db.query('SELECT * FROM nonconformances WHERE id = $1', [id]);
+    if (!existing[0]) throw new HttpError(404, 'Nonconformance not found.');
+    const parsed = readNonconformanceUpdate(req.body);
+    if (!parsed.ok) throw new HttpError(400, parsed.error);
+    const view = viewFrom(req, user);
+    if (parsed.value.closed && !canCloseNcrs(view)) throw new HttpError(403, 'You do not have access to that.');
+    const nextOccurred = parsed.value.occurredIn ?? String(existing[0].occurred_in ?? '');
+    const nextCorrective = parsed.value.correctiveAction ?? String(existing[0].corrective_action ?? '');
+    const nextImprove = parsed.value.improvementNote ?? String(existing[0].improvement_note ?? '');
+    const closedAt = parsed.value.closed ? (existing[0].closed_at ? String(existing[0].closed_at) : new Date().toISOString()) : (existing[0].closed_at == null || existing[0].closed_at === '' ? null : String(existing[0].closed_at));
+    await db.query(
+      `UPDATE nonconformances SET occurred_in = $1, corrective_action = $2, improvement_note = $3, closed_at = $4 WHERE id = $5`,
+      [nextOccurred, nextCorrective, nextImprove, closedAt, id],
+    );
+    if (parsed.value.closed) {
+      await writeAudit({ companyId: user.companyId ?? 'co-mull', actorId: user.id, actorName: user.name, role: user.role, action: 'ncr.status', target: id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: String(existing[0].job_number), detail: 'NCR closed' });
+    }
+    const rows = await db.query('SELECT * FROM nonconformances WHERE id = $1', [id]);
+    res.json({ nonconformance: mapNc(rows[0]) });
+  }
+
+  app.patch('/api/nonconformances/:id', async (req, res) => {
+    await updateNonconformance(req, res);
+  });
+  app.put('/api/nonconformances/:id', async (req, res) => {
+    await updateNonconformance(req, res);
   });
 
   app.get('/api/crew-assignments', async (req, res) => {

@@ -2,7 +2,9 @@ import { SEED_CREW, SEED_JHAS, SEED_SHIPMENTS, SEED_TALKS } from '../../../conte
 import { SEED_NONCONFORMANCES } from '../../../content/nonconformanceSeed';
 import { companyDirectory, SEED_USERS } from '../../../content/publicSeed';
 import { findTenantUser } from '../../../shared/tenantUsers';
-import { readNonconformanceInput, type Nonconformance } from '../../../shared/nonconformance';
+import { readNonconformanceInput, readNonconformanceUpdate, type Nonconformance } from '../../../shared/nonconformance';
+import { buildNcrDigest, isDigestRecipient, ncrDigestWindow } from '../../../shared/ncrDigest';
+import { localISODate } from '../../../shared/timesheet';
 import {
   readJhaInput,
   readShipmentInput,
@@ -124,6 +126,39 @@ export function routeField(
       }
     }
     return { status: 200, json: { ok: true, closed } };
+  }
+  if (method === 'POST' && path === '/api/nonconformances/digest/send') {
+    const user = userFrom(token);
+    if (user.role !== 'admin') throw new FieldHttp(403, 'You do not have access to that.');
+    const kind = body.window === 'current' ? 'current' : 'previous';
+    const window = ncrDigestWindow(localISODate(new Date()), kind);
+    const items = db.nonconformances.map((row) => ({
+      jobNumber: row.jobNumber,
+      description: row.description,
+      occurredIn: row.occurredIn ?? '',
+      correctiveAction: row.correctiveAction ?? '',
+      improvementNote: row.improvementNote ?? '',
+      reportedAt: row.reportedAt,
+      closedAt: row.closedAt,
+    }));
+    const summary = buildNcrDigest(items, window.from, window.to, kind, 'Company');
+    const people = SEED_USERS.filter((person) => isDigestRecipient({ role: person.role, fieldSuperintendent: person.fieldSuperintendent })).map((person) => ({ id: person.id, email: person.email, name: person.name }));
+    return { status: 200, json: { ...summary, recipients: people, sent: false, provider: 'demo', message: people.length ? `Digest ready for ${people.map((person) => person.email).join(', ')}.` : 'No Field Superintendent is assigned yet.' } };
+  }
+  const ncrUpdate = path.match(/^\/api\/nonconformances\/([^/]+)$/);
+  if (ncrUpdate && (method === 'PATCH' || method === 'PUT')) {
+    const user = userFrom(token);
+    const item = db.nonconformances.find((row) => row.id === decodeURIComponent(ncrUpdate[1]));
+    if (!item) throw new FieldHttp(404, 'Nonconformance not found.');
+    const parsed = readNonconformanceUpdate(body);
+    if (!parsed.ok) throw new FieldHttp(400, parsed.error);
+    const view = (getActiveView() as ViewRole | null) ?? defaultView(user);
+    if (parsed.value.closed && !canCloseNcrs(view)) throw new FieldHttp(403, 'You do not have access to that.');
+    if (parsed.value.occurredIn != null) item.occurredIn = parsed.value.occurredIn;
+    if (parsed.value.correctiveAction != null) item.correctiveAction = parsed.value.correctiveAction;
+    if (parsed.value.improvementNote != null) item.improvementNote = parsed.value.improvementNote;
+    if (parsed.value.closed && !item.closedAt) item.closedAt = new Date().toISOString();
+    return { status: 200, json: { nonconformance: item } };
   }
 
   if (method === 'GET' && path === '/api/crew-assignments') {

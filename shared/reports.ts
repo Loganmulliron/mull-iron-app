@@ -117,7 +117,7 @@ export function composeReport(query: ReportQuery, input: {
   weather: { jobNumber: string; jobName: string; line: string }[];
   tm?: { jobNumber: string; ticketDate: string; description: string; hours: number; status: string }[];
   injuries?: { jobNumber: string; occurredOn: string; employeeName: string; summary: string }[];
-  ncrs?: { jobNumber: string; description: string; reportedAt: string; reportedBy: string; closedAt?: string | null }[];
+  ncrs?: { jobNumber: string; description: string; reportedAt: string; reportedBy: string; closedAt?: string | null; occurredIn?: string; correctiveAction?: string; improvementNote?: string }[];
   shipments?: { jobNumber: string; loadNumber: string; shipDate: string; status: string; pieces: string }[];
 }): { ok: true; document: ReportDocument } | { ok: false; error: string } {
   if (!exportAllowed(input.view, query.kind)) return { ok: false, error: 'You do not have access to that report.' };
@@ -234,9 +234,9 @@ export function composeReport(query: ReportQuery, input: {
         title: 'Open nonconformances',
         filenameBase: 'nonconformances',
         kpis: [{ label: 'Open', value: String(rows.length) }],
-        columns: ['Job', 'Date', 'Reported by', 'Description'],
-        rows: rows.map((row) => [row.jobNumber, row.reportedAt, row.reportedBy, row.description]),
-        numeric: [false, false, false, false],
+        columns: ['Job', 'Date', 'Reported by', 'Where it occurred', 'Description', 'How it was corrected', 'How can we improve'],
+        rows: rows.map((row) => [row.jobNumber, row.reportedAt, row.reportedBy, row.occurredIn ?? '', row.description, row.correctiveAction ?? '', row.improvementNote ?? '']),
+        numeric: [false, false, false, false, false, false, false],
       },
     };
   }
