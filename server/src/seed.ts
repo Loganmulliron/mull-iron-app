@@ -102,9 +102,9 @@ async function ensureField(db: Database): Promise<void> {
     for (const item of SEED_NONCONFORMANCES) {
       await db.query(
         `INSERT INTO nonconformances
-          (id, job_number, job_name, description, photo_data, reported_by, reported_by_id, reported_at, notify_pm)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'later')`,
-        [item.id, item.jobNumber, item.jobName, item.description, item.photoDataUrl, item.reportedBy, item.reportedById, item.reportedAt],
+          (id, job_number, job_name, description, photo_data, reported_by, reported_by_id, reported_at, notify_pm, occurred_in, corrective_action, improvement_note)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'later',$9,$10,$11)`,
+        [item.id, item.jobNumber, item.jobName, item.description, item.photoDataUrl, item.reportedBy, item.reportedById, item.reportedAt, item.occurredIn ?? '', item.correctiveAction ?? '', item.improvementNote ?? ''],
       );
     }
   }

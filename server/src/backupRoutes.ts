@@ -40,7 +40,7 @@ export async function loadBackupSource(db: Database, companyId: string): Promise
   const deliveries = await db.query('SELECT id, job_number, job_name, load_number, pieces, ship_date, status, trailer, shipper, truck_type, delivery_time, delivery_address, site_contacts, pm_name, notes FROM shipments ORDER BY ship_date, load_number');
   const jobs = await db.query('SELECT id, job_number, name, active, site_address FROM job_sites ORDER BY job_number');
   const jhas = await db.query('SELECT id, job_number, job_name, title, jha_date, ppe, source FROM jhas ORDER BY jha_date');
-  const ncrs = await db.query('SELECT id, job_number, job_name, description, reported_by, reported_at FROM nonconformances ORDER BY reported_at');
+  const ncrs = await db.query('SELECT id, job_number, job_name, description, reported_by, reported_at, occurred_in, corrective_action, improvement_note, closed_at FROM nonconformances ORDER BY reported_at');
   const employees = await db.query('SELECT id, email, name, role, phone, title, department, active, safety_coordinator, field_superintendent, project_manager FROM users ORDER BY name');
   const books = await db.query('SELECT tasks_json FROM schedule_books WHERE company_id = $1', [companyId]);
   const tasks = books[0] ? JSON.parse(String(books[0].tasks_json)) as ScheduleTask[] : (companyId === 'co-demo' ? DEMO_SCHEDULE : SEED_SCHEDULE);
@@ -61,7 +61,7 @@ export async function loadBackupSource(db: Database, companyId: string): Promise
     dailyReports: dailies.map((row) => ({ id: row.id, jobNumber: row.jobNumber, reportDate: row.reportDate, foremanName: row.foremanName, workCompleted: row.workCompleted, delays: row.delays, notes: row.notes })),
     jhas: jhas.map((row) => ({ id: row.id, jobNumber: row.job_number, jobName: row.job_name, title: row.title, jhaDate: row.jha_date, ppe: row.ppe, source: row.source })),
     certifications: certs.map((row) => ({ id: row.id, personName: row.personName, type: row.type, otherLabel: row.otherLabel, issuedOn: row.issuedOn, expiresOn: row.expiresOn })),
-    nonconformances: ncrs.map((row) => ({ id: row.id, jobNumber: row.job_number, jobName: row.job_name, description: row.description, reportedBy: row.reported_by, reportedAt: row.reported_at })),
+    nonconformances: ncrs.map((row) => ({ id: row.id, jobNumber: row.job_number, jobName: row.job_name, description: row.description, reportedBy: row.reported_by, reportedAt: row.reported_at, occurredIn: row.occurred_in, correctiveAction: row.corrective_action, improvementNote: row.improvement_note, closedAt: row.closed_at })),
     employees: employees.map((row) => publicEmployee({
       id: row.id, email: row.email, name: row.name, role: row.role, phone: row.phone, title: row.title, department: row.department, active: row.active, safetyCoordinator: row.safety_coordinator, fieldSuperintendent: row.field_superintendent, projectManager: row.project_manager,
     })),

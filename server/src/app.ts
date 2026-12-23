@@ -64,6 +64,7 @@ import { mountReportRoutes } from './reports';
 import { mountWorkmaxRoutes } from './workmaxRoutes';
 import { mountOfficeRoutes } from './officeRoutes';
 import { mountImportRoutes } from './importRoutes';
+import { mountNcrDigestRoutes, startNcrDigestScheduler } from './ncrDigest';
 import { HttpError } from './http';
 import { seed } from './seed';
 
@@ -1408,6 +1409,7 @@ export function buildApp(rawDb: Database) {
   mountWorkmaxRoutes(app, db, { requireUser });
   mountOfficeRoutes(app, db, { requireUser });
   mountImportRoutes(app, db, rawDb, { requireUser });
+  mountNcrDigestRoutes(app, db, rawDb, { requireUser });
 
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (error instanceof HttpError) {
@@ -1448,6 +1450,7 @@ export async function start(port = Number(process.env.PORT ?? 4000)) {
   }
   const app = buildApp(db);
   startBackupScheduler(db);
+  startNcrDigestScheduler(db);
   const { createServer } = await import('node:http');
   const server = createServer(app);
   await new Promise<void>((resolve) => {

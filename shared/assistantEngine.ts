@@ -41,7 +41,7 @@ export type AssistantSnapshot = {
   jhas: { jobNumber: string; jhaDate: string; title: string }[];
   talks: { jobNumber: string; talkDate: string; topic: string }[];
   dailies: { jobNumber: string; reportDate: string; foremanName?: string }[];
-  nonconformances: { jobNumber: string; description: string }[];
+  nonconformances: { jobNumber: string; description: string; occurredIn?: string; correctiveAction?: string; improvementNote?: string }[];
   certs: { personName: string; name: string; expiresOn: string }[];
   weatherOn: boolean;
   today: string;
@@ -259,7 +259,12 @@ export function answerFromSnapshot(question: string, snapshot: AssistantSnapshot
   if (/nonconformance/.test(text)) {
     if (snapshot.view === 'worker' || snapshot.view === 'shop' || snapshot.view === 'foreman') return refuse();
     const rows = snapshot.nonconformances.filter((row) => inJobs(snapshot, row.jobNumber));
-    const list = rows.map((row) => `job ${row.jobNumber}: ${row.description}`).join('; ') || 'none open';
+    const list = rows.map((row) => {
+      const where = row.occurredIn ? ` (${row.occurredIn})` : '';
+      const corrected = row.correctiveAction ? `; corrected: ${row.correctiveAction}` : '';
+      const improve = row.improvementNote ? `; how can we improve: ${row.improvementNote}` : '';
+      return `job ${row.jobNumber}: ${row.description}${where}${corrected}${improve}`;
+    }).join('; ') || 'none open';
     return ok(`Open nonconformances: ${list}.`, [{ label: 'Open nonconformances', href: '/nonconformances' }]);
   }
 

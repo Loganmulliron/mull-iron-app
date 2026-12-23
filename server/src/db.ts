@@ -460,6 +460,9 @@ export async function migrate(db: Database): Promise<void> {
     ALTER TABLE jhas ADD COLUMN IF NOT EXISTS photos_json TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE jhas ADD COLUMN IF NOT EXISTS submitted_by_id TEXT;
     ALTER TABLE nonconformances ADD COLUMN IF NOT EXISTS closed_at TEXT;
+    ALTER TABLE nonconformances ADD COLUMN IF NOT EXISTS occurred_in TEXT NOT NULL DEFAULT '';
+    ALTER TABLE nonconformances ADD COLUMN IF NOT EXISTS corrective_action TEXT NOT NULL DEFAULT '';
+    ALTER TABLE nonconformances ADD COLUMN IF NOT EXISTS improvement_note TEXT NOT NULL DEFAULT '';
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS weight_lb DOUBLE PRECISION;
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS notes TEXT NOT NULL DEFAULT '';
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS pieces_json TEXT NOT NULL DEFAULT '[]';
