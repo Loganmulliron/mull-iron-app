@@ -225,9 +225,9 @@ function readSheetCells(
   if (!path || !files[path]) return [];
   const sheet = strFromU8(files[path]);
   const rows: SpreadsheetCell[][] = [];
-  for (const rowMatch of sheet.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+  for (const rowMatch of sheet.matchAll(/<row\b[^>]*\/>|<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
     const row: SpreadsheetCell[] = [];
-    for (const cell of rowMatch[1].matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>|<c\b([^>]*)\/>/g)) {
+    for (const cell of (rowMatch[1] ?? '').matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>|<c\b([^>]*)\/>/g)) {
       const attrs = cell[1] ?? cell[3] ?? '';
       const body = cell[2] ?? '';
       const ref = attr(attrs, 'r');
@@ -241,11 +241,30 @@ function readSheetCells(
       else value = xmlText(/<v>([\s\S]*?)<\/v>/.exec(body)?.[1] ?? /<t\b[^>]*>([\s\S]*?)<\/t>/.exec(body)?.[1] ?? '');
       const date = Boolean(dateStyles[style]) && /^\d+(\.\d+)?$/.test(value);
       if (date) value = excelSerialToIso(value);
-      row[index] = { value, fill: fills[style] ?? '', date };
+      if (index < 0) continue;
+      row[index] = { value, fill: fills[style] ?? '', date: Boolean(date) };
     }
-    rows.push(row.map((item) => item ?? { value: '', fill: '', date: false }));
+    rows.push(denseRow(row));
   }
   return rows;
+}
+
+function denseRow(row: SpreadsheetCell[] | undefined): SpreadsheetCell[] {
+  if (!row?.length) return [];
+  const dense: SpreadsheetCell[] = [];
+  for (let index = 0; index < row.length; index += 1) {
+    const cell = row[index];
+    dense.push({
+      value: String(cell?.value ?? ''),
+      fill: String(cell?.fill ?? ''),
+      date: Boolean(cell?.date),
+    });
+  }
+  return dense;
+}
+
+function headerValues(row: SpreadsheetCell[] | undefined): string[] {
+  return denseRow(row).map((cell) => cell.value);
 }
 
 export function parseCsv(text: string): string[][] {
@@ -323,6 +342,11 @@ function cellValue(row: SpreadsheetCell[] | undefined, index: number): string {
   return String(row?.[index]?.value ?? '').trim();
 }
 
+function cellFill(row: SpreadsheetCell[] | undefined, index: number): string {
+  if (index < 0) return '';
+  return String(row?.[index]?.fill ?? '');
+}
+
 function headerKey(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
@@ -380,7 +404,7 @@ function mapColumns(headers: string[], aliases: Record<string, string[]>): Recor
   const used = new Set<number>();
   const mapped: Record<string, number> = {};
   const ranked = Object.entries(aliases).flatMap(([field, names]) =>
-    headers.map((header, index) => ({ field, index, score: fuzzyScore(header, names) })),
+    headers.map((header, index) => ({ field, index, score: fuzzyScore(String(header ?? ''), names) })),
   ).sort((a, b) => b.score - a.score);
   for (const item of ranked) {
     if (item.score < 60 || mapped[item.field] != null || used.has(item.index)) continue;
@@ -417,7 +441,7 @@ function headerRowIndex(rows: SpreadsheetCell[][]): number {
   let bestScore = -1;
   const limit = Math.min(rows.length, 15);
   for (let index = 0; index < limit; index += 1) {
-    const headers = rows[index].map((cell) => cell.value);
+    const headers = headerValues(rows[index]);
     const delivery = Object.keys(mapColumns(headers, DELIVERY_ALIASES)).length;
     const schedule = Object.keys(mapColumns(headers, SCHEDULE_ALIASES)).length;
     const dates = headers.filter((header) => looksLikeDate(header)).length;
@@ -481,8 +505,7 @@ function categoryFromCode(value: string, categories: ScheduleCategory[]): string
 function pickSheet(sheets: SpreadsheetSheet[], kind: ImportKind): SpreadsheetSheet {
   if (sheets.length === 1) return sheets[0];
   const scored = sheets.map((sheet) => {
-    const header = sheet.rows[headerRowIndex(sheet.rows)] ?? [];
-    const headers = header.map((cell) => cell.value);
+    const headers = headerValues(sheet.rows[headerRowIndex(sheet.rows)]);
     const name = sheet.name.toLowerCase();
     let score = sheet.rows.length;
     if (/gantt|schedule/.test(name)) score += 40;
@@ -500,7 +523,7 @@ function pickSheet(sheets: SpreadsheetSheet[], kind: ImportKind): SpreadsheetShe
 function detectType(sheet: SpreadsheetSheet, kind: ImportKind): DetectedType {
   if (kind === 'deliveries' || kind === 'schedule') return kind;
   const headerIndex = headerRowIndex(sheet.rows);
-  const headers = (sheet.rows[headerIndex] ?? []).map((cell) => cell.value);
+  const headers = headerValues(sheet.rows[headerIndex]);
   const deliveryCols = mapColumns(headers, DELIVERY_ALIASES);
   const scheduleCols = mapColumns(headers, SCHEDULE_ALIASES);
   const dates = dateColumns(headers);
@@ -518,7 +541,7 @@ function detectType(sheet: SpreadsheetSheet, kind: ImportKind): DetectedType {
   if (dates.length >= 3) schedule += 6;
   if (scheduleCols.wbs != null) schedule += 3;
   if (/gantt|schedule/.test(name)) schedule += 4;
-  const fills = sheet.rows.slice(headerIndex + 1).some((row) => row.some((cell) => cell.fill && !isBlankFill(cell.fill)));
+  const fills = sheet.rows.slice(headerIndex + 1).some((row) => denseRow(row).some((cell) => cell.fill && !isBlankFill(cell.fill)));
   if (fills && dates.length) schedule += 3;
   return schedule > delivery ? 'schedule' : 'deliveries';
 }
@@ -530,13 +553,14 @@ function namedColumns(headers: string[], mapped: Record<string, number>): Record
 function parseDeliveries(sheet: SpreadsheetSheet, settings: DeliverySettings): { jobs: ImportedJob[]; deliveries: ImportedDelivery[]; warnings: string[]; detectedColumns: Record<string, string>; totalRows: number } {
   const warnings: string[] = [];
   const headerIndex = headerRowIndex(sheet.rows);
-  const headers = (sheet.rows[headerIndex] ?? []).map((cell) => cell.value);
+  const headers = headerValues(sheet.rows[headerIndex]);
   const mapped = mapColumns(headers, DELIVERY_ALIASES);
   if (mapped.jobNumber == null) warnings.push('No job number column was found. Rows without a job number are skipped.');
   const jobs = new Map<string, ImportedJob>();
   const deliveries: ImportedDelivery[] = [];
   const data = sheet.rows.slice(headerIndex + 1);
-  data.forEach((row, rowIndex) => {
+  data.forEach((raw, rowIndex) => {
+    const row = denseRow(raw);
     const jobNumber = cellValue(row, mapped.jobNumber ?? -1) || jobNumberFrom(cellValue(row, mapped.jobName ?? -1));
     if (!jobNumber) return;
     const jobName = cellValue(row, mapped.jobName ?? -1) || `Job ${jobNumber}`;
@@ -574,34 +598,35 @@ function parseDeliveries(sheet: SpreadsheetSheet, settings: DeliverySettings): {
     }
   });
   if (!deliveries.length) warnings.push('No delivery rows were found.');
-  return { jobs: [...jobs.values()], deliveries, warnings, detectedColumns: namedColumns(headers, mapped), totalRows: data.filter((row) => row.some((cell) => cell.value.trim())).length };
+  return { jobs: [...jobs.values()], deliveries, warnings, detectedColumns: namedColumns(headers, mapped), totalRows: data.filter((row) => denseRow(row).some((cell) => cell.value.trim())).length };
 }
 
 function barSpan(row: SpreadsheetCell[], dates: { index: number; date: string }[], categories: ScheduleCategory[]): { start: string; end: string; category: string; color: string } {
   const hits = dates.filter((item) => {
-    const cell = row[item.index];
-    if (!cell) return false;
-    if (cell.fill && nearestScheduleColor(cell.fill, categories)) return true;
-    const code = cell.value.trim().toUpperCase();
-    return Boolean(code && categories.some((category) => category.code === code || category.label.toLowerCase() === cell.value.trim().toLowerCase()));
+    const fill = cellFill(row, item.index);
+    const value = cellValue(row, item.index);
+    if (fill && nearestScheduleColor(fill, categories)) return true;
+    const code = value.trim().toUpperCase();
+    return Boolean(code && categories.some((category) => category.code === code || category.label.toLowerCase() === value.trim().toLowerCase()));
   });
   if (!hits.length) return { start: '', end: '', category: '', color: '' };
-  const first = row[hits[0].index];
-  const fromFill = first?.fill ? nearestScheduleColor(first.fill, categories) : null;
-  const fromCode = first?.value ? categories.find((item) => item.code === first.value.trim().toUpperCase()) : null;
+  const firstFill = cellFill(row, hits[0].index);
+  const firstValue = cellValue(row, hits[0].index);
+  const fromFill = firstFill ? nearestScheduleColor(firstFill, categories) : null;
+  const fromCode = firstValue ? categories.find((item) => item.code === firstValue.trim().toUpperCase()) : null;
   const category = fromFill ?? fromCode;
   return {
     start: hits[0].date,
     end: hits[hits.length - 1].date,
     category: category?.label ?? '',
-    color: category?.color ?? (first?.fill ? `#${hexRgb(first.fill)}` : ''),
+    color: category?.color ?? (firstFill ? `#${hexRgb(firstFill)}` : ''),
   };
 }
 
 function parseSchedule(sheet: SpreadsheetSheet, categories: ScheduleCategory[]): { jobs: ImportedJob[]; schedule: ScheduleTask[]; warnings: string[]; detectedColumns: Record<string, string>; totalRows: number } {
   const warnings: string[] = [];
   const headerIndex = headerRowIndex(sheet.rows);
-  const headers = (sheet.rows[headerIndex] ?? []).map((cell) => cell.value);
+  const headers = headerValues(sheet.rows[headerIndex]);
   const mapped = mapColumns(headers, SCHEDULE_ALIASES);
   const dates = dateColumns(headers);
   if (mapped.jobNumber == null && mapped.jobName == null && mapped.phase == null) {
@@ -611,7 +636,8 @@ function parseSchedule(sheet: SpreadsheetSheet, categories: ScheduleCategory[]):
   const schedule: ScheduleTask[] = [];
   let currentJob = '';
   const data = sheet.rows.slice(headerIndex + 1);
-  data.forEach((row, rowIndex) => {
+  data.forEach((raw, rowIndex) => {
+    const row = denseRow(raw);
     const jobName = cellValue(row, mapped.jobName ?? -1);
     const phase = cellValue(row, mapped.phase ?? -1);
     const explicitJob = cellValue(row, mapped.jobNumber ?? -1) || jobNumberFrom(`${jobName} ${phase}`);
@@ -624,7 +650,7 @@ function parseSchedule(sheet: SpreadsheetSheet, categories: ScheduleCategory[]):
     const endDate = parseFlexibleDate(cellValue(row, mapped.endDate ?? -1)) || span.end || startDate;
     if (!startDate) warnings.push(`Row ${headerIndex + rowIndex + 2}: no start date was found.`);
     const colorText = cellValue(row, mapped.color ?? -1);
-    const fillCategory = row.find((cell) => cell.fill && nearestScheduleColor(cell.fill, categories))?.fill ?? '';
+    const fillCategory = denseRow(row).find((cell) => cell.fill && nearestScheduleColor(cell.fill, categories))?.fill ?? '';
     const category = categoryFromCode(colorText, categories)
       || span.category
       || nearestScheduleColor(fillCategory, categories)?.label
@@ -691,7 +717,7 @@ function parseSchedule(sheet: SpreadsheetSheet, categories: ScheduleCategory[]):
     ...namedColumns(headers, mapped),
     ...(dates.length ? { dateColumns: `${dates[0].date} … ${dates[dates.length - 1].date}` } : {}),
   };
-  return { jobs: [...jobs.values()], schedule, warnings, detectedColumns, totalRows: data.filter((row) => row.some((cell) => cell.value.trim() || cell.fill)).length };
+  return { jobs: [...jobs.values()], schedule, warnings, detectedColumns, totalRows: data.filter((row) => denseRow(row).some((cell) => cell.value.trim() || cell.fill)).length };
 }
 
 function sampleFromDeliveries(rows: ImportedDelivery[]): Record<string, string>[] {

@@ -208,11 +208,18 @@ export function mountImportRoutes(app: Express, db: Database, rawDb: Database, a
     }
     if (!bytes.length) throw new HttpError(400, 'The file is empty.');
     if (bytes.length > MAX_BYTES) throw new HttpError(400, 'The file is larger than 10 MB.');
-    const preview = previewSpreadsheet(bytes, filename, {
-      kind: readKind(req.body?.kind),
-      categories: await companyCategories(user),
-      deliverySettings: await deliverySettings(user),
-    });
+    let preview: ImportPreview;
+    try {
+      preview = previewSpreadsheet(bytes, filename, {
+        kind: readKind(req.body?.kind),
+        categories: await companyCategories(user),
+        deliverySettings: await deliverySettings(user),
+      });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'unknown error';
+      console.error(`Import preview failed for ${filename}: ${detail}`);
+      throw new HttpError(400, 'That spreadsheet could not be read. Check that it is a valid .xlsx or .csv file and try again.');
+    }
     const previewId = randomUUID();
     PREVIEWS.set(previewId, {
       previewId,
