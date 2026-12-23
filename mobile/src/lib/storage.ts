@@ -67,6 +67,9 @@ export async function deleteSecret(key: string): Promise<void> {
 
 const CACHE_KEYS = ['mull_sites', 'mull_plans', 'mull_contacts', 'mull_plan_id', 'mull_site_id', 'mull-iron-demo-v3', 'mull_user', 'fieldops-demo-v1', 'fieldops-demo-v1-co-mull', 'fieldops-demo-v1-co-demo'];
 
-export async function clearOfflineCache(): Promise<void> {
-  await AsyncStorage.multiRemove(CACHE_KEYS);
+export async function clearOfflineCache(options?: { keepDemo?: boolean }): Promise<void> {
+  const keys = options?.keepDemo
+    ? CACHE_KEYS.filter((key) => !key.startsWith('fieldops-demo') && !key.startsWith('mull-iron-demo'))
+    : CACHE_KEYS;
+  await AsyncStorage.multiRemove(keys);
 }

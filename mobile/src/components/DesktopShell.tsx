@@ -67,9 +67,9 @@ export function DesktopShell({ children }: { children: ReactNode }) {
             })}
           </View>
         </View>}
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, overflow: 'visible' }}>
           {kiosk ? null : (
-          <View style={{ height: 56, borderBottomWidth: 1, borderBottomColor: theme.line, backgroundColor: theme.white, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 10 }}>
+          <View style={{ height: 56, borderBottomWidth: 1, borderBottomColor: theme.line, backgroundColor: theme.white, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 10, overflow: 'visible', zIndex: 20 }}>
             <TextInput
               testID="desktop-job-filter"
               value={job}

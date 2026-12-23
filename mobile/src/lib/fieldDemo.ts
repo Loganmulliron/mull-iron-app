@@ -1,7 +1,19 @@
 import { SEED_CREW, SEED_JHAS, SEED_SHIPMENTS, SEED_TALKS } from '../../../content/fieldOpsSeed';
 import { SEED_NONCONFORMANCES } from '../../../content/nonconformanceSeed';
 import { companyDirectory, SEED_USERS } from '../../../content/publicSeed';
-import { findTenantUser } from '../../../shared/tenantUsers';
+import { findTenantUser, usersForCompany } from '../../../shared/tenantUsers';
+import { CO_MULL } from '../../../shared/company';
+import type { AppNotification } from '../../../shared/hourAlerts';
+import {
+  isAssignedForemanRole,
+  jhaAlertBody,
+  jhaAlertMatches,
+  jhaAlertTitle,
+  JHA_NOTIFY_THRESHOLD,
+  siteForemanMatches,
+  withJhaSignOff,
+  type NotifiedForeman,
+} from '../../../shared/jhaNotify';
 import { readNonconformanceInput, readNonconformanceUpdate, type Nonconformance } from '../../../shared/nonconformance';
 import { buildNcrDigest, isDigestRecipient, ncrDigestWindow } from '../../../shared/ncrDigest';
 import { localISODate } from '../../../shared/timesheet';
@@ -44,6 +56,8 @@ export type FieldState = {
   shipments: Shipment[];
   extraPeople?: ExtraPerson[];
   workmaxEmployees?: WorkMaxEmployee[];
+  notifications?: AppNotification[];
+  companyId?: string;
 };
 
 export function freshField(): Omit<FieldState, 'seq'> {
@@ -84,6 +98,64 @@ function need(role: Role, ...roles: Role[]) {
 function nid(db: FieldState, prefix: string) {
   db.seq += 1;
   return `${prefix}-${db.seq}`;
+}
+
+function assignedForemen(db: FieldState, jobNumber: string) {
+  const people = usersForCompany(db.companyId ?? CO_MULL);
+  const found = new Map<string, { id: string; name: string; email: string }>();
+  for (const row of db.crew.filter((item) => item.jobNumber === jobNumber)) {
+    const person = people.find((item) => item.id === row.userId) ?? findTenantUser(row.userId);
+    if (!person || !isAssignedForemanRole(person)) continue;
+    found.set(person.id, { id: person.id, name: person.name, email: person.email });
+  }
+  const sites = (db as FieldState & { sites?: { jobNumber: string; foreman?: string }[] }).sites;
+  const siteForeman = sites?.find((site) => site.jobNumber === jobNumber)?.foreman ?? '';
+  for (const person of people) {
+    if (!isAssignedForemanRole(person)) continue;
+    if (!siteForemanMatches(person.name, siteForeman)) continue;
+    found.set(person.id, { id: person.id, name: person.name, email: person.email });
+  }
+  return [...found.values()];
+}
+
+function notifyDemoForemen(db: FieldState, jha: Jha, creator: { id: string; name: string }): NotifiedForeman[] {
+  const assigned = assignedForemen(db, jha.jobNumber);
+  jha.pendingForemanIds = assigned.map((person) => person.id);
+  Object.assign(jha, withJhaSignOff(jha));
+  if (!Array.isArray(db.notifications)) db.notifications = [];
+  const notified: NotifiedForeman[] = [];
+  const now = new Date().toISOString();
+  for (const person of assigned.filter((item) => item.id !== creator.id)) {
+    const title = jhaAlertTitle(jha.jobNumber);
+    const body = jhaAlertBody(jha.id, jha.title, jha.jobNumber, creator.name);
+    db.notifications.unshift({
+      id: nid(db, 'note'),
+      userId: person.id,
+      jobNumber: jha.jobNumber,
+      threshold: JHA_NOTIFY_THRESHOLD,
+      title,
+      body,
+      createdAt: now,
+      readAt: null,
+      subject: title,
+      html: '',
+      text: body,
+      sentTo: '',
+    });
+    notified.push({ id: person.id, name: person.name, email: person.email, emailed: false, inApp: true });
+  }
+  return notified;
+}
+
+function clearDemoSignOff(db: FieldState, jha: Jha, userId: string) {
+  jha.pendingForemanIds = (jha.pendingForemanIds ?? []).filter((id) => id !== userId);
+  Object.assign(jha, withJhaSignOff(jha));
+  const now = new Date().toISOString();
+  for (const note of db.notifications ?? []) {
+    if (note.userId !== userId || note.jobNumber !== jha.jobNumber || note.threshold !== JHA_NOTIFY_THRESHOLD || note.readAt) continue;
+    if (!jhaAlertMatches(note.body, jha.id)) continue;
+    note.readAt = now;
+  }
 }
 
 export function routeField(
@@ -233,6 +305,7 @@ export function routeField(
     const jhas = db.jhas
       .filter((item) => !job || item.jobNumber === job)
       .filter((item) => canSeeJha({ view, userId: user.id, jobNumber: item.jobNumber, submittedById: item.submittedById, crewJobNumbers, pmJobNumbers }))
+      .map((item) => withJhaSignOff(item))
       .sort((a, b) => b.jhaDate.localeCompare(a.jhaDate));
     return { status: 200, json: { jhas } };
   }
@@ -264,18 +337,21 @@ export function routeField(
       acknowledgements: [],
       photos: parsed.value.photos,
       submittedById: user.id,
+      pendingForemanIds: [],
     };
+    const notifiedForemen = notifyDemoForemen(db, jha, user);
     db.jhas.unshift(jha);
-    return { status: 201, json: { jha } };
+    return { status: 201, json: { jha: withJhaSignOff(jha), notifiedForemen } };
   }
   if (method === 'POST' && path === '/api/jhas') {
     const user = userFrom(token);
     need(user.role, 'admin');
     const parsed = readJhaInput(body);
     if (!parsed.ok) throw new FieldHttp(400, parsed.error);
-    const jha: Jha = { id: nid(db, 'jha'), ...parsed.value, signedOffBy: parsed.value.signedOffBy || user.name, acknowledgements: [] };
+    const jha: Jha = { id: nid(db, 'jha'), ...parsed.value, signedOffBy: parsed.value.signedOffBy || user.name, acknowledgements: [], pendingForemanIds: [] };
+    const notifiedForemen = notifyDemoForemen(db, jha, user);
     db.jhas.unshift(jha);
-    return { status: 201, json: { jha } };
+    return { status: 201, json: { jha: withJhaSignOff(jha), notifiedForemen } };
   }
   const ackMatch = path.match(/^\/api\/jhas\/([^/]+)\/ack$/);
   if (ackMatch && method === 'POST') {
@@ -288,7 +364,8 @@ export function routeField(
     if (!jha.acknowledgements.some((ack) => ack.userId === user.id)) {
       jha.acknowledgements.push({ userId: user.id, name: user.name, at: new Date().toISOString() });
     }
-    return { status: 200, json: { jha } };
+    clearDemoSignOff(db, jha, user.id);
+    return { status: 200, json: { jha: withJhaSignOff(jha) } };
   }
 
   if ((method === 'GET' && path === '/api/shipments') || path === '/api/shop/deliveries') {

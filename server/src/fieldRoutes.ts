@@ -23,6 +23,8 @@ import type { User } from '../../shared/types';
 import type { Database, Row } from './db';
 import { HttpError } from './http';
 import { loadHoursContext, viewFrom } from './hoursRoutes';
+import { withJhaSignOff } from '../../shared/jhaNotify';
+import { clearForemanSignOff, notifyForemenOfJha } from './jhaNotify';
 
 type Auth = {
   requireUser(req: Request): Promise<User>;
@@ -81,7 +83,7 @@ function mapTalk(row: Row): ToolboxTalk {
 }
 
 function mapJha(row: Row): Jha {
-  return {
+  const jha: Jha = {
     id: String(row.id),
     jobNumber: String(row.job_number),
     jobName: String(row.job_name ?? ''),
@@ -98,7 +100,9 @@ function mapJha(row: Row): Jha {
     acknowledgements: parseJson<JhaAck[]>(row.acknowledgements_json, []),
     photos: parseJson<string[]>(row.photos_json, []),
     submittedById: row.submitted_by_id == null ? null : String(row.submitted_by_id),
+    pendingForemanIds: parseJson<string[]>(row.pending_foreman_ids_json, []),
   };
+  return withJhaSignOff(jha);
 }
 
 export function mapShipment(row: Row): Shipment {
@@ -327,12 +331,14 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
     const value = parsed.value;
     await db.query(
       `INSERT INTO jhas
-        (id, job_number, job_name, title, jha_date, tasks_json, ppe, tie_off_plan, competent_person, signed_off_by, signed_off_at, source, source_note, acknowledgements_json, photos_json, submitted_by_id)
-       VALUES ($1,$2,$3,$4,$5,'[]','','','',$6,$7,'photo',$8,'[]',$9,$10)`,
+        (id, job_number, job_name, title, jha_date, tasks_json, ppe, tie_off_plan, competent_person, signed_off_by, signed_off_at, source, source_note, acknowledgements_json, photos_json, submitted_by_id, pending_foreman_ids_json)
+       VALUES ($1,$2,$3,$4,$5,'[]','','','',$6,$7,'photo',$8,'[]',$9,$10,'[]')`,
       [id, value.jobNumber, value.jobName, value.note || 'Photo proof', value.jhaDate, user.name, now, value.note, JSON.stringify(value.photos), user.id],
     );
     const rows = await db.query('SELECT * FROM jhas WHERE id = $1', [id]);
-    res.status(201).json({ jha: mapJha(rows[0]) });
+    const notified = await notifyForemenOfJha(db, { jha: mapJha(rows[0]), creator: user, req });
+    const next = await db.query('SELECT * FROM jhas WHERE id = $1', [id]);
+    res.status(201).json({ jha: mapJha(next[0]), notifiedForemen: notified.notifiedForemen });
   });
 
   app.post('/api/jhas', async (req, res) => {
@@ -344,12 +350,14 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
     const value = parsed.value;
     await db.query(
       `INSERT INTO jhas
-        (id, job_number, job_name, title, jha_date, tasks_json, ppe, tie_off_plan, competent_person, signed_off_by, signed_off_at, source, source_note, acknowledgements_json)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'[]')`,
+        (id, job_number, job_name, title, jha_date, tasks_json, ppe, tie_off_plan, competent_person, signed_off_by, signed_off_at, source, source_note, acknowledgements_json, pending_foreman_ids_json)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'[]','[]')`,
       [id, value.jobNumber, value.jobName, value.title, value.jhaDate, JSON.stringify(value.tasks), value.ppe, value.tieOffPlan, value.competentPerson, value.signedOffBy || user.name, value.signedOffAt, value.source, value.sourceNote],
     );
     const rows = await db.query('SELECT * FROM jhas WHERE id = $1', [id]);
-    res.status(201).json({ jha: mapJha(rows[0]) });
+    const notified = await notifyForemenOfJha(db, { jha: mapJha(rows[0]), creator: user, req });
+    const next = await db.query('SELECT * FROM jhas WHERE id = $1', [id]);
+    res.status(201).json({ jha: mapJha(next[0]), notifiedForemen: notified.notifiedForemen });
   });
 
   app.post('/api/jhas/:id/ack', async (req, res) => {
@@ -369,6 +377,7 @@ export function mountFieldRoutes(app: Express, db: Database, auth: Auth) {
       jha.acknowledgements.push({ userId: user.id, name: user.name, at: new Date().toISOString() });
       await db.query('UPDATE jhas SET acknowledgements_json = $1 WHERE id = $2', [JSON.stringify(jha.acknowledgements), id]);
     }
+    await clearForemanSignOff(db, jha, user.id);
     const next = await db.query('SELECT * FROM jhas WHERE id = $1', [id]);
     res.json({ jha: mapJha(next[0]) });
   });

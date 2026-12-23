@@ -66,7 +66,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
       await api('/api/auth/unlink', { method: 'POST', body: { pairingToken: pairing.token } }).catch(() => undefined);
     }
     await deleteSecret(PAIR_KEY);
-    await clearOfflineCache();
+    await clearOfflineCache({ keepDemo: true });
     setActiveCompany(null);
     setPairing(null);
   }
