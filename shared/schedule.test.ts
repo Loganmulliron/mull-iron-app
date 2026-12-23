@@ -59,6 +59,9 @@ test('schedule math, rollups, overdue filter, roles, and workbook round trip', (
   assert.equal(categoryCode('Drawings / Submittals'), 'G');
   assert.equal(categoryCode('Field - Misc'), 'B');
   assert.equal(readScheduleCategories([{ id: 'shop', color: '#112233', label: 'Yard' }]).find((item) => item.code === 'O')?.color, '#112233');
+  const custom = readScheduleCategories([...DEFAULT_CATEGORIES, { id: 'custom-t', code: 'T', label: 'Site prep', color: '#0EA5E9' }]);
+  assert.equal(custom.find((item) => item.code === 'T')?.label, 'Site prep');
+  assert.equal(canonicalCategory('T', custom), 'Site prep');
   const imported = tasksFromSheet([
     ['WBS', 'Task', 'Color'],
     ['1', '260149 North yard steel (example)', 'K'],

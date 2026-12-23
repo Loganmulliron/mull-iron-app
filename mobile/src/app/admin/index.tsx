@@ -23,6 +23,10 @@ export default function AdminScreen() {
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [unlock, setUnlock] = useState('user-parker');
+  const [resetId, setResetId] = useState('');
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetConfirm, setResetConfirm] = useState('');
+  const [resetNote, setResetNote] = useState('');
 
   useEffect(() => {
     if (!token || view !== 'admin') return;
@@ -112,6 +116,9 @@ export default function AdminScreen() {
                 <Text style={{ fontWeight: '700' }}>{on ? '☑' : '☐'} {person.name}</Text>
               </Pressable>
               <Text style={{ color: theme.muted }}>{person.title}</Text>
+              <Pressable testID={`admin-reset-${person.id}`} onPress={() => { setResetId(person.id); setResetPassword(''); setResetConfirm(''); setResetNote(''); }}>
+                <Text style={{ color: theme.blue, fontWeight: '700' }}>Reset password</Text>
+              </Pressable>
               {(['safetyCoordinator', 'fieldSuperintendent', 'projectManager'] as const).map((key) => (
                 <Pressable key={key} onPress={() => void toggle(person, key)}>
                   <Text style={{ color: person[key] ? theme.blue : theme.muted, fontWeight: '700' }}>{key === 'safetyCoordinator' ? 'Safety' : key === 'fieldSuperintendent' ? 'Super' : 'PM'}</Text>
@@ -120,6 +127,27 @@ export default function AdminScreen() {
             </View>
           );
         })}
+        {resetId ? (
+          <View testID="admin-reset-form" style={{ gap: 8, borderTopWidth: 1, borderTopColor: theme.line, paddingTop: 8 }}>
+            <Text style={{ fontWeight: '800' }}>New password for {people.find((person) => person.id === resetId)?.name}</Text>
+            <TextField label="New password" value={resetPassword} onChangeText={setResetPassword} secureTextEntry testID="admin-reset-password" />
+            <TextField label="Confirm password" value={resetConfirm} onChangeText={setResetConfirm} secureTextEntry testID="admin-reset-confirm" />
+            {resetNote ? <Text testID="admin-reset-note" style={{ fontWeight: '700' }}>{resetNote}</Text> : null}
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Button testID="admin-reset-save" label="Save" onPress={() => {
+                if (!token) return;
+                if (resetPassword.trim().length < 10) { setResetNote('Use a password of at least 10 characters.'); return; }
+                if (resetPassword !== resetConfirm) { setResetNote('The passwords do not match.'); return; }
+                void api(`/api/admin/users/${resetId}/reset-password`, { method: 'POST', token, body: { password: resetPassword.trim() } }).then(() => {
+                  setResetPassword('');
+                  setResetConfirm('');
+                  setResetNote('Password reset.');
+                }).catch((err) => setResetNote(errorText(err)));
+              }} />
+              <Button label="Cancel" tone="outline" onPress={() => { setResetId(''); setResetPassword(''); setResetConfirm(''); setResetNote(''); }} />
+            </View>
+          </View>
+        ) : null}
       </View>
       <View testID="admin-assign" style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 14, gap: 8 }}>
         <Text style={{ fontWeight: '800' }}>Job assignments</Text>

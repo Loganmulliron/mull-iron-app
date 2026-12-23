@@ -17,7 +17,7 @@ import {
   toCsv,
   validateWeek,
 } from '../../shared/timesheet';
-import { checkPassword, readToken, signToken } from './auth';
+import { checkPassword, hashPassword, readToken, signToken } from './auth';
 import {
   applySecurityHeaders,
   bindSecurity,
@@ -562,6 +562,42 @@ export function buildApp(rawDb: Database) {
     await writeAudit({ companyId, actorId: user.id, actorName: user.name, role: user.role, action: 'auth.login', target: user.id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'PIN sign-in' });
     const pairingToken = pairingTokenIn || (await issuePairing(companyId, user.id, deviceName(String(req.headers['user-agent'] ?? ''))));
     res.json({ token: session.token, refreshToken: session.refreshToken, user, view, pairingToken });
+  });
+
+  app.post('/api/admin/users/:id/reset-password', async (req, res) => {
+    const user = await requireUser(req);
+    if (user.role !== 'admin' || viewFrom(req, user) !== 'admin') throw new HttpError(403, 'You do not have access to that.');
+    const password = String(req.body?.password ?? '').trim();
+    if (password.length < 10) throw new HttpError(400, 'Use a password of at least 10 characters.');
+    const id = param(req.params.id);
+    const companyId = user.companyId ?? CO_MULL;
+    const found = await rawDb.query('SELECT id, name FROM users WHERE id = $1 AND company_id = $2 AND active = TRUE', [id, companyId]);
+    if (!found[0]) throw new HttpError(404, 'Person not found.');
+    const passwordHash = await hashPassword(password);
+    await rawDb.query('UPDATE users SET password_hash = $1 WHERE id = $2 AND company_id = $3', [passwordHash, id, companyId]);
+    const token = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+    const sid = token ? readToken(token).sid : '';
+    if (id === user.id && sid) {
+      await rawDb.query('UPDATE sessions SET revoked_at = $1 WHERE company_id = $2 AND user_id = $3 AND id <> $4 AND revoked_at IS NULL', [new Date().toISOString(), companyId, id, sid]);
+    } else {
+      await rawDb.query('UPDATE sessions SET revoked_at = $1 WHERE company_id = $2 AND user_id = $3 AND revoked_at IS NULL', [new Date().toISOString(), companyId, id]);
+    }
+    await writeAudit({ companyId, actorId: user.id, actorName: user.name, role: 'admin', action: 'auth.password_reset', target: id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'Password reset' });
+    res.json({ ok: true });
+  });
+
+  app.post('/api/auth/change-password', async (req, res) => {
+    const user = await requireUser(req);
+    const currentPassword = String(req.body?.currentPassword ?? '');
+    const newPassword = String(req.body?.newPassword ?? '').trim();
+    if (newPassword.length < 10) throw new HttpError(400, 'Use a password of at least 10 characters.');
+    const rows = await rawDb.query('SELECT password_hash FROM users WHERE id = $1 AND company_id = $2', [user.id, user.companyId ?? CO_MULL]);
+    const ok = rows[0] ? await checkPassword(currentPassword, String(rows[0].password_hash)) : false;
+    if (!ok) throw new HttpError(401, 'The current password is not right.');
+    const passwordHash = await hashPassword(newPassword);
+    await rawDb.query('UPDATE users SET password_hash = $1 WHERE id = $2 AND company_id = $3', [passwordHash, user.id, user.companyId ?? CO_MULL]);
+    await writeAudit({ companyId: user.companyId ?? CO_MULL, actorId: user.id, actorName: user.name, role: user.role, action: 'auth.password_changed', target: user.id, ip: clientIp(req), device: deviceName(String(req.headers['user-agent'] ?? '')), userAgent: String(req.headers['user-agent'] ?? ''), outcome: 'ok', jobNumber: '', detail: 'Password changed' });
+    res.json({ ok: true });
   });
 
   app.post('/api/me/pin', async (req, res) => {

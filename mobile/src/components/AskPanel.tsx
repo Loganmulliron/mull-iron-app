@@ -71,7 +71,22 @@ export function AskPanel({ onClose }: { onClose?: () => void }) {
             </Pressable>
           ))}
         </View>
-        <TextField label="Question" value={question} onChangeText={setQuestion} testID="ask-question" />
+        <TextField
+          label="Question"
+          value={question}
+          onChangeText={setQuestion}
+          testID="ask-question"
+          returnKeyType="send"
+          onSubmitEditing={() => { if (!busy && question.trim()) void ask(); }}
+          onKeyPress={(event) => {
+            const key = event.nativeEvent.key;
+            const shift = Boolean((event.nativeEvent as { shiftKey?: boolean }).shiftKey);
+            if (key === 'Enter' && !shift) {
+              event.preventDefault?.();
+              if (!busy && question.trim()) void ask();
+            }
+          }}
+        />
         <Button testID="ask-send" label={busy ? 'Looking…' : 'Ask'} disabled={busy} onPress={() => void ask()} />
         <ErrorText text={error} />
         {turns.map((turn, index) => (

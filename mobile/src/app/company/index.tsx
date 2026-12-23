@@ -10,6 +10,7 @@ import { DEFAULT_CATEGORIES, type ScheduleCategory } from '../../../../shared/sc
 import { DEFAULT_SECURITY } from '../../../../shared/security';
 import { downloadExport } from '@/lib/exportFile';
 import { DEFAULT_BACKUP_SETTINGS, type BackupSettings } from '../../../../shared/backupBundle';
+import { ChangePasswordCard } from '@/components/ChangePasswordCard';
 
 export default function CompanyScreen() {
   const { token, user, view } = useAuth();
@@ -18,6 +19,10 @@ export default function CompanyScreen() {
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [colors, setColors] = useState<ScheduleCategory[]>(DEFAULT_CATEGORIES);
+  const [newCode, setNewCode] = useState('');
+  const [newLabel, setNewLabel] = useState('');
+  const [newColor, setNewColor] = useState('#0EA5E9');
+  const [colorError, setColorError] = useState('');
   const [aiStatus, setAiStatus] = useState('Demo Local Engine');
   const [backupSettings, setBackupSettings] = useState<BackupSettings>(DEFAULT_BACKUP_SETTINGS);
   const [backupRuns, setBackupRuns] = useState<{ id: string; createdAt: string; trigger: string; counts: Record<string, number>; sizeBytes: number; sha256: string; status: string; filename: string }[]>([]);
@@ -124,16 +129,46 @@ export default function CompanyScreen() {
       </View>
       <View testID="company-schedule-colors" style={{ gap: 8 }}>
         <Text style={{ fontWeight: '800' }}>Schedule colors</Text>
-        <Text style={{ color: theme.muted }}>Letter codes stay the same. Change a label or hex color for this company.</Text>
+        <Text style={{ color: theme.muted }}>Change a label or hex color, or add a custom code for this company.</Text>
         {colors.filter((item) => item.code !== 'M' && item.code !== 'X').map((item) => (
           <View key={item.id} style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-            <View style={{ width: 18, height: 18, borderRadius: 4, backgroundColor: item.color }} />
-            <Text style={{ width: 18, fontWeight: '800' }}>{item.code}</Text>
+            <View style={{ width: 18, height: 18, borderRadius: 4, backgroundColor: /^#[0-9A-Fa-f]{6}$/.test(item.color) ? item.color : theme.line }} />
+            <Text style={{ width: 28, fontWeight: '800' }}>{item.code}</Text>
             <View style={{ flex: 1 }}>
               <TextField label={item.label} value={item.color} onChangeText={(color) => setColors((rows) => rows.map((row) => row.id === item.id ? { ...row, color } : row))} />
             </View>
+            {DEFAULT_CATEGORIES.some((base) => base.id === item.id) ? null : (
+              <Pressable testID={`schedule-color-remove-${item.code}`} onPress={() => setColors((rows) => rows.filter((row) => row.id !== item.id))}>
+                <Text style={{ color: theme.blue, fontWeight: '700' }}>Remove</Text>
+              </Pressable>
+            )}
           </View>
         ))}
+        <View testID="schedule-color-add" style={{ gap: 8 }}>
+          <Text style={{ fontWeight: '800' }}>Add schedule color</Text>
+          <TextField label="Code" value={newCode} onChangeText={setNewCode} testID="schedule-color-code" />
+          <TextField label="Label" value={newLabel} onChangeText={setNewLabel} testID="schedule-color-label" />
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+            <View testID="schedule-color-swatch" style={{ width: 28, height: 28, borderRadius: 6, backgroundColor: /^#[0-9A-Fa-f]{6}$/.test(newColor) ? newColor : theme.line, borderWidth: 1, borderColor: theme.line }} />
+            <View style={{ flex: 1 }}>
+              <TextField label="Hex color" value={newColor} onChangeText={setNewColor} testID="schedule-color-hex" />
+            </View>
+          </View>
+          {colorError ? <Text style={{ color: theme.red, fontWeight: '700' }}>{colorError}</Text> : null}
+          <Button testID="schedule-color-add-save" label="Add schedule color" tone="outline" onPress={() => {
+            const code = newCode.trim().toUpperCase();
+            const label = newLabel.trim();
+            const color = newColor.trim().toUpperCase();
+            if (!/^[A-Z0-9]{1,3}$/.test(code)) { setColorError('Use a code of 1 to 3 letters or digits.'); return; }
+            if (!label) { setColorError('Enter a label.'); return; }
+            if (!/^#[0-9A-F]{6}$/.test(color)) { setColorError('Use a hex color like #0EA5E9.'); return; }
+            if (colors.some((item) => item.code === code)) { setColorError('That code is already used.'); return; }
+            setColors((rows) => [...rows, { id: `custom-${code.toLowerCase()}`, code, label, color }]);
+            setNewCode('');
+            setNewLabel('');
+            setColorError('');
+          }} />
+        </View>
         <Button label="Save schedule colors" tone="outline" onPress={() => {
           if (!token) return;
           void api<{ categories: ScheduleCategory[] }>('/api/schedule/categories', { method: 'PUT', token, body: { categories: colors } }).then((data) => {
@@ -198,6 +233,7 @@ export default function CompanyScreen() {
         </Pressable>
       ))}
       <Text style={{ color: theme.muted }}>Company code {draft.code} is assigned with the company.</Text>
+      <ChangePasswordCard token={token} />
       <Button label="Save company" onPress={() => void save()} />
       {note ? <Text style={{ fontWeight: '700' }}>{note}</Text> : null}
     </ScrollView>

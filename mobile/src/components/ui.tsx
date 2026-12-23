@@ -163,6 +163,9 @@ export function TextField({
   keyboardType,
   secureTextEntry,
   testID,
+  onKeyPress,
+  onSubmitEditing,
+  returnKeyType,
 }: {
   label: string;
   value: string;
@@ -172,6 +175,9 @@ export function TextField({
   keyboardType?: TextInputProps['keyboardType'];
   secureTextEntry?: boolean;
   testID?: string;
+  onKeyPress?: TextInputProps['onKeyPress'];
+  onSubmitEditing?: TextInputProps['onSubmitEditing'];
+  returnKeyType?: TextInputProps['returnKeyType'];
 }) {
   return (
     <View style={{ gap: 6 }}>
@@ -185,6 +191,9 @@ export function TextField({
         placeholderTextColor="#8B95A8"
         keyboardType={keyboardType}
         secureTextEntry={secureTextEntry}
+        onKeyPress={onKeyPress}
+        onSubmitEditing={onSubmitEditing}
+        returnKeyType={returnKeyType}
         autoCapitalize={keyboardType === 'email-address' ? 'none' : 'sentences'}
         autoCorrect={keyboardType !== 'email-address'}
         style={[styles.input, multiline && { minHeight: 110, textAlignVertical: 'top' }]}

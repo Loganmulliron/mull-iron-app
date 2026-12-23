@@ -76,7 +76,7 @@ const CATEGORY_ALIASES: Record<string, string> = {
 
 export function readScheduleCategories(value: unknown): ScheduleCategory[] {
   const incoming = Array.isArray(value) ? value : [];
-  return DEFAULT_CATEGORIES.map((fallback) => {
+  const defaults = DEFAULT_CATEGORIES.map((fallback) => {
     const found = incoming.find((item) => {
       const row = (item ?? {}) as { id?: unknown; code?: unknown };
       return String(row.id ?? '') === fallback.id || String(row.code ?? '').toUpperCase() === fallback.code;
@@ -85,11 +85,25 @@ export function readScheduleCategories(value: unknown): ScheduleCategory[] {
     const label = String(found?.label ?? fallback.label).trim() || fallback.label;
     return { ...fallback, label, color: /^#[0-9A-Fa-f]{6}$/.test(color) ? color.toUpperCase() : fallback.color };
   });
+  const used = new Set(defaults.map((item) => item.code));
+  const custom: ScheduleCategory[] = [];
+  for (const item of incoming) {
+    const row = (item ?? {}) as { id?: unknown; code?: unknown; label?: unknown; color?: unknown };
+    const code = String(row.code ?? '').trim().toUpperCase();
+    const label = String(row.label ?? '').trim();
+    const color = String(row.color ?? '').trim().toUpperCase();
+    if (!/^[A-Z0-9]{1,3}$/.test(code) || used.has(code) || !label || !/^#[0-9A-F]{6}$/.test(color)) continue;
+    used.add(code);
+    custom.push({ id: String(row.id ?? '').trim() || `custom-${code.toLowerCase()}`, code, label: label.slice(0, 40), color });
+  }
+  return [...defaults, ...custom];
 }
 
 export function canonicalCategory(value: string, categories: ScheduleCategory[] = DEFAULT_CATEGORIES): string {
   const raw = value.trim();
   if (!raw) return 'Shop';
+  const direct = categories.find((item) => item.label === raw || item.id === raw || item.code === raw.toUpperCase());
+  if (direct) return direct.label;
   const alias = CATEGORY_ALIASES[raw.toLowerCase()];
   if (alias) {
     const match = categories.find((item) => item.label === alias || DEFAULT_CATEGORIES.find((base) => base.id === item.id)?.label === alias);
