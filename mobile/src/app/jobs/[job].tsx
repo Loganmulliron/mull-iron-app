@@ -12,6 +12,7 @@ import { usePlans } from '@/lib/plans';
 import { theme } from '@/lib/theme';
 import type { Inspection } from '../../../../shared/compliance';
 import type { Jha, Shipment, ToolboxTalk } from '../../../../shared/fieldOps';
+import { jhaNeedsSignOff, sortJhasForSignOff } from '../../../../shared/jhaNotify';
 import { loadForecast } from '@/lib/weather';
 import type { JobForecast } from '../../../../shared/weather';
 import { isOfficeView } from '../../../../shared/desktop';
@@ -196,11 +197,19 @@ export default function JobScreen() {
           <Button label="Open toolbox talks" tone="outline" onPress={() => router.push({ pathname: '/toolbox', params: { job: jobNumber } })} />
         </Section>
         <Section title="JHAs">
-          {jhas.map((jha) => (
-            <Text key={jha.id}>{jha.jhaDate} · {jha.title} · {jha.acknowledgements.length} reviewed</Text>
-          ))}
+          {sortJhasForSignOff(jhas, user.id).map((jha) => {
+            const needsSignOff = jhaNeedsSignOff(jha, user.id);
+            return (
+              <View key={jha.id} style={{ gap: 4 }}>
+                {needsSignOff ? (
+                  <Text testID={`job-jha-signoff-${jha.id}`} style={{ color: theme.red, fontWeight: '800' }}>Needs your sign-off · Job {jha.jobNumber}</Text>
+                ) : null}
+                <Text>{jha.jhaDate} · {jha.title} · {jha.acknowledgements.length} reviewed</Text>
+              </View>
+            );
+          })}
           {!jhas.length ? <Text style={{ color: theme.muted }}>None yet.</Text> : null}
-          <Button label="Open JHAs" tone="outline" onPress={() => router.push('/jha')} />
+          <Button label="Open JHAs" tone="outline" onPress={() => router.push({ pathname: '/jha', params: { job: jobNumber } })} />
         </Section>
         {canSeeTm(view ?? '') ? (
           <Section title="T&M tickets">

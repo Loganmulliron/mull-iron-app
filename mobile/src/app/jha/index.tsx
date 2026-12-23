@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Image, Pressable, ScrollView, Text, View } from 'react-native';
 import { JobPicker } from '@/components/JobPicker';
@@ -9,11 +9,14 @@ import { localISODate } from '@/lib/domain';
 import { pickPhotos } from '@/lib/photo';
 import { theme, type as font } from '@/lib/theme';
 import type { Jha } from '../../../../shared/fieldOps';
+import { formatJhaSavedBanner, jhaNeedsSignOff, sortJhasForSignOff, type NotifiedForeman } from '../../../../shared/jhaNotify';
 
 export default function JhaScreen() {
   const { ready, user, token } = useAuth();
   const router = useRouter();
-  const [jobNumber, setJobNumber] = useState('260149');
+  const params = useLocalSearchParams<{ job?: string }>();
+  const paramJob = Array.isArray(params.job) ? params.job[0] : params.job;
+  const [jobNumber, setJobNumber] = useState(paramJob || '260149');
   const [jobName, setJobName] = useState('');
   const [jhas, setJhas] = useState<Jha[]>([]);
   const [open, setOpen] = useState(false);
@@ -31,6 +34,11 @@ export default function JhaScreen() {
   const [note, setNote] = useState('');
   const [photos, setPhotos] = useState<string[]>([]);
   const [viewer, setViewer] = useState<Jha | null>(null);
+  const [savedBanner, setSavedBanner] = useState('');
+
+  useEffect(() => {
+    if (paramJob) setJobNumber(paramJob);
+  }, [paramJob]);
 
   useEffect(() => {
     if (!token) return;
@@ -64,7 +72,7 @@ export default function JhaScreen() {
     setBusy(true);
     setError('');
     try {
-      const data = await api<{ jha: Jha }>('/api/jhas', {
+      const data = await api<{ jha: Jha; notifiedForemen?: NotifiedForeman[] }>('/api/jhas', {
         method: 'POST',
         token,
         body: {
@@ -81,6 +89,7 @@ export default function JhaScreen() {
         },
       });
       setJhas((current) => [data.jha, ...current]);
+      setSavedBanner(formatJhaSavedBanner(data.jha.jobNumber, data.notifiedForemen ?? []));
       setOpen(false);
       setTitle('');
       setStep('');
@@ -97,12 +106,13 @@ export default function JhaScreen() {
     setBusy(true);
     setError('');
     try {
-      const data = await api<{ jha: Jha }>('/api/jhas/photo', {
+      const data = await api<{ jha: Jha; notifiedForemen?: NotifiedForeman[] }>('/api/jhas/photo', {
         method: 'POST',
         token,
         body: { jobNumber, jobName, jhaDate, note, photos },
       });
       setJhas((current) => [data.jha, ...current.filter((item) => item.id !== data.jha.id)]);
+      setSavedBanner(formatJhaSavedBanner(data.jha.jobNumber, data.notifiedForemen ?? []));
       setPhotoOpen(false);
       setNote('');
       setPhotos([]);
@@ -167,10 +177,19 @@ export default function JhaScreen() {
           </View>
         ) : null}
         <ErrorText text={error} />
-        {jhas.map((jha) => {
+        {savedBanner ? (
+          <Text testID="jha-saved-banner" style={{ color: theme.green, fontWeight: '700', lineHeight: 22 }}>{savedBanner}</Text>
+        ) : null}
+        {sortJhasForSignOff(jhas, user.id).map((jha) => {
           const mine = jha.acknowledgements.some((ack) => ack.userId === user.id);
+          const needsSignOff = jhaNeedsSignOff(jha, user.id);
           return (
-            <View key={jha.id} style={{ backgroundColor: theme.white, borderRadius: 16, borderWidth: 1, borderColor: theme.line, padding: 16, gap: 8 }}>
+            <View key={jha.id} testID={needsSignOff ? `jha-needs-signoff-${jha.id}` : `jha-${jha.id}`} style={{ backgroundColor: theme.white, borderRadius: 16, borderWidth: 1, borderColor: needsSignOff ? theme.red : theme.line, padding: 16, gap: 8 }}>
+              {needsSignOff ? (
+                <Text testID={`jha-signoff-badge-${jha.id}`} style={{ alignSelf: 'flex-start', backgroundColor: '#FDECEC', color: theme.red, fontWeight: '800', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4 }}>
+                  Needs your sign-off · Job {jha.jobNumber}
+                </Text>
+              ) : null}
               <Text style={{ fontSize: 18, fontWeight: '700' }}>{jha.title}</Text>
               <Text style={{ color: theme.muted }}>{jha.jhaDate} · Job {jha.jobNumber} · {jha.signedOffBy || '—'}</Text>
               {jha.source === 'photo' ? (

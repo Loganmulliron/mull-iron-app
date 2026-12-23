@@ -53,6 +53,9 @@ export type Jha = {
   /** Compressed images for a photo proof. Empty for a written JHA. */
   photos?: string[];
   submittedById?: string | null;
+  /** Assigned foremen who still need to acknowledge this JHA. */
+  pendingForemanIds?: string[];
+  needsForemanSignOff?: boolean;
 };
 
 /** Stored as the shop label, such as `Ready to Ship` or a company vendor status. */

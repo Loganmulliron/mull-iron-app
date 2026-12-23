@@ -330,7 +330,8 @@ CREATE TABLE IF NOT EXISTS jhas (
   source_note TEXT NOT NULL DEFAULT '',
   acknowledgements_json TEXT NOT NULL DEFAULT '[]',
   photos_json TEXT NOT NULL DEFAULT '[]',
-  submitted_by_id TEXT
+  submitted_by_id TEXT,
+  pending_foreman_ids_json TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS shipments (
@@ -459,6 +460,7 @@ export async function migrate(db: Database): Promise<void> {
     ALTER TABLE site_plans ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
     ALTER TABLE jhas ADD COLUMN IF NOT EXISTS photos_json TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE jhas ADD COLUMN IF NOT EXISTS submitted_by_id TEXT;
+    ALTER TABLE jhas ADD COLUMN IF NOT EXISTS pending_foreman_ids_json TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE nonconformances ADD COLUMN IF NOT EXISTS closed_at TEXT;
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS weight_lb DOUBLE PRECISION;
     ALTER TABLE shipments ADD COLUMN IF NOT EXISTS notes TEXT NOT NULL DEFAULT '';
