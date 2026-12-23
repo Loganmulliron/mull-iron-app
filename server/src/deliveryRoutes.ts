@@ -168,18 +168,34 @@ export function mountDeliveryRoutes(app: Express, db: Database, rawDb: Database,
     const allowed = await allowedJobs(user, view);
     if (!allowed.has(String(existing[0].job_number))) throw new HttpError(404, 'Load not found.');
     const current = mapShipment(existing[0]);
-    const parsed = readShipmentInput({ ...current, ...req.body, jobNumber: current.jobNumber, jobName: req.body?.jobName ?? current.jobName, loadNumber: req.body?.loadNumber ?? current.loadNumber, shipDate: req.body?.shipDate ?? current.shipDate });
+    const nextJob = String(req.body?.jobNumber ?? current.jobNumber);
+    if (!allowed.has(nextJob)) throw new HttpError(403, 'You do not have access to that job.');
+    const parsed = readShipmentInput({ ...current, ...req.body, jobNumber: nextJob, jobName: req.body?.jobName ?? current.jobName, loadNumber: req.body?.loadNumber ?? current.loadNumber, shipDate: req.body?.shipDate ?? current.shipDate });
     if (!parsed.ok) throw new HttpError(400, parsed.error);
     const settings = await settingsFor(user);
     if (!statusAllowed(parsed.value.status, settings)) throw new HttpError(400, 'Pick a status.');
     const history = [...(current.history ?? []), { status: parsed.value.status, at: new Date().toISOString(), by: user.name, note: 'Updated' }];
     await db.query(
-      `UPDATE shipments SET job_name=$1, load_number=$2, pieces=$3, truck=$4, trailer=$4, driver=$5, ship_date=$6, ship_time=$7, delivery_time=$7, status=$8, notes=$9, shipper=$10, truck_type=$11, delivery_address=$12, site_contacts=$13, site_contact_phones=$14, pm_name=$15, history_json=$16 WHERE id=$17`,
-      [parsed.value.jobName, parsed.value.loadNumber, parsed.value.pieces, parsed.value.trailer || parsed.value.truck, parsed.value.driver, parsed.value.shipDate, parsed.value.deliveryTime || '', parsed.value.status, parsed.value.notes ?? '', parsed.value.shipper ?? '', parsed.value.truckType ?? '', parsed.value.deliveryAddress ?? '', parsed.value.siteContacts ?? '', parsed.value.siteContactPhones ?? '', parsed.value.pmName ?? '', JSON.stringify(history), id],
+      `UPDATE shipments SET job_number=$1, job_name=$2, load_number=$3, pieces=$4, truck=$5, trailer=$5, driver=$6, ship_date=$7, ship_time=$8, delivery_time=$8, status=$9, notes=$10, shipper=$11, truck_type=$12, delivery_address=$13, site_contacts=$14, site_contact_phones=$15, pm_name=$16, history_json=$17 WHERE id=$18`,
+      [parsed.value.jobNumber, parsed.value.jobName, parsed.value.loadNumber, parsed.value.pieces, parsed.value.trailer || parsed.value.truck, parsed.value.driver, parsed.value.shipDate, parsed.value.deliveryTime || '', parsed.value.status, parsed.value.notes ?? '', parsed.value.shipper ?? '', parsed.value.truckType ?? '', parsed.value.deliveryAddress ?? '', parsed.value.siteContacts ?? '', parsed.value.siteContactPhones ?? '', parsed.value.pmName ?? '', JSON.stringify(history), id],
     );
     const rows = await db.query('SELECT * FROM shipments WHERE id = $1', [id]);
-    await audit(req, user, 'delivery.update', id, parsed.value.status, current.jobNumber);
+    await audit(req, user, 'delivery.update', id, parsed.value.status, parsed.value.jobNumber);
     res.json({ delivery: mapShipment(rows[0]) });
+  });
+
+  app.delete('/api/deliveries/:id', async (req, res) => {
+    const user = await auth.requireUser(req);
+    const view = viewFrom(req, user);
+    if (!allows((await accessFor(db, user, view)).deliveries, 'edit')) throw new HttpError(403, 'You do not have access to that.');
+    const id = String(req.params.id);
+    const existing = await db.query('SELECT * FROM shipments WHERE id = $1', [id]);
+    if (!existing[0]) throw new HttpError(404, 'Load not found.');
+    const allowed = await allowedJobs(user, view);
+    if (!allowed.has(String(existing[0].job_number))) throw new HttpError(404, 'Load not found.');
+    await db.query('DELETE FROM shipments WHERE id = $1', [id]);
+    await audit(req, user, 'delivery.remove', id, String(existing[0].load_number), String(existing[0].job_number));
+    res.json({ ok: true });
   });
 
   app.post('/api/deliveries/bulk-status', async (req, res) => {

@@ -165,9 +165,11 @@ export function deliverySearchText(load: {
   trailer?: string;
   truck?: string;
   siteContacts?: string;
+  siteContactPhones?: string;
+  deliveryAddress?: string;
   pmName?: string;
 }): string {
-  return `${load.jobNumber} ${load.jobName} ${load.loadNumber} ${load.trailer || load.truck || ''} ${load.siteContacts ?? ''} ${load.pmName ?? ''}`.toLowerCase();
+  return `${load.jobNumber} ${load.jobName} ${load.loadNumber} ${load.trailer || load.truck || ''} ${load.siteContacts ?? ''} ${load.siteContactPhones ?? ''} ${load.deliveryAddress ?? ''} ${load.pmName ?? ''}`.toLowerCase();
 }
 
 export type DeliveryRow = {
