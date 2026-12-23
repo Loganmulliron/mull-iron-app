@@ -14,6 +14,7 @@ type AuthValue = {
   fresh: boolean;
   signIn: (email: string, password: string) => Promise<void>;
   signInWithMicrosoft: (email: string) => Promise<void>;
+  finishMicrosoftSignIn: (code: string) => Promise<void>;
   signInWithPin: (userId: string, pin: string, view: ViewRole) => Promise<void>;
   setView: (view: ViewRole) => void;
   lockAgain: () => void;
@@ -97,7 +98,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setFresh(true);
   }
 
+  async function finishMicrosoftSignIn(code: string) {
+    const data = await api<{ token: string; user: User; pairingToken?: string; company?: import('../../../shared/company').Company | null }>('/api/auth/microsoft/exchange', {
+      method: 'POST',
+      body: { code },
+    });
+    await saveAuth(data.token, data.user);
+    if (data.pairingToken && data.company) {
+      await rememberPairing({ token: data.pairingToken, userId: data.user.id, name: data.user.name, view: defaultView(data.user), company: data.company });
+    }
+    setToken(data.token);
+    setUser(data.user);
+    apply(data.user, defaultView(data.user));
+    setFresh(true);
+  }
+
   async function signInWithMicrosoft(email: string) {
+    if (typeof window !== 'undefined' && !email) throw new Error('Enter your email first.');
+    const started = await api<{ url?: string; token?: string }>('/api/auth/microsoft/start', { method: 'POST', body: { email } }).catch(() => null);
+    if (started?.url && typeof window !== 'undefined') {
+      window.location.assign(started.url);
+      return;
+    }
     const data = await api<{ token: string; user: User; pairingToken?: string; company?: import('../../../shared/company').Company | null }>('/api/auth/microsoft/demo', {
       method: 'POST',
       body: { email },
@@ -149,7 +171,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ ready, user, token, view, fresh, signIn, signInWithMicrosoft, signInWithPin, setView, lockAgain, signOut }}>
+    <AuthContext.Provider value={{ ready, user, token, view, fresh, signIn, signInWithMicrosoft, finishMicrosoftSignIn, signInWithPin, setView, lockAgain, signOut }}>
       {children}
     </AuthContext.Provider>
   );

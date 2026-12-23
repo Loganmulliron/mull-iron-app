@@ -21,7 +21,8 @@ const GROUPS = ['Life-threatening', 'Serious injury', 'Medical and weather', 'Mi
 
 export function AppGate({ children }: { children: React.ReactNode }) {
   const { ready, companyOk } = useAccess();
-  const { ready: authReady, user, token, fresh, signOut, lockAgain } = useAuth();
+  const { ready: authReady, user, token, fresh, signOut, lockAgain, finishMicrosoftSignIn } = useAuth();
+  const [msError, setMsError] = useState('');
   const [pinReady, setPinReady] = useState(false);
   const [pinSet, setPinSet] = useState(false);
   const [locked, setLocked] = useState(true);
@@ -45,6 +46,23 @@ export function AppGate({ children }: { children: React.ReactNode }) {
   }, [user?.id]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('ms_code');
+    const failed = params.get('ms_error');
+    if (!code && !failed) return;
+    params.delete('ms_code');
+    params.delete('ms_error');
+    const next = `${window.location.pathname}${params.toString() ? `?${params}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', next);
+    if (failed) {
+      setMsError("Microsoft sign-in didn't finish. Please try again.");
+      return;
+    }
+    if (code) void finishMicrosoftSignIn(code).catch(() => setMsError("Microsoft sign-in didn't finish. Please try again."));
+  }, [finishMicrosoftSignIn]);
+
+  useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'background' || state === 'inactive') backgroundAt.current = Date.now();
       if (state === 'active' && backgroundAt.current && Date.now() - backgroundAt.current >= LOCK_AFTER_MS) {
@@ -59,7 +77,7 @@ export function AppGate({ children }: { children: React.ReactNode }) {
   if (!ready || !authReady || !pinReady) {
     return <View style={{ flex: 1, backgroundColor: theme.blue }} />;
   }
-  if (!companyOk) return <PairScreen />;
+  if (!companyOk) return <PairScreen initialError={msError} />;
   if (!user) return <EasyPinScreen />;
   if (user && !pinSet) {
     return (
@@ -119,12 +137,12 @@ function Screen({ title, subtitle, children, mark = true }: { title: string; sub
   );
 }
 
-function PairScreen() {
+function PairScreen({ initialError = '' }: { initialError?: string }) {
   const { signIn, signInWithMicrosoft } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [microsoft, setMicrosoft] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialError);
   const [busy, setBusy] = useState(false);
 
   async function submit() {
@@ -157,7 +175,10 @@ function PairScreen() {
       <TextField testID="pair-password" label="Password" value={password} onChangeText={setPassword} secureTextEntry />
       <ErrorText text={error} />
       <Button testID="pair-submit" label={busy ? 'Signing in…' : 'Sign in'} disabled={busy} onPress={() => void submit()} />
-      <Button testID="pair-microsoft" label="Sign in with Microsoft" tone="outline" onPress={() => setMicrosoft(true)} />
+      <Button testID="pair-microsoft" label="Sign in with Microsoft" tone="outline" onPress={() => {
+        if (isDemoMode()) setMicrosoft(true);
+        else void microsoftSignIn(email.trim());
+      }} />
       {microsoft && isDemoMode() ? (
         <View testID="microsoft-demo" style={{ gap: 8 }}>
           <Text style={{ color: theme.muted }}>Demo Microsoft 365. Pick an office account. This is not a live Entra sign-in.</Text>
