@@ -34,11 +34,12 @@ type Options = {
   body?: unknown;
   token?: string | null;
   stepUpPin?: string;
+  timeoutMs?: number;
 };
 
 async function request(path: string, options: Options = {}): Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 8000);
   try {
     return await fetch(`${getApiUrl()}${path}`, {
       method: options.method ?? 'GET',

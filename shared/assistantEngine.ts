@@ -188,6 +188,11 @@ export function answerFromSnapshot(question: string, snapshot: AssistantSnapshot
     return refuse(`Job ${job} is not one of your assigned jobs.`);
   }
 
+  if (/\b(import|upload)\b/.test(text) && /(schedule|gantt|deliver|excel|csv|xlsx|spreadsheet|sheet)/.test(text) || /how do i import/.test(text)) {
+    if (snapshot.view !== 'admin') return refuse('Spreadsheet import is for a company admin.');
+    return ok('Upload an .xlsx or .csv file in Import. The app inspects the sheet, maps jobs, the Gantt, and shop deliveries, and shows a preview before anything is saved.', [{ label: 'Open Smart Import', href: '/import' }]);
+  }
+
   if (/deliver|shipping|ready to ship|live board|load\s/.test(text)) {
     if (!allows(snapshot.permissions.deliveries, 'view')) return refuse('Your role does not have access to the Delivery Schedule.');
     const rows = snapshot.deliveries.filter((row) => inJobs(snapshot, row.jobNumber) && (!job || row.jobNumber === job));

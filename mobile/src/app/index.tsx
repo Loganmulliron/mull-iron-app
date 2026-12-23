@@ -102,6 +102,7 @@ function tilesFor(view: ViewRole): { title: string; items: Tile[] }[] {
       items: [
         SAFETY,
         { title: 'Schedule', body: 'Company Gantt', href: '/schedule', testID: 'tile-schedule', icon: 'calendar-outline' },
+        { title: 'Import', body: 'Excel or CSV schedules and deliveries', href: '/import', testID: 'tile-import', icon: 'cloud-upload-outline' },
         { title: 'Job hours', body: 'Every job', href: '/hours', testID: 'tile-hours', icon: 'bar-chart-outline' },
         { title: 'People and roles', body: 'Assign roles. A tile never grants one.', href: '/certifications', testID: 'tile-certifications', icon: 'person-outline' },
         { title: 'Operations', body: 'Hour alerts, wind, digest', href: '/settings', testID: 'tile-settings', icon: 'options-outline' },

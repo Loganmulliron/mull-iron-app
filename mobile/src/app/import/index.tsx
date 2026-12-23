@@ -1,0 +1,204 @@
+import { useRouter } from 'expo-router';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { Button, ErrorText, TopBar } from '@/components/ui';
+import { api, errorText } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
+import { theme } from '@/lib/theme';
+
+type Kind = 'auto' | 'deliveries' | 'schedule';
+type Mode = 'merge' | 'replace';
+
+type Preview = {
+  previewId: string;
+  detectedType: 'deliveries' | 'schedule';
+  sheetName: string;
+  totalRows: number;
+  jobCount: number;
+  deliveryCount: number;
+  scheduleRowCount: number;
+  sampleRows: Record<string, string>[];
+  warnings: string[];
+  detectedColumns: Record<string, string>;
+};
+
+type Applied = {
+  importedJobs: number;
+  importedDeliveries: number;
+  importedScheduleRows: number;
+  mode: Mode;
+};
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
+}
+
+export default function ImportScreen() {
+  const router = useRouter();
+  const { token, user, view } = useAuth();
+  const dropRef = useRef<ComponentRef<typeof View>>(null);
+  const [kind, setKind] = useState<Kind>('auto');
+  const [mode, setMode] = useState<Mode>('merge');
+  const [filename, setFilename] = useState('');
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [applied, setApplied] = useState<Applied | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [drag, setDrag] = useState(false);
+
+  async function sendFile(file: File) {
+    if (!token) return;
+    setBusy(true);
+    setError('');
+    setApplied(null);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const data = await api<Preview>('/api/import/preview', {
+        method: 'POST',
+        token,
+        timeoutMs: 30000,
+        body: { filename: file.name, contentBase64: bytesToBase64(bytes), kind },
+      });
+      setFilename(file.name);
+      setPreview(data);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function pickFile() {
+    if (typeof document === 'undefined') return;
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv';
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (file) void sendFile(file);
+    };
+    input.click();
+  }
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const node = dropRef.current as unknown as HTMLElement | null;
+    if (!node) return;
+    const over = (event: DragEvent) => {
+      event.preventDefault();
+      setDrag(true);
+    };
+    const leave = () => setDrag(false);
+    const drop = (event: DragEvent) => {
+      event.preventDefault();
+      setDrag(false);
+      const file = event.dataTransfer?.files?.[0];
+      if (file) void sendFile(file);
+    };
+    node.addEventListener('dragover', over);
+    node.addEventListener('dragleave', leave);
+    node.addEventListener('drop', drop);
+    return () => {
+      node.removeEventListener('dragover', over);
+      node.removeEventListener('dragleave', leave);
+      node.removeEventListener('drop', drop);
+    };
+  }, [kind, token]);
+
+  async function confirm() {
+    if (!token || !preview) return;
+    setBusy(true);
+    setError('');
+    try {
+      const data = await api<Applied>('/api/import/apply', {
+        method: 'POST',
+        token,
+        timeoutMs: 30000,
+        body: { previewId: preview.previewId, mode },
+      });
+      setApplied(data);
+      setPreview(null);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!user || view !== 'admin') {
+    return (
+      <View style={{ flex: 1, backgroundColor: theme.bg }}>
+        <TopBar title="Import" />
+        <Text style={{ padding: 16 }}>Spreadsheet import is for a company admin.</Text>
+      </View>
+    );
+  }
+
+  const columns = preview ? Object.entries(preview.detectedColumns) : [];
+  const sampleKeys = preview?.sampleRows[0] ? Object.keys(preview.sampleRows[0]).filter((key) => key !== 'color' && key !== 'level') : [];
+
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <TopBar title="Import" subtitle="Excel or CSV" />
+      <ScrollView testID="import-page" contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 40 }}>
+        <ErrorText text={error} />
+        {applied ? (
+          <View testID="import-success" style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 14, gap: 8 }}>
+            <Text style={{ fontWeight: '800' }}>Import saved</Text>
+            <Text>{applied.importedJobs} jobs, {applied.importedDeliveries} deliveries, {applied.importedScheduleRows} schedule rows ({applied.mode}).</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              <Button testID="import-open-schedule" label="Open Schedule" tone="outline" onPress={() => router.push('/schedule')} />
+              <Button testID="import-open-shop" label="Open Shop" tone="outline" onPress={() => router.push('/shop/deliveries')} />
+            </View>
+          </View>
+        ) : null}
+        <Text style={{ color: theme.muted }}>Upload a Master Gantt Schedule or a Delivery Schedule. The app maps the columns, shows a preview, and writes jobs, Gantt rows, and shop deliveries for this company.</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {([['auto', 'Auto-detect'], ['deliveries', 'Delivery Schedule'], ['schedule', 'Master Schedule / Gantt']] as const).map(([id, label]) => (
+            <Pressable key={id} testID={`import-kind-${id}`} onPress={() => setKind(id)} style={{ paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, backgroundColor: kind === id ? theme.blue : theme.white, borderWidth: 1, borderColor: theme.line }}>
+              <Text style={{ color: kind === id ? theme.white : theme.ink, fontWeight: '700' }}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {([['merge', 'Add & update existing'], ['replace', 'Replace existing']] as const).map(([id, label]) => (
+            <Pressable key={id} testID={`import-mode-${id}`} onPress={() => setMode(id)} style={{ paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, backgroundColor: mode === id ? theme.blue : theme.white, borderWidth: 1, borderColor: theme.line }}>
+              <Text style={{ color: mode === id ? theme.white : theme.ink, fontWeight: '700' }}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <View
+          ref={dropRef}
+          testID="import-drop"
+          style={{ backgroundColor: drag ? theme.brandLight : theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 16, gap: 8 }}
+        >
+          <Text style={{ fontWeight: '800' }}>Drop an .xlsx or .csv file here</Text>
+          <Text style={{ color: theme.muted }}>{filename || 'Or choose a file from this device.'}</Text>
+          <Button testID="import-pick" label={busy ? 'Reading…' : 'Choose file'} onPress={pickFile} disabled={busy} />
+        </View>
+        {preview ? (
+          <View testID="import-preview" style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 14, gap: 8 }}>
+            <Text style={{ fontWeight: '800' }}>{preview.detectedType === 'schedule' ? 'Master Gantt Schedule' : 'Delivery Schedule'}</Text>
+            <Text>Sheet {preview.sheetName || '—'} · {preview.totalRows} rows · {preview.jobCount} jobs · {preview.deliveryCount} deliveries · {preview.scheduleRowCount} schedule rows</Text>
+            {columns.length ? <Text style={{ color: theme.muted }}>Mapped: {columns.map(([field, header]) => `${field} → ${header}`).join(', ')}</Text> : null}
+            {preview.warnings.map((warning) => <Text key={warning} style={{ color: theme.red }}>{warning}</Text>)}
+            <View style={{ gap: 6 }}>
+              {preview.sampleRows.map((row, index) => (
+                <View key={`${row.jobNumber}-${index}`} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', borderTopWidth: 1, borderTopColor: theme.line, paddingTop: 6 }}>
+                  {row.color ? <View testID={`import-swatch-${index}`} style={{ width: 14, height: 14, borderRadius: 3, backgroundColor: row.color }} /> : null}
+                  {sampleKeys.map((key) => <Text key={key} style={{ fontSize: 12 }}>{row[key]}</Text>)}
+                </View>
+              ))}
+            </View>
+            <Button testID="import-confirm" label={busy ? 'Importing…' : 'Confirm & Import'} onPress={() => void confirm()} disabled={busy} />
+          </View>
+        ) : null}
+      </ScrollView>
+    </View>
+  );
+}

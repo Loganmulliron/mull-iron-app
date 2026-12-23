@@ -14,7 +14,7 @@ Core statuses are Not started, Fabrication, Loading, Ready to Ship, and Delivere
 
 + Load fills project name, address, site contact, phone, and PM from the job. Those fields stay editable, so a load going to a vendor can use that vendor's address.
 
-Export CSV and Export Excel use the same 13 columns. Import from Excel/CSV reads those columns for admin, shop, project manager, and superintendent, and stays inside the company.
+Export CSV and Export Excel use the same 13 columns. Import from Excel/CSV reads those columns for admin, shop, project manager, and superintendent, and stays inside the company. A company admin can also use **Import** to map a delivery spreadsheet, preview it, and write the loads. See [import.md](import.md).
 
 Shop, the field superintendent, the project manager, and admin can add or edit a load. A foreman sees only loads for jobs they are assigned to, and cannot edit them. Field crew do not see Shop.
 

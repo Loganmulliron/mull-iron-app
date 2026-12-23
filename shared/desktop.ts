@@ -84,6 +84,7 @@ export function desktopNav(view: ViewRole): DesktopNavItem[] {
   if (view === 'admin' || view === 'safetyCoordinator' || view === 'fieldSuperintendent') {
     items.push({ id: 'near', label: 'Near misses', href: '/near-miss' });
   }
+  if (view === 'admin') items.push({ id: 'import', label: 'Import', href: '/import' });
   if (view === 'admin') items.push({ id: 'admin', label: 'Admin', href: '/admin' });
   return items;
 }

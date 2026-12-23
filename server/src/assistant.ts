@@ -375,7 +375,8 @@ async function askModel(snapshot: AssistantSnapshot, question: string): Promise<
 async function answerQuestion(db: Database, user: User, view: ViewRole, question: string) {
   const snapshot = await loadSnapshot(db, user, view);
   const local = answerFromSnapshot(question, snapshot);
-  const live = aiConfig().live && !local.refused;
+  const importHelp = local.links.some((link) => link.href === '/import');
+  const live = aiConfig().live && !local.refused && !importHelp;
   const result = live ? await askModel(snapshot, question) : { answer: local.answer, links: local.links, action: local.action };
   const action = result.action ? validateAction(result.action, snapshot) : local.action;
   if (action) pendingActions.set(action.id, { userId: user.id, companyId: snapshot.companyId, action });
