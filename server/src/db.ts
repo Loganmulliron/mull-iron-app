@@ -527,6 +527,19 @@ export async function migrate(db: Database): Promise<void> {
       created_at TEXT NOT NULL,
       revoked BOOLEAN NOT NULL DEFAULT FALSE
     );
+    CREATE TABLE IF NOT EXISTS import_history (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      actor_id TEXT NOT NULL,
+      actor_name TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      action TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      filename TEXT NOT NULL DEFAULT '',
+      summary TEXT NOT NULL DEFAULT '',
+      snapshot_json TEXT NOT NULL DEFAULT '{}',
+      undone_at TEXT
+    );
   `);
   const tenantTables = [
     'users', 'job_sites', 'contacts', 'timesheet_weeks', 'timesheet_lines', 'site_plans', 'nonconformances',
