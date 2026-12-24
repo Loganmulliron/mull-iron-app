@@ -1,5 +1,5 @@
 import { usePathname, useRouter } from 'expo-router';
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import { Pressable, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { AskPanel } from '@/components/AskPanel';
 import { AlertBell } from '@/components/AlertBell';
@@ -39,6 +39,7 @@ export function DesktopShell({ children }: { children: ReactNode }) {
   const [menu, setMenu] = useState(false);
   const [ask, setAsk] = useState(false);
   const [kiosk, setKiosk] = useState(false);
+  const filters = useMemo(() => ({ job, search, setJob, setSearch }), [job, search]);
   if (!user || !view) return <>{children}</>;
   const nav = desktopNav(view).filter((item) => {
     if (item.href === '/weather' && company && !company.features.weather) return false;
@@ -52,7 +53,7 @@ export function DesktopShell({ children }: { children: ReactNode }) {
   });
   if (view === 'admin' && !nav.some((item) => item.href === '/company')) nav.push({ id: 'company', label: 'Company', href: '/company' });
   const frame = (
-    <FiltersContext.Provider value={{ job, search, setJob, setSearch }}>
+    <FiltersContext.Provider value={filters}>
       <View testID={kiosk ? 'kiosk-frame' : 'desktop-shell'} style={{ flex: 1, flexDirection: 'row', backgroundColor: theme.bg }}>
         {kiosk ? null : <View style={{ width: 220, backgroundColor: theme.blue, paddingTop: 20, paddingHorizontal: 12, gap: 16 }}>
           <Wordmark light />
@@ -60,7 +61,15 @@ export function DesktopShell({ children }: { children: ReactNode }) {
             {nav.map((item) => {
               const on = path === item.href || (item.href !== '/' && path.startsWith(item.href));
               return (
-                <Pressable key={item.id} testID={`nav-${item.id}`} onPress={() => router.push(item.href as never)} style={{ borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: on ? 'rgba(255,255,255,0.16)' : 'transparent' }}>
+                <Pressable
+                  key={item.id}
+                  testID={`nav-${item.id}`}
+                  onPress={() => {
+                    if (path === item.href) return;
+                    router.replace(item.href as never);
+                  }}
+                  style={{ borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: on ? 'rgba(255,255,255,0.16)' : 'transparent' }}
+                >
                   <Text style={{ color: theme.white, fontWeight: on ? '800' : '600' }}>{item.label}</Text>
                 </Pressable>
               );
