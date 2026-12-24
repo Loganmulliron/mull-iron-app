@@ -17,6 +17,7 @@ import {
   recalculateSchedule,
   renumberWbs,
   scheduleSheetRows,
+  scheduleSpanFromEnd,
   tasksFromSheet,
   visibleScheduleJobs,
   type ScheduleCategory,
@@ -84,11 +85,14 @@ export function mountScheduleRoutes(app: Express, db: Database, auth: Auth) {
   app.get('/api/schedule', async (req, res) => {
     const { user, allowed } = await gate(req, false);
     const data = await book(user);
+    const people = await db.query(`SELECT name, role, project_manager FROM users WHERE active = TRUE ORDER BY name`);
+    const pms = [...new Set(people.filter((row) => row.role === 'pm' || row.project_manager === true || row.project_manager === 1).map((row) => String(row.name)).filter(Boolean))];
     res.json({
       tasks: data.tasks.filter((task) => allowed.has(task.jobNumber)),
       holidays: data.holidays,
       categories: data.categories,
       jobs: [...allowed],
+      pms,
     });
   });
 
@@ -130,8 +134,15 @@ export function mountScheduleRoutes(app: Express, db: Database, auth: Auth) {
     const data = await book(user);
     const current = data.tasks.find((task) => task.id === String(req.params.id));
     if (!current || !allowed.has(current.jobNumber)) throw new HttpError(404, 'Task not found.');
-    const updated = data.tasks.map((task) => task.id === current.id ? { ...task, ...req.body, id: task.id, jobNumber: task.jobNumber, level: task.level, category: canonicalCategory(String(req.body?.category ?? task.category), data.categories) } : task);
-    const keepStart = req.body?.startDate ? [current.id] : [];
+    const body = { ...(req.body ?? {}) } as Partial<ScheduleTask> & { endDate?: string };
+    if (current.level === 2 && body.endDate) {
+      const span = scheduleSpanFromEnd(String(body.startDate ?? current.startDate), String(body.endDate), data.holidays.map((item) => item.date));
+      body.startDate = span.startDate;
+      body.workDays = span.workDays;
+      body.endDate = span.endDate;
+    }
+    const updated = data.tasks.map((task) => task.id === current.id ? { ...task, ...body, id: task.id, jobNumber: task.jobNumber, level: task.level, category: canonicalCategory(String(body.category ?? task.category), data.categories) } : task);
+    const keepStart = body.startDate || body.workDays != null || body.endDate ? [current.id] : [];
     const next = recalculateSchedule(updated, data.holidays, keepStart);
     if (!next.ok) throw new HttpError(400, next.error);
     await save(user, next.tasks, data.holidays);

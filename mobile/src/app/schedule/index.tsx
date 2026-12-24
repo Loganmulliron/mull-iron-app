@@ -1,5 +1,5 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { createElement, memo, useEffect, useMemo, useRef, useState } from 'react';
+import { Modal, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { Button, ErrorText, TopBar } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -19,6 +19,9 @@ import {
   isMilestone,
   isOverdue,
   isWeekend,
+  recalculateSchedule,
+  scheduleSpanFromEnd,
+  scheduleSpanFromStartDays,
   type ScheduleCategory,
   type ScheduleHoliday,
   type ScheduleTask,
@@ -28,8 +31,10 @@ import { usePermissions } from '@/lib/permissions';
 import { allows } from '../../../../shared/permissions';
 
 const ROW = 38;
-const LEFT = 720;
-type EditField = 'task' | 'tons' | 'assignedTo' | 'startDate' | 'workDays' | 'percentDone';
+const LEFT = 812;
+const CHART_PAD = 180;
+const COLS = { grip: 22, fold: 22, wbs: 40, task: 128, color: 52, tons: 40, pm: 72, start: 118, days: 44, end: 118, pct: 32, actions: 92 };
+type EditField = 'task' | 'tons' | 'assignedTo' | 'startDate' | 'workDays' | 'endDate' | 'percentDone';
 
 export default function ScheduleScreen() {
   const { token, view } = useAuth();
@@ -61,16 +66,26 @@ export default function ScheduleScreen() {
   const [preview, setPreview] = useState('');
   const [pendingFile, setPendingFile] = useState('');
   const [error, setError] = useState('');
+  const [companyPms, setCompanyPms] = useState<string[]>([]);
+  const [extraPms, setExtraPms] = useState<string[]>([]);
+  const [pmPicker, setPmPicker] = useState<{ id: string; x: number; y: number } | null>(null);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  function setEditingAndRef(next: { id: string; field: EditField; value: string } | null) {
+    editingRef.current = next;
+    setEditing(next);
+  }
   const permissions = usePermissions();
   const editable = allows(permissions.schedule, 'edit');
   const holidaySet = useMemo(() => new Set(holidays.map((item) => item.date)), [holidays]);
 
   async function reload() {
     if (!token) return;
-    const data = await api<{ tasks: ScheduleTask[]; holidays: ScheduleHoliday[]; categories: ScheduleCategory[] }>('/api/schedule', { token });
+    const data = await api<{ tasks: ScheduleTask[]; holidays: ScheduleHoliday[]; categories: ScheduleCategory[]; pms?: string[] }>('/api/schedule', { token });
     setTasks(data.tasks);
     setHolidays(data.holidays);
     setCategories(data.categories);
+    setCompanyPms(data.pms ?? []);
     collapseIfHuge(data.tasks);
   }
 
@@ -194,13 +209,18 @@ export default function ScheduleScreen() {
 
   async function patch(task: ScheduleTask, body: Partial<ScheduleTask>) {
     if (!token || !editable) return;
+    const updated = tasks.map((item) => item.id === task.id ? { ...item, ...body, id: item.id, jobNumber: item.jobNumber, level: item.level } : item);
+    const preview = recalculateSchedule(updated, holidays, body.startDate || body.workDays != null || body.endDate ? [task.id] : []);
+    if (preview.ok) setTasks(preview.tasks);
     try {
       const data = await api<{ tasks: ScheduleTask[] }>(`/api/schedule/tasks/${task.id}`, { method: 'PATCH', token, body });
       setTasks(data.tasks);
       setSelected(data.tasks.find((item) => item.id === task.id) ?? null);
       setPicker(null);
+      setPmPicker(null);
     } catch (err) {
       setError(errorText(err));
+      void reload().catch(() => undefined);
     }
   }
 
@@ -252,17 +272,18 @@ export default function ScheduleScreen() {
   }
 
   async function saveCell() {
-    if (!editing) return;
-    const task = tasks.find((item) => item.id === editing.id);
-    const current = editing;
+    const current = editingRef.current;
+    if (!current) return;
+    const task = tasks.find((item) => item.id === current.id);
     setEditing(null);
     if (!task) return;
     const raw = current.value.trim();
     if (current.field === 'task') await patch(task, { task: raw || task.task });
     else if (current.field === 'tons') await patch(task, { tons: raw === '' ? undefined : Number(raw) });
     else if (current.field === 'assignedTo') await patch(task, { assignedTo: raw });
-    else if (current.field === 'startDate') await patch(task, { startDate: raw });
-    else if (current.field === 'workDays') await patch(task, { workDays: Number(raw) || task.workDays });
+    else if (current.field === 'startDate') await patch(task, scheduleSpanFromStartDays(raw || task.startDate, task.workDays, holidaySet));
+    else if (current.field === 'workDays') await patch(task, { workDays: Math.max(1, Number(raw) || task.workDays) });
+    else if (current.field === 'endDate') await patch(task, scheduleSpanFromEnd(task.startDate, raw || task.endDate, holidaySet));
     else await patch(task, { percentDone: Number(raw) || 0 });
   }
 
@@ -294,10 +315,10 @@ export default function ScheduleScreen() {
   }
 
   const jobs = [...new Set(tasks.map((task) => task.jobNumber))];
-  const pms = [...new Set(tasks.map((task) => task.assignedTo).filter(Boolean))];
+  const pms = [...new Set([...companyPms, ...extraPms, ...tasks.map((task) => task.assignedTo)].filter(Boolean))];
   const dayWidth = zoom === 'day' ? 32 : zoom === 'week' ? 18 : zoom === 'month' ? 8 : 4;
   const header = ganttHeader(span.start, span.end, zoom);
-  const chartWidth = Math.max(1, header.days.length) * dayWidth;
+  const chartWidth = Math.max(1, header.days.length) * dayWidth + CHART_PAD;
   const headerHeight = zoom === 'day' ? 58 : 40;
   const legend = categories.filter((item) => item.code !== 'X');
   const counts = Object.fromEntries(categories.map((item) => [item.label, tasks.filter((task) => task.level === 2 && canonicalCategory(task.category, categories) === item.label).length]));
@@ -428,14 +449,16 @@ export default function ScheduleScreen() {
             onDrag={setDragId}
             onToggle={toggleJob}
             onPick={pickColor}
-            onEdit={setEditing}
+            onEdit={setEditingAndRef}
             onSave={saveEdit}
             onCancelEdit={cancelEdit}
             onAdd={addAfter}
             onOpen={openTask}
             onHide={hideTask}
             onSelect={selectTask}
+            onPickPm={(task, point) => setPmPicker({ id: task.id, ...point })}
             dayOffset={dayOffset}
+            days={header.days}
           />
         ) : visible.map((task) => (
           <Pressable key={task.id} onPress={() => task.level === 1 ? setCollapsed((current) => ({ ...current, [task.jobNumber]: !current[task.jobNumber] })) : setSelected(task)} style={{ backgroundColor: theme.white, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: isOverdue(task, today) ? theme.red : theme.line, gap: 4 }}>
@@ -448,6 +471,21 @@ export default function ScheduleScreen() {
           </Pressable>
         ))}
       </ScrollView>
+      {pmPicker && editable ? (
+        <PmPicker
+          task={tasks.find((task) => task.id === pmPicker.id) ?? null}
+          names={pms}
+          x={pmPicker.x}
+          y={pmPicker.y}
+          onClose={() => setPmPicker(null)}
+          onPick={(name) => {
+            const task = tasks.find((item) => item.id === pmPicker.id);
+            if (!task) return;
+            if (name) setExtraPms((current) => current.includes(name) ? current : [...current, name]);
+            void patch(task, { assignedTo: name });
+          }}
+        />
+      ) : null}
       {picker && editable ? (
         <View testID="schedule-color-picker" style={overlay}>
           <View style={modalCard}>
@@ -574,7 +612,9 @@ const GanttBoard = memo(function GanttBoard({
   onOpen,
   onHide,
   onSelect,
+  onPickPm,
   dayOffset,
+  days,
 }: {
   visible: ScheduleTask[];
   displayWbs: Map<string, string>;
@@ -603,16 +643,27 @@ const GanttBoard = memo(function GanttBoard({
   onOpen: (task: ScheduleTask) => void;
   onHide: (task: ScheduleTask) => void;
   onSelect: (task: ScheduleTask) => void;
+  onPickPm: (task: ScheduleTask, point: { x: number; y: number }) => void;
   dayOffset: (iso: string) => number;
+  days: string[];
 }) {
   const [hover, setHover] = useState<ScheduleTask | null>(null);
+  const chartRef = useRef<{ scrollTo: (opts: { x: number; animated?: boolean }) => void } | null>(null);
+  const [scrollX, setScrollX] = useState(0);
+  const [viewport, setViewport] = useState(0);
+  const maxScroll = Math.max(0, chartWidth - viewport);
+  function scrollChart(next: number) {
+    const x = Math.max(0, Math.min(maxScroll, next));
+    setScrollX(x);
+    chartRef.current?.scrollTo({ x, animated: false });
+  }
   return (
     <View testID="schedule-gantt" style={{ borderWidth: 1, borderColor: theme.line, backgroundColor: theme.white }}>
       <ScrollView style={{ maxHeight: 620 }}>
         <View style={{ flexDirection: 'row' }}>
           <View style={{ width: LEFT }}>
             <View style={{ height: headerHeight, flexDirection: 'row', alignItems: 'flex-end', backgroundColor: '#F3F4F6', borderBottomWidth: 1, borderColor: theme.line, paddingBottom: 4 }}>
-              {[['', 22], ['', 22], ['WBS', 40], ['Task', 128], ['Color', 52], ['Tons', 40], ['PM', 56], ['Start', 62], ['Days', 40], ['End', 62], ['%', 32], ['', 92]].map(([label, size], index) => (
+              {[['', COLS.grip], ['', COLS.fold], ['WBS', COLS.wbs], ['Task', COLS.task], ['Color', COLS.color], ['Tons', COLS.tons], ['PM', COLS.pm], ['Start', COLS.start], ['Days', COLS.days], ['End', COLS.end], ['%', COLS.pct], ['', COLS.actions]].map(([label, size], index) => (
                 <Text key={`${label}-${index}`} style={{ width: Number(size), fontWeight: '800', fontSize: 11, paddingLeft: 2 }}>{label}</Text>
               ))}
             </View>
@@ -637,10 +688,18 @@ const GanttBoard = memo(function GanttBoard({
                 onAdd={onAdd}
                 onOpen={onOpen}
                 onHide={onHide}
+                onPickPm={onPickPm}
               />
             ))}
           </View>
-          <ScrollView horizontal style={{ flex: 1 }}>
+          <ScrollView
+            horizontal
+            ref={chartRef as never}
+            style={{ flex: 1 }}
+            scrollEventThrottle={16}
+            onLayout={(event) => setViewport(event.nativeEvent.layout.width)}
+            onScroll={(event) => setScrollX(event.nativeEvent.contentOffset.x)}
+          >
             <View style={{ width: chartWidth }}>
               <HeaderRows header={header} dayWidth={dayWidth} zoom={zoom} height={headerHeight} today={today} spanStart={spanStart} holidays={holidaySet} />
               <View style={{ position: 'relative' }}>
@@ -671,6 +730,15 @@ const GanttBoard = memo(function GanttBoard({
           </ScrollView>
         </View>
       </ScrollView>
+      <TimelineBar
+        days={days}
+        dayWidth={dayWidth}
+        scrollX={scrollX}
+        viewport={viewport}
+        maxScroll={maxScroll}
+        todayOffset={dayOffset(today)}
+        onScroll={scrollChart}
+      />
       {hover ? (
         <View testID="schedule-tooltip" pointerEvents="none" style={{ position: 'absolute', right: 12, top: headerHeight + 8, width: 260, backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 8, padding: 8, gap: 2 }}>
           <Text style={{ fontWeight: '800' }}>{hover.task}</Text>
@@ -706,6 +774,7 @@ const ScheduleLeftRow = memo(function ScheduleLeftRow({
   onAdd,
   onOpen,
   onHide,
+  onPickPm,
 }: {
   task: ScheduleTask;
   wbs: string;
@@ -725,6 +794,7 @@ const ScheduleLeftRow = memo(function ScheduleLeftRow({
   onAdd: (jobNumber: string, afterId: string) => void;
   onOpen: (task: ScheduleTask) => void;
   onHide: (task: ScheduleTask) => void;
+  onPickPm: (task: ScheduleTask, point: { x: number; y: number }) => void;
 }) {
   const rowTask = { ...task, wbs };
   return (
@@ -754,24 +824,24 @@ const ScheduleLeftRow = memo(function ScheduleLeftRow({
         <Text style={{ fontSize: 12 }}>{task.level === 1 ? (collapsed ? '▸' : '▾') : ''}</Text>
       </Pressable>
       <Text testID={`schedule-row-${wbs}`} style={{ width: 40, fontWeight: task.level === 1 ? '800' : '600', fontSize: 12 }}>{wbs}</Text>
-      <EditableCell task={rowTask} field="task" width={128} display={task.task} editable={editable && task.level === 2} editing={editing} setEditing={onEdit} onSave={onSave} onCancel={onCancelEdit} />
-      <Pressable testID={`schedule-color-${wbs}`} disabled={!editable || task.level === 1} onPress={() => onPick(task.id)} style={{ width: 52, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+      <EditableCell task={rowTask} field="task" width={COLS.task} display={task.task} editable={editable && task.level === 2} editing={editing} setEditing={onEdit} onSave={onSave} onCancel={onCancelEdit} />
+      <Pressable testID={`schedule-color-${wbs}`} disabled={!editable || task.level === 1} onPress={() => onPick(task.id)} style={{ width: COLS.color, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
         <View style={{ width: 14, height: 14, borderRadius: 3, backgroundColor: barColor(task, categories) }} />
         <Text style={{ fontWeight: '800', fontSize: 12 }}>{task.level === 1 ? 'K' : categoryCode(task.category, categories)}</Text>
       </Pressable>
-      <EditableCell task={rowTask} field="tons" width={40} display={task.tons == null ? '' : String(task.tons)} editable={editable && task.level === 2} editing={editing} setEditing={onEdit} onSave={onSave} onCancel={onCancelEdit} />
-      <EditableCell task={rowTask} field="assignedTo" width={56} display={task.assignedTo.split(' ')[0]} editable={editable && task.level === 2} editing={editing} setEditing={onEdit} onSave={onSave} onCancel={onCancelEdit} />
-      <EditableCell task={rowTask} field="startDate" width={62} display={formatShortDate(task.startDate)} editValue={task.startDate} editable={editable && task.level === 2} editing={editing} setEditing={onEdit} onSave={onSave} onCancel={onCancelEdit} />
-      <EditableCell task={rowTask} field="workDays" width={40} display={String(task.workDays)} editable={editable && task.level === 2} editing={editing} setEditing={onEdit} onSave={onSave} onCancel={onCancelEdit} />
-      <Text style={{ width: 62, fontSize: 11, color: isOverdue(task, today) ? theme.red : theme.ink }}>{formatShortDate(task.endDate)}</Text>
-      <EditableCell task={rowTask} field="percentDone" width={32} display={String(task.percentDone)} editable={editable && task.level === 2} editing={editing} setEditing={onEdit} onSave={onSave} onCancel={onCancelEdit} />
+      <EditableCell task={rowTask} field="tons" width={COLS.tons} display={task.tons == null ? '' : String(task.tons)} editable={editable && task.level === 2} editing={editing} setEditing={onEdit} onSave={onSave} onCancel={onCancelEdit} />
+      <PmCell task={rowTask} width={COLS.pm} editable={editable && task.level === 2} onPick={onPickPm} />
+      <DateCell task={rowTask} field="startDate" width={COLS.start} display={formatShortDate(task.startDate)} value={task.startDate} editable={editable && task.level === 2} editing={editing} setEditing={onEdit} onSave={onSave} onCancel={onCancelEdit} />
+      <EditableCell task={rowTask} field="workDays" width={COLS.days} display={String(task.workDays)} editable={editable && task.level === 2} editing={editing} setEditing={onEdit} onSave={onSave} onCancel={onCancelEdit} />
+      <DateCell task={rowTask} field="endDate" width={COLS.end} display={formatShortDate(task.endDate)} value={task.endDate} editable={editable && task.level === 2} editing={editing} setEditing={onEdit} onSave={onSave} onCancel={onCancelEdit} overdue={isOverdue(task, today)} />
+      <EditableCell task={rowTask} field="percentDone" width={COLS.pct} display={String(task.percentDone)} editable={editable && task.level === 2} editing={editing} setEditing={onEdit} onSave={onSave} onCancel={onCancelEdit} />
       {editable ? (
-        <View style={{ width: 92, flexDirection: 'row', gap: 2 }}>
+        <View style={{ width: COLS.actions, flexDirection: 'row', gap: 2 }}>
           <Pressable testID={`schedule-insert-${wbs}`} onPress={() => onAdd(task.jobNumber, task.id)} style={iconBtn}><Text style={iconText}>+</Text></Pressable>
           {task.level === 2 ? <Pressable testID={`schedule-edit-${wbs}`} onPress={() => onOpen(task)} style={iconBtn}><Text style={iconText}>✎</Text></Pressable> : null}
           <Pressable testID={`schedule-hide-${wbs}`} onPress={() => onHide(task)} style={hideBtn}><Text style={iconText}>Hide</Text></Pressable>
         </View>
-      ) : <View style={{ width: 92 }} />}
+      ) : <View style={{ width: COLS.actions }} />}
     </View>
   );
 });
@@ -955,6 +1025,168 @@ function EditableCell({ task, field, width, display, editValue, editable, editin
     <Pressable testID={`schedule-cell-${task.wbs}-${field}`} disabled={!editable} onPress={() => editable && setEditing({ id: task.id, field, value: editValue ?? display })} style={{ width, justifyContent: 'center' }}>
       <Text style={{ fontSize: 12 }} numberOfLines={1}>{display}</Text>
     </Pressable>
+  );
+}
+
+function DateCell({ task, field, width, display, value, editable, editing, setEditing, onSave, onCancel, overdue }: {
+  task: ScheduleTask;
+  field: 'startDate' | 'endDate';
+  width: number;
+  display: string;
+  value: string;
+  editable: boolean;
+  editing: { id: string; field: EditField; value: string } | null;
+  setEditing: (next: { id: string; field: EditField; value: string } | null) => void;
+  onSave: () => void;
+  onCancel: () => void;
+  overdue?: boolean;
+}) {
+  const active = editing?.id === task.id && editing.field === field;
+  if (active && Platform.OS === 'web') {
+    return createElement('input', {
+      type: 'date',
+      'data-testid': `schedule-cell-${task.wbs}-${field}`,
+      autoFocus: true,
+      value: editing.value,
+      onChange: (event: { target: { value: string } }) => {
+        setEditing({ id: task.id, field, value: event.target.value });
+        onSave();
+      },
+      onBlur: () => undefined,
+      onKeyDown: (event: { key: string }) => {
+        if (event.key === 'Enter') onSave();
+        if (event.key === 'Escape') onCancel();
+      },
+      style: { width, height: 28, border: `1px solid ${theme.blue}`, borderRadius: 4, padding: '0 4px', fontSize: 12, background: theme.white },
+    });
+  }
+  if (active) {
+    return (
+      <TextInput
+        testID={`schedule-cell-${task.wbs}-${field}`}
+        autoFocus
+        value={editing.value}
+        onChangeText={(next) => setEditing({ id: task.id, field, value: next })}
+        onBlur={onSave}
+        onSubmitEditing={onSave}
+        onKeyPress={(event) => {
+          if (event.nativeEvent.key === 'Escape') onCancel();
+        }}
+        placeholder="YYYY-MM-DD"
+        placeholderTextColor={theme.muted}
+        style={{ width, height: 28, borderWidth: 1, borderColor: theme.blue, borderRadius: 4, paddingHorizontal: 4, fontSize: 12, backgroundColor: theme.white }}
+      />
+    );
+  }
+  return (
+    <Pressable testID={`schedule-cell-${task.wbs}-${field}`} disabled={!editable} onPress={() => editable && setEditing({ id: task.id, field, value })} style={{ width, justifyContent: 'center' }}>
+      <Text style={{ fontSize: 11, color: overdue ? theme.red : theme.ink }} numberOfLines={1}>{display}</Text>
+    </Pressable>
+  );
+}
+
+function PmCell({ task, width, editable, onPick }: { task: ScheduleTask; width: number; editable: boolean; onPick: (task: ScheduleTask, point: { x: number; y: number }) => void }) {
+  const ref = useRef<{ measureInWindow?: (cb: (x: number, y: number) => void) => void } | null>(null);
+  return (
+    <Pressable
+      ref={ref as never}
+      testID={`schedule-cell-${task.wbs}-assignedTo`}
+      disabled={!editable}
+      onPress={() => {
+        if (ref.current?.measureInWindow) ref.current.measureInWindow((x, y) => onPick(task, { x, y: y + 28 }));
+        else onPick(task, { x: 24, y: 120 });
+      }}
+      style={{ width, justifyContent: 'center' }}
+    >
+      <Text style={{ fontSize: 12 }} numberOfLines={1}>{task.assignedTo ? task.assignedTo.split(' ')[0] : '—'}</Text>
+    </Pressable>
+  );
+}
+
+function PmPicker({ task, names, x, y, onClose, onPick }: { task: ScheduleTask | null; names: string[]; x: number; y: number; onClose: () => void; onPick: (name: string) => void }) {
+  const [draft, setDraft] = useState('');
+  if (!task) return null;
+  function add() {
+    const name = draft.trim();
+    if (!name) return;
+    onPick(name);
+  }
+  return (
+    <Modal visible transparent animationType="none" onRequestClose={onClose}>
+      <Pressable testID="schedule-pm-backdrop" onPress={onClose} style={{ flex: 1 }}>
+        <Pressable testID="schedule-pm-picker" onPress={() => undefined} style={{ position: 'absolute', left: Math.max(12, x), top: Math.max(12, y), width: 220, backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 10, padding: 8, gap: 4 }}>
+          <Text style={{ fontWeight: '800', fontSize: 12 }}>PM</Text>
+          <ScrollView style={{ maxHeight: 180 }}>
+            <Pressable testID="schedule-pm-option-unassigned" onPress={() => onPick('')} style={{ paddingVertical: 6 }}>
+              <Text style={{ fontSize: 12 }}>(Unassigned)</Text>
+            </Pressable>
+            {names.map((name) => (
+              <Pressable key={name} testID={`schedule-pm-option-${name}`} onPress={() => onPick(name)} style={{ paddingVertical: 6 }}>
+                <Text style={{ fontSize: 12, fontWeight: task.assignedTo === name ? '800' : '600' }}>{name}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+          <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+            <TextInput
+              testID="schedule-pm-add"
+              value={draft}
+              onChangeText={setDraft}
+              onSubmitEditing={add}
+              placeholder="+ Add PM"
+              placeholderTextColor={theme.muted}
+              style={{ flex: 1, height: 30, borderWidth: 1, borderColor: theme.line, borderRadius: 6, paddingHorizontal: 6, fontSize: 12 }}
+            />
+            <Pressable testID="schedule-pm-add-btn" onPress={add} style={{ backgroundColor: theme.blue, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 6 }}>
+              <Text style={{ color: theme.white, fontWeight: '800', fontSize: 12 }}>Add</Text>
+            </Pressable>
+          </View>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
+function monthYear(iso: string): string {
+  const date = new Date(`${iso}T00:00:00`);
+  return date.toLocaleString('en-US', { month: 'short', year: 'numeric' });
+}
+
+function TimelineBar({ days, dayWidth, scrollX, viewport, maxScroll, todayOffset, onScroll }: {
+  days: string[];
+  dayWidth: number;
+  scrollX: number;
+  viewport: number;
+  maxScroll: number;
+  todayOffset: number;
+  onScroll: (x: number) => void;
+}) {
+  const start = days[Math.max(0, Math.min(days.length - 1, Math.floor(scrollX / Math.max(1, dayWidth))))] ?? days[0] ?? '';
+  const endIndex = Math.max(0, Math.min(days.length - 1, Math.floor((scrollX + Math.max(viewport, dayWidth)) / Math.max(1, dayWidth))));
+  const end = days[endIndex] ?? days.at(-1) ?? '';
+  const label = start && end ? `${monthYear(start)} – ${monthYear(end)}` : '';
+  const step = Math.max(dayWidth * 7, viewport * 0.4, 80);
+  return (
+    <View testID="schedule-timeline-bar" style={{ position: 'sticky' as never, bottom: 0, zIndex: 4, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8, paddingVertical: 6, borderTopWidth: 1, borderColor: theme.line, backgroundColor: theme.white }}>
+      <Pressable testID="schedule-timeline-prev" onPress={() => onScroll(scrollX - step)} style={iconBtn}><Text style={iconText}>‹</Text></Pressable>
+      {Platform.OS === 'web' ? createElement('input', {
+        type: 'range',
+        'data-testid': 'schedule-timeline-slider',
+        min: 0,
+        max: Math.max(0, Math.round(maxScroll)),
+        value: Math.round(scrollX),
+        onChange: (event: { target: { value: string } }) => onScroll(Number(event.target.value) || 0),
+        style: { flex: 1, minWidth: 120 },
+      }) : (
+        <View testID="schedule-timeline-slider" style={{ flex: 1, height: 8, borderRadius: 4, backgroundColor: theme.line }}>
+          <View style={{ width: `${maxScroll ? Math.round((scrollX / maxScroll) * 100) : 0}%`, height: 8, borderRadius: 4, backgroundColor: theme.blue }} />
+        </View>
+      )}
+      <Pressable testID="schedule-timeline-next" onPress={() => onScroll(scrollX + step)} style={iconBtn}><Text style={iconText}>›</Text></Pressable>
+      <Text testID="schedule-timeline-window" style={{ fontSize: 12, fontWeight: '700', minWidth: 120 }}>{label}</Text>
+      <Pressable testID="schedule-timeline-today" onPress={() => onScroll(Math.max(0, todayOffset * dayWidth - viewport / 2))} style={{ borderWidth: 1, borderColor: theme.line, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 }}>
+        <Text style={{ fontWeight: '800', fontSize: 12 }}>Today</Text>
+      </Pressable>
+    </View>
   );
 }
 
