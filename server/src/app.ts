@@ -65,6 +65,7 @@ import { mountWorkmaxRoutes } from './workmaxRoutes';
 import { mountOfficeRoutes } from './officeRoutes';
 import { mountImportRoutes } from './importRoutes';
 import { mountNcrDigestRoutes, startNcrDigestScheduler } from './ncrDigest';
+import { mountLiftPlanRoutes } from './liftPlanRoutes';
 import { HttpError } from './http';
 import { seed } from './seed';
 
@@ -1410,6 +1411,7 @@ export function buildApp(rawDb: Database) {
   mountOfficeRoutes(app, db, { requireUser });
   mountImportRoutes(app, db, rawDb, { requireUser });
   mountNcrDigestRoutes(app, db, rawDb, { requireUser });
+  mountLiftPlanRoutes(app, db, { requireUser });
 
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (error instanceof HttpError) {

@@ -527,6 +527,24 @@ export async function migrate(db: Database): Promise<void> {
       created_at TEXT NOT NULL,
       revoked BOOLEAN NOT NULL DEFAULT FALSE
     );
+    CREATE TABLE IF NOT EXISTS crane_lift_plans (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      job_number TEXT NOT NULL,
+      title TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'draft',
+      config_json TEXT NOT NULL DEFAULT '{}',
+      calcs_json TEXT NOT NULL DEFAULT '{}',
+      snapshots_json TEXT NOT NULL DEFAULT '{}',
+      created_by TEXT NOT NULL,
+      created_by_name TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      reviewed_by TEXT,
+      reviewed_by_name TEXT,
+      reviewed_at TEXT,
+      review_notes TEXT NOT NULL DEFAULT ''
+    );
     CREATE TABLE IF NOT EXISTS import_history (
       id TEXT PRIMARY KEY,
       company_id TEXT NOT NULL,
