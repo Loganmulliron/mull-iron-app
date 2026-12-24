@@ -33,8 +33,22 @@ type StoredPreview = {
   companyId: string;
   userId: string;
   expiresAt: number;
+  filename: string;
   preview: ImportPreview;
 };
+
+type ImportAction = 'import' | 'clear';
+type ImportHistoryKind = 'schedule' | 'deliveries' | 'jobs' | 'all';
+type ClearTarget = ImportHistoryKind;
+type Snapshot = {
+  scheduleBooks: Record<string, unknown>[];
+  jobBudgets: Record<string, unknown>[];
+  jobSites: Record<string, unknown>[];
+  shipments: Record<string, unknown>[];
+};
+
+const HISTORY_KEEP = 10;
+const SAFE_COLUMN = /^[a-z_][a-z0-9_]*$/;
 
 const PREVIEWS = new Map<string, StoredPreview>();
 const TTL_MS = 15 * 60 * 1000;
@@ -53,6 +67,15 @@ function readKind(value: unknown): ImportKind {
 
 function readSkipHiddenRows(value: unknown): boolean {
   return value !== false && value !== 'false' && value !== 0;
+}
+
+function readClearTarget(value: unknown): ClearTarget {
+  if (value === 'schedule' || value === 'deliveries' || value === 'jobs' || value === 'all') return value;
+  throw new HttpError(400, 'Choose schedule, deliveries, jobs, or all.');
+}
+
+function companyIdOf(user: User): string {
+  return user.companyId ?? MULL_COMPANY.id;
 }
 
 function numberImportedWbs(kept: ScheduleTask[], imported: ScheduleTask[]): ScheduleTask[] {
@@ -197,6 +220,78 @@ export function mountImportRoutes(app: Express, db: Database, rawDb: Database, a
     return imported.length;
   }
 
+  async function captureSnapshot(companyId: string): Promise<Snapshot> {
+    const [scheduleBooks, jobBudgets, jobSites, shipments] = await Promise.all([
+      rawDb.query('SELECT * FROM schedule_books WHERE company_id = $1', [companyId]),
+      rawDb.query('SELECT * FROM job_budgets WHERE company_id = $1', [companyId]),
+      rawDb.query('SELECT * FROM job_sites WHERE company_id = $1', [companyId]),
+      rawDb.query('SELECT * FROM shipments WHERE company_id = $1', [companyId]),
+    ]);
+    return { scheduleBooks, jobBudgets, jobSites, shipments };
+  }
+
+  async function insertRows(query: typeof rawDb.query, table: string, rows: Record<string, unknown>[]) {
+    for (const row of rows) {
+      const columns = Object.keys(row).filter((column) => SAFE_COLUMN.test(column));
+      if (!columns.length) continue;
+      const placeholders = columns.map((_, index) => `$${index + 1}`).join(', ');
+      await query(
+        `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${placeholders})`,
+        columns.map((column) => row[column] ?? null),
+      );
+    }
+  }
+
+  async function restoreSnapshot(companyId: string, snapshot: Snapshot) {
+    await rawDb.transaction(async (query) => {
+      await query('DELETE FROM shipments WHERE company_id = $1', [companyId]);
+      await query('DELETE FROM job_sites WHERE company_id = $1', [companyId]);
+      await query('DELETE FROM job_budgets WHERE company_id = $1', [companyId]);
+      await query('DELETE FROM schedule_books WHERE company_id = $1', [companyId]);
+      await insertRows(query, 'schedule_books', snapshot.scheduleBooks ?? []);
+      await insertRows(query, 'job_budgets', snapshot.jobBudgets ?? []);
+      await insertRows(query, 'job_sites', snapshot.jobSites ?? []);
+      await insertRows(query, 'shipments', snapshot.shipments ?? []);
+    });
+  }
+
+  async function recordHistory(user: User, input: { action: ImportAction; kind: ImportHistoryKind; filename: string; summary: string; snapshot: Snapshot }) {
+    const companyId = companyIdOf(user);
+    const id = randomUUID();
+    await rawDb.query(
+      `INSERT INTO import_history (id, company_id, actor_id, actor_name, created_at, action, kind, filename, summary, snapshot_json, undone_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULL)`,
+      [id, companyId, user.id, user.name, new Date().toISOString(), input.action, input.kind, input.filename, input.summary, JSON.stringify(input.snapshot)],
+    );
+    const keep = await rawDb.query<{ id: string }>(
+      'SELECT id FROM import_history WHERE company_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2',
+      [companyId, HISTORY_KEEP],
+    );
+    const keepIds = keep.map((row) => row.id);
+    if (keepIds.length) {
+      await rawDb.query(
+        `DELETE FROM import_history WHERE company_id = $1 AND id NOT IN (${keepIds.map((_, index) => `$${index + 2}`).join(', ')})`,
+        [companyId, ...keepIds],
+      );
+    }
+    return id;
+  }
+
+  async function clearTarget(companyId: string, target: ClearTarget) {
+    if (target === 'schedule' || target === 'all') {
+      const existing = await rawDb.query('SELECT company_id FROM schedule_books WHERE company_id = $1', [companyId]);
+      if (existing[0]) await rawDb.query(`UPDATE schedule_books SET tasks_json = '[]' WHERE company_id = $1`, [companyId]);
+      else await rawDb.query(`INSERT INTO schedule_books (company_id, tasks_json, holidays_json, categories_json) VALUES ($1,'[]','[]','[]')`, [companyId]);
+    }
+    if (target === 'deliveries' || target === 'all') {
+      await rawDb.query('DELETE FROM shipments WHERE company_id = $1', [companyId]);
+    }
+    if (target === 'jobs' || target === 'all') {
+      await rawDb.query('DELETE FROM job_sites WHERE company_id = $1', [companyId]);
+      await rawDb.query('DELETE FROM job_budgets WHERE company_id = $1', [companyId]);
+    }
+  }
+
   app.post('/api/import/preview', async (req, res) => {
     const user = await requireAdmin(req);
     sweepPreviews();
@@ -231,6 +326,7 @@ export function mountImportRoutes(app: Express, db: Database, rawDb: Database, a
       companyId: user.companyId ?? MULL_COMPANY.id,
       userId: user.id,
       expiresAt: Date.now() + TTL_MS,
+      filename,
       preview,
     });
     res.json({ previewId, ...preview });
@@ -248,13 +344,23 @@ export function mountImportRoutes(app: Express, db: Database, rawDb: Database, a
     }
     PREVIEWS.delete(previewId);
     const payload = stored.preview.parsedPayload;
+    const companyId = companyIdOf(user);
+    const snapshot = await captureSnapshot(companyId);
     const importedJobs = await upsertJobs(payload.jobs);
     let importedDeliveries = 0;
     let importedScheduleRows = 0;
     if (stored.preview.detectedType === 'deliveries') importedDeliveries = await applyDeliveries(payload, mode);
     else importedScheduleRows = await applySchedule(user, payload, mode);
+    const summary = `${mode}: ${importedJobs} jobs, ${importedDeliveries} deliveries, ${importedScheduleRows} schedule rows`;
+    const historyId = await recordHistory(user, {
+      action: 'import',
+      kind: stored.preview.detectedType,
+      filename: stored.filename || stored.preview.sheetName || 'import',
+      summary,
+      snapshot,
+    });
     await writeAudit({
-      companyId: user.companyId ?? MULL_COMPANY.id,
+      companyId,
       actorId: user.id,
       actorName: user.name,
       role: user.role,
@@ -265,8 +371,91 @@ export function mountImportRoutes(app: Express, db: Database, rawDb: Database, a
       userAgent: String(req.headers['user-agent'] ?? ''),
       outcome: 'ok',
       jobNumber: '',
-      detail: `${mode}: ${importedJobs} jobs, ${importedDeliveries} deliveries, ${importedScheduleRows} schedule rows`,
+      detail: summary,
     });
-    res.json({ importedJobs, importedDeliveries, importedScheduleRows, mode });
+    res.json({ importedJobs, importedDeliveries, importedScheduleRows, mode, historyId });
+  });
+
+  app.get('/api/import/history', async (req, res) => {
+    const user = await requireAdmin(req);
+    const rows = await rawDb.query(
+      `SELECT id, actor_id, actor_name, created_at, action, kind, filename, summary, undone_at
+       FROM import_history WHERE company_id = $1 ORDER BY created_at DESC, id DESC LIMIT 20`,
+      [companyIdOf(user)],
+    );
+    res.json({
+      history: rows.map((row) => ({
+        id: String(row.id),
+        actorId: String(row.actor_id),
+        actorName: String(row.actor_name ?? ''),
+        createdAt: String(row.created_at),
+        action: String(row.action),
+        kind: String(row.kind),
+        filename: String(row.filename ?? ''),
+        summary: String(row.summary ?? ''),
+        undoneAt: row.undone_at ? String(row.undone_at) : null,
+      })),
+    });
+  });
+
+  app.post('/api/import/undo/:id', async (req, res) => {
+    const user = await requireAdmin(req);
+    const companyId = companyIdOf(user);
+    const id = String(req.params.id ?? '').trim();
+    const rows = await rawDb.query('SELECT id, snapshot_json, undone_at, summary FROM import_history WHERE id = $1 AND company_id = $2', [id, companyId]);
+    if (!rows[0]) throw new HttpError(404, 'That import history item was not found.');
+    if (rows[0].undone_at) throw new HttpError(400, 'That import was already undone.');
+    const snapshot = JSON.parse(String(rows[0].snapshot_json || '{}')) as Snapshot;
+    await restoreSnapshot(companyId, snapshot);
+    const undoneAt = new Date().toISOString();
+    await rawDb.query('UPDATE import_history SET undone_at = $1 WHERE id = $2 AND company_id = $3', [undoneAt, id, companyId]);
+    await writeAudit({
+      companyId,
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'import.undone',
+      target: id,
+      ip: clientIp(req),
+      device: deviceName(String(req.headers['user-agent'] ?? '')),
+      userAgent: String(req.headers['user-agent'] ?? ''),
+      outcome: 'ok',
+      jobNumber: '',
+      detail: String(rows[0].summary ?? ''),
+    });
+    res.json({ ok: true, id, undoneAt });
+  });
+
+  app.post('/api/import/clear', async (req, res) => {
+    const user = await requireAdmin(req);
+    const companyId = companyIdOf(user);
+    const target = readClearTarget(req.body?.target);
+    const alsoSchedule = target === 'jobs' && req.body?.alsoSchedule === true;
+    const snapshot = await captureSnapshot(companyId);
+    await clearTarget(companyId, target);
+    if (alsoSchedule) await clearTarget(companyId, 'schedule');
+    const summary = target === 'all' ? 'Cleared schedule, deliveries, and jobs' : alsoSchedule ? 'Cleared jobs and schedule' : `Cleared ${target}`;
+    const historyId = await recordHistory(user, {
+      action: 'clear',
+      kind: target,
+      filename: '',
+      summary,
+      snapshot,
+    });
+    await writeAudit({
+      companyId,
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'import.cleared',
+      target,
+      ip: clientIp(req),
+      device: deviceName(String(req.headers['user-agent'] ?? '')),
+      userAgent: String(req.headers['user-agent'] ?? ''),
+      outcome: 'ok',
+      jobNumber: '',
+      detail: summary,
+    });
+    res.json({ ok: true, target, historyId });
   });
 }

@@ -351,3 +351,151 @@ test('smart import preview and apply stay inside the company', { timeout: 90_000
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('import undo and clear restore only the caller company', { timeout: 90_000 }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'import-undo-'));
+  process.env.PGDATA = dir;
+  process.env.JWT_SECRET = 'test-secret';
+  process.env.COMPANY_ACCESS_CODE = 'test-gate';
+  process.env.NODE_ENV = 'test';
+  delete process.env.DATABASE_URL;
+
+  const { start, shutdown } = await import('../src/app');
+  let server: Server | null = null;
+  try {
+    server = await start(0);
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    const base = `http://127.0.0.1:${port}`;
+
+    async function call(pathname: string, options: { method?: string; token?: string; body?: unknown } = {}) {
+      const response = await fetch(base + pathname, {
+        method: options.method ?? 'GET',
+        headers: {
+          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+        },
+        body: options.body ? JSON.stringify(options.body) : undefined,
+      });
+      const text = await response.text();
+      const data = text ? JSON.parse(text) : {};
+      return { status: response.status, data };
+    }
+
+    async function login(email: string) {
+      const result = await call('/api/auth/login', { method: 'POST', body: { email, password: DEMO_PASSWORD } });
+      assert.equal(result.status, 200);
+      return result.data as { token: string };
+    }
+
+    const admin = await login(DEMO_LOGINS.admin.email);
+    const shop = await login(DEMO_LOGINS.shop.email);
+    const otherAdmin = await login('riley.brooks@demo-steel.example');
+
+    const beforeSchedule = await call('/api/schedule', { token: admin.token });
+    const beforeLoads = await call('/api/deliveries?includeDelivered=true', { token: admin.token });
+    const beforeSites = await call('/api/sites', { token: admin.token });
+    const beforeOtherSchedule = await call('/api/schedule', { token: otherAdmin.token });
+    const beforeOtherLoads = await call('/api/deliveries?includeDelivered=true', { token: otherAdmin.token });
+    const beforeTaskCount = beforeSchedule.data.tasks.length;
+    const beforeLoadCount = beforeLoads.data.deliveries.length;
+    const beforeSiteCount = beforeSites.data.sites.length;
+
+    const csv = [
+      'Job #,Project Name,Load,Due Date,Status,Shipper / Carrier,Notes',
+      '900901,Acme Warehouse,L-4,2026-12-24,Ready to Ship,Sample Steel,Sample load',
+    ].join('\n');
+    const preview = await call('/api/import/preview', {
+      method: 'POST',
+      token: admin.token,
+      body: { filename: 'deliveries.csv', contentBase64: toBase64(new TextEncoder().encode(csv)), kind: 'deliveries' },
+    });
+    assert.equal(preview.status, 200);
+    const applied = await call('/api/import/apply', {
+      method: 'POST',
+      token: admin.token,
+      body: { previewId: preview.data.previewId, mode: 'merge' },
+    });
+    assert.equal(applied.status, 200);
+    assert.ok(applied.data.historyId);
+
+    const afterImport = await call('/api/deliveries?includeDelivered=true', { token: admin.token });
+    assert.equal(afterImport.data.deliveries.some((row: { jobNumber: string }) => row.jobNumber === '900901'), true);
+    const history = await call('/api/import/history', { token: admin.token });
+    assert.equal(history.status, 200);
+    assert.equal(history.data.history[0]?.id, applied.data.historyId);
+    assert.equal(history.data.history[0]?.snapshot, undefined);
+    assert.equal(JSON.stringify(history.data).includes('snapshot'), false);
+
+    const deniedHistory = await call('/api/import/history', { token: shop.token });
+    assert.equal(deniedHistory.status, 403);
+    const deniedUndo = await call(`/api/import/undo/${applied.data.historyId}`, { method: 'POST', token: shop.token });
+    assert.equal(deniedUndo.status, 403);
+    const deniedClear = await call('/api/import/clear', { method: 'POST', token: shop.token, body: { target: 'deliveries' } });
+    assert.equal(deniedClear.status, 403);
+
+    const stolenUndo = await call(`/api/import/undo/${applied.data.historyId}`, { method: 'POST', token: otherAdmin.token });
+    assert.equal(stolenUndo.status, 404);
+
+    const undone = await call(`/api/import/undo/${applied.data.historyId}`, { method: 'POST', token: admin.token });
+    assert.equal(undone.status, 200);
+    const restoredLoads = await call('/api/deliveries?includeDelivered=true', { token: admin.token });
+    const restoredSites = await call('/api/sites', { token: admin.token });
+    const restoredSchedule = await call('/api/schedule', { token: admin.token });
+    assert.equal(restoredLoads.data.deliveries.length, beforeLoadCount);
+    assert.equal(restoredLoads.data.deliveries.some((row: { jobNumber: string }) => row.jobNumber === '900901'), false);
+    assert.equal(restoredSites.data.sites.length, beforeSiteCount);
+    assert.equal(restoredSites.data.sites.some((row: { jobNumber: string }) => row.jobNumber === '900901'), false);
+    assert.equal(restoredSchedule.data.tasks.length, beforeTaskCount);
+
+    const gantt = buildXlsx({
+      sheetName: 'Master Gantt',
+      rows: [
+        ['Job #', 'Job Name', 'PM', 'Phase', 'Start', 'End', 'Color'],
+        ['900902', 'Sample Yard', 'Alex Sample', 'Shop fab', '2026-12-24', '2026-12-29', 'O'],
+      ],
+    });
+    const schedulePreview = await call('/api/import/preview', {
+      method: 'POST',
+      token: admin.token,
+      body: { filename: 'schedule.xlsx', contentBase64: toBase64(gantt), kind: 'schedule' },
+    });
+    const scheduleApplied = await call('/api/import/apply', {
+      method: 'POST',
+      token: admin.token,
+      body: { previewId: schedulePreview.data.previewId, mode: 'merge' },
+    });
+    assert.equal(scheduleApplied.status, 200);
+    const importedSchedule = await call('/api/schedule', { token: admin.token });
+    assert.equal(importedSchedule.data.tasks.some((row: { jobNumber: string }) => row.jobNumber === '900902'), true);
+
+    const cleared = await call('/api/import/clear', { method: 'POST', token: admin.token, body: { target: 'schedule' } });
+    assert.equal(cleared.status, 200);
+    const clearedSchedule = await call('/api/schedule', { token: admin.token });
+    assert.equal(clearedSchedule.data.tasks.length, 0);
+    const otherAfterClear = await call('/api/schedule', { token: otherAdmin.token });
+    assert.equal(otherAfterClear.data.tasks.length, beforeOtherSchedule.data.tasks.length);
+    const otherLoadsAfterClear = await call('/api/deliveries?includeDelivered=true', { token: otherAdmin.token });
+    assert.equal(otherLoadsAfterClear.data.deliveries.length, beforeOtherLoads.data.deliveries.length);
+
+    const undoClear = await call(`/api/import/undo/${cleared.data.historyId}`, { method: 'POST', token: admin.token });
+    assert.equal(undoClear.status, 200);
+    const scheduleBack = await call('/api/schedule', { token: admin.token });
+    assert.equal(scheduleBack.data.tasks.some((row: { jobNumber: string }) => row.jobNumber === '900902'), true);
+
+    const clearDeliveries = await call('/api/import/clear', { method: 'POST', token: admin.token, body: { target: 'deliveries' } });
+    assert.equal(clearDeliveries.status, 200);
+    const emptyLoads = await call('/api/deliveries?includeDelivered=true', { token: admin.token });
+    assert.equal(emptyLoads.data.deliveries.length, 0);
+    const scheduleStillThere = await call('/api/schedule', { token: admin.token });
+    assert.equal(scheduleStillThere.data.tasks.some((row: { jobNumber: string }) => row.jobNumber === '900902'), true);
+    const undoDeliveries = await call(`/api/import/undo/${clearDeliveries.data.historyId}`, { method: 'POST', token: admin.token });
+    assert.equal(undoDeliveries.status, 200);
+    const loadsBack = await call('/api/deliveries?includeDelivered=true', { token: admin.token });
+    assert.equal(loadsBack.data.deliveries.length, beforeLoadCount);
+  } finally {
+    if (server) await new Promise<void>((resolve, reject) => server!.close((error) => (error ? reject(error) : resolve())));
+    await shutdown();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

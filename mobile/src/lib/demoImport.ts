@@ -25,7 +25,45 @@ export class DemoImportHttp extends Error {
   }
 }
 
-const PREVIEWS = new Map<string, { companyId: string; userId: string; expiresAt: number; preview: ImportPreview }>();
+const PREVIEWS = new Map<string, { companyId: string; userId: string; expiresAt: number; filename: string; preview: ImportPreview }>();
+
+type DemoSnapshot = {
+  sites: JobSite[];
+  budgets: JobBudget[];
+  shipments: Shipment[];
+  scheduleTasks: ScheduleTask[];
+};
+
+type DemoHistory = {
+  id: string;
+  companyId: string;
+  actorId: string;
+  actorName: string;
+  createdAt: string;
+  action: 'import' | 'clear';
+  kind: 'schedule' | 'deliveries' | 'jobs' | 'all';
+  filename: string;
+  summary: string;
+  snapshot: DemoSnapshot;
+  undoneAt: string | null;
+};
+
+const HISTORY = new Map<string, DemoHistory[]>();
+
+function cloneSnapshot(db: DemoDb): DemoSnapshot {
+  return {
+    sites: structuredClone(db.sites),
+    budgets: structuredClone(db.budgets ?? []),
+    shipments: structuredClone(db.shipments),
+    scheduleTasks: structuredClone(db.scheduleTasks ?? []),
+  };
+}
+
+function remember(companyId: string, row: DemoHistory) {
+  const next = [row, ...(HISTORY.get(companyId) ?? [])].slice(0, 10);
+  HISTORY.set(companyId, next);
+  return row.id;
+}
 
 export function routeDemoImport(
   db: DemoDb,
@@ -35,7 +73,8 @@ export function routeDemoImport(
   token: string | null | undefined,
   requireUser: (token: string | null | undefined) => User,
 ): Result | null {
-  if (path !== '/api/import/preview' && path !== '/api/import/apply') return null;
+  const undoMatch = path.match(/^\/api\/import\/undo\/([^/]+)$/);
+  if (path !== '/api/import/preview' && path !== '/api/import/apply' && path !== '/api/import/history' && path !== '/api/import/clear' && !undoMatch) return null;
   const user = requireUser(token);
   if (user.role !== 'admin') throw new DemoImportHttp(403, 'You do not have access to that.');
   const companyId = user.companyId ?? db.companyId ?? 'co-mull';
@@ -50,7 +89,7 @@ export function routeDemoImport(
       categories: DEFAULT_CATEGORIES,
     });
     const previewId = `imp-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    PREVIEWS.set(previewId, { companyId, userId: user.id, expiresAt: Date.now() + 15 * 60 * 1000, preview });
+    PREVIEWS.set(previewId, { companyId, userId: user.id, expiresAt: Date.now() + 15 * 60 * 1000, filename, preview });
     return { status: 200, json: { previewId, ...preview } };
   }
 
@@ -62,6 +101,7 @@ export function routeDemoImport(
     if (stored.companyId !== companyId || stored.userId !== user.id) throw new DemoImportHttp(403, 'You do not have access to that.');
     PREVIEWS.delete(previewId);
     const payload = stored.preview.parsedPayload;
+    const snapshot = cloneSnapshot(db);
     if (!db.budgets) db.budgets = [];
     let importedJobs = 0;
     for (const job of payload.jobs) {
@@ -140,7 +180,71 @@ export function routeDemoImport(
       db.scheduleTasks = mode === 'replace' ? importedReady : [...kept, ...importedReady];
       importedScheduleRows = imported.length;
     }
-    return { status: 200, json: { importedJobs, importedDeliveries, importedScheduleRows, mode } };
+    const summary = `${mode}: ${importedJobs} jobs, ${importedDeliveries} deliveries, ${importedScheduleRows} schedule rows`;
+    const historyId = remember(companyId, {
+      id: `hist-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      companyId,
+      actorId: user.id,
+      actorName: user.name,
+      createdAt: new Date().toISOString(),
+      action: 'import',
+      kind: stored.preview.detectedType,
+      filename: stored.filename,
+      summary,
+      snapshot,
+      undoneAt: null,
+    });
+    return { status: 200, json: { importedJobs, importedDeliveries, importedScheduleRows, mode, historyId } };
+  }
+
+  if (method === 'GET' && path === '/api/import/history') {
+    const history = (HISTORY.get(companyId) ?? []).map(({ snapshot: _snapshot, companyId: _companyId, ...row }) => row);
+    return { status: 200, json: { history } };
+  }
+
+  if (method === 'POST' && undoMatch) {
+    const id = decodeURIComponent(undoMatch[1] ?? '');
+    const rows = HISTORY.get(companyId) ?? [];
+    const item = rows.find((row) => row.id === id);
+    if (!item) throw new DemoImportHttp(404, 'That import history item was not found.');
+    if (item.undoneAt) throw new DemoImportHttp(400, 'That import was already undone.');
+    db.sites = structuredClone(item.snapshot.sites);
+    db.budgets = structuredClone(item.snapshot.budgets);
+    db.shipments = structuredClone(item.snapshot.shipments);
+    db.scheduleTasks = structuredClone(item.snapshot.scheduleTasks);
+    item.undoneAt = new Date().toISOString();
+    return { status: 200, json: { ok: true, id, undoneAt: item.undoneAt } };
+  }
+
+  if (method === 'POST' && path === '/api/import/clear') {
+    const target = body.target;
+    if (target !== 'schedule' && target !== 'deliveries' && target !== 'jobs' && target !== 'all') {
+      throw new DemoImportHttp(400, 'Choose schedule, deliveries, jobs, or all.');
+    }
+    const snapshot = cloneSnapshot(db);
+    if (target === 'schedule' || target === 'all') db.scheduleTasks = [];
+    if (target === 'deliveries' || target === 'all') db.shipments = [];
+    if (target === 'jobs' || target === 'all') {
+      db.sites = [];
+      db.budgets = [];
+    }
+    const alsoSchedule = target === 'jobs' && body.alsoSchedule === true;
+    if (alsoSchedule) db.scheduleTasks = [];
+    const summary = target === 'all' ? 'Cleared schedule, deliveries, and jobs' : alsoSchedule ? 'Cleared jobs and schedule' : `Cleared ${target}`;
+    const historyId = remember(companyId, {
+      id: `hist-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      companyId,
+      actorId: user.id,
+      actorName: user.name,
+      createdAt: new Date().toISOString(),
+      action: 'clear',
+      kind: target,
+      filename: '',
+      summary,
+      snapshot,
+      undoneAt: null,
+    });
+    return { status: 200, json: { ok: true, target, historyId } };
   }
 
   throw new DemoImportHttp(404, 'Not found.');

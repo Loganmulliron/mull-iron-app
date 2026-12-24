@@ -30,6 +30,18 @@ type Applied = {
   mode: Mode;
 };
 
+type HistoryItem = {
+  id: string;
+  createdAt: string;
+  action: string;
+  kind: string;
+  filename: string;
+  summary: string;
+  undoneAt: string | null;
+};
+
+type ClearTarget = 'schedule' | 'deliveries' | 'jobs' | 'all';
+
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
   const chunk = 0x8000;
@@ -53,6 +65,24 @@ export default function ImportScreen() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState(false);
+  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [undoId, setUndoId] = useState('');
+  const [clearTarget, setClearTarget] = useState<ClearTarget | ''>('');
+  const [notice, setNotice] = useState('');
+
+  async function loadHistory() {
+    if (!token) return;
+    try {
+      const data = await api<{ history: HistoryItem[] }>('/api/import/history', { token });
+      setHistory(data.history ?? []);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  useEffect(() => {
+    if (token && user?.role === 'admin' && view === 'admin') void loadHistory();
+  }, [token, user?.role, view]);
 
   async function previewBytes(name: string, bytes: Uint8Array, skipHidden = skipHiddenRows) {
     if (!token) return;
@@ -137,6 +167,45 @@ export default function ImportScreen() {
       });
       setApplied(data);
       setPreview(null);
+      setFilename('');
+      setFileBytes(null);
+      setNotice('Import saved. You can undo it from Recent imports.');
+      await loadHistory();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function undoImport(id: string) {
+    if (!token) return;
+    const item = history.find((row) => row.id === id);
+    setBusy(true);
+    setError('');
+    try {
+      await api('/api/import/undo/' + id, { method: 'POST', token });
+      setUndoId('');
+      setApplied(null);
+      setNotice(item?.action === 'clear' ? 'Clear undone. Previous schedule, jobs, and deliveries are restored.' : 'Import undone. Previous schedule, jobs, and deliveries are restored.');
+      await loadHistory();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function clearImported(target: ClearTarget) {
+    if (!token) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api('/api/import/clear', { method: 'POST', token, body: target === 'jobs' ? { target, alsoSchedule: true } : { target } });
+      setClearTarget('');
+      setApplied(null);
+      setNotice(target === 'jobs' ? 'Cleared jobs and schedule. You can undo this from Recent imports.' : `Cleared ${target}. You can undo this from Recent imports.`);
+      await loadHistory();
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -161,6 +230,7 @@ export default function ImportScreen() {
       <TopBar title="Import" subtitle="Excel or CSV" />
       <ScrollView testID="import-page" contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 40 }}>
         <ErrorText text={error} />
+        {notice ? <Text testID="import-notice" style={{ color: theme.green, fontWeight: '700' }}>{notice}</Text> : null}
         {applied ? (
           <View testID="import-success" style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 14, gap: 8 }}>
             <Text style={{ fontWeight: '800' }}>Import saved</Text>
@@ -216,6 +286,45 @@ export default function ImportScreen() {
             <Button testID="import-confirm" label={busy ? 'Importing…' : 'Confirm & Import'} onPress={() => void confirm()} disabled={busy} />
           </View>
         ) : null}
+        <View testID="import-history" style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 14, gap: 8 }}>
+          <Text style={{ fontWeight: '800' }}>Recent imports & Undo</Text>
+          {notice ? <Text testID="import-history-notice" style={{ color: theme.green, fontWeight: '700' }}>{notice}</Text> : null}
+          {history.length ? history.map((item) => (
+            <View key={item.id} style={{ borderTopWidth: 1, borderTopColor: theme.line, paddingTop: 8, gap: 6 }}>
+              <Text style={{ fontWeight: '700' }}>{item.action === 'clear' ? 'Clear' : 'Import'} · {item.filename || item.kind}</Text>
+              <Text style={{ color: theme.muted }}>{new Date(item.createdAt).toLocaleString()} · {item.summary}{item.undoneAt ? ' · Undone' : ''}</Text>
+              {item.undoneAt ? null : undoId === item.id ? (
+                <View style={{ gap: 6 }}>
+                  <Text>{item.action === 'clear' ? 'Undo this clear and restore previous data?' : 'Undo this import and restore previous data?'}</Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    <Button testID={`import-undo-confirm-${item.id}`} label="Confirm" onPress={() => void undoImport(item.id)} disabled={busy} />
+                    <Button testID={`import-undo-cancel-${item.id}`} label="Cancel" tone="outline" onPress={() => setUndoId('')} disabled={busy} />
+                  </View>
+                </View>
+              ) : (
+                <Button testID={`import-undo-${item.id}`} label="Undo" tone="outline" onPress={() => { setUndoId(item.id); setClearTarget(''); }} disabled={busy} />
+              )}
+            </View>
+          )) : <Text style={{ color: theme.muted }}>No imports or clears yet.</Text>}
+        </View>
+        <View testID="import-clear" style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 14, gap: 8 }}>
+          <Text style={{ fontWeight: '800' }}>Clear imported data</Text>
+          <Text style={{ color: theme.muted }}>Wipe a bad import for this company, then import again. Each clear can be undone.</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <Button testID="import-clear-schedule" label="Clear schedule" tone="outline" onPress={() => { setClearTarget('schedule'); setUndoId(''); }} disabled={busy} />
+            <Button testID="import-clear-deliveries" label="Clear deliveries" tone="outline" onPress={() => { setClearTarget('deliveries'); setUndoId(''); }} disabled={busy} />
+            <Button testID="import-clear-jobs" label="Clear jobs & schedule" tone="red" onPress={() => { setClearTarget('jobs'); setUndoId(''); }} disabled={busy} />
+          </View>
+          {clearTarget ? (
+            <View style={{ gap: 6 }}>
+              <Text>{clearTarget === 'jobs' ? 'Clear jobs and schedule for this company?' : `Clear ${clearTarget} for this company?`}</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                <Button testID="import-clear-confirm" label="Confirm" tone="red" onPress={() => void clearImported(clearTarget)} disabled={busy} />
+                <Button testID="import-clear-cancel" label="Cancel" tone="outline" onPress={() => setClearTarget('')} disabled={busy} />
+              </View>
+            </View>
+          ) : null}
+        </View>
       </ScrollView>
     </View>
   );
