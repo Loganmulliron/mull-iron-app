@@ -162,6 +162,152 @@ test('hidden Excel rows are skipped by default and kept when requested', () => {
   assert.equal(keptSchedule.parsedPayload.schedule.some((row) => row.task === 'Hidden fab'), true);
 });
 
+function vertexXml(value: string): string {
+  return xml(value).replace(/\n/g, '&#10;');
+}
+
+function vertexCell(ref: string, value: string, options: { numeric?: boolean; style?: number } = {}): string {
+  if (value === '') return '';
+  const style = options.style != null ? ` s="${options.style}"` : '';
+  if (options.numeric) return `<c r="${ref}"${style}><v>${value}</v></c>`;
+  return `<c r="${ref}" t="inlineStr"${style}><is><t xml:space="preserve">${vertexXml(value)}</t></is></c>`;
+}
+
+function buildVertex42Gantt(): Uint8Array {
+  const headers = [
+    'WBS\nLvl', 'WBS', 'Task', 'Tons', 'Assign\nTo', 'Predecessors', 'Lead\n / Lag', 'Start\nDate',
+    'Work\nDays', 'Cal. Days', 'End\nDate', 'Color', '%\nDone', 'Priority', 'Start', 'End',
+    'Work Days', 'Cal. Days', 'Contract Start', 'Contract End',
+  ];
+  const headerCells = headers.map((header, index) => vertexCell(`${colLetter(index)}11`, header)).join('');
+  const formulaRows = [5, 6, 7, 8].map((row) => (
+    `<row r="${row}" hidden="1">${vertexCell(`A${row}`, '1')}${vertexCell(`C${row}`, `Hidden formula ${row}`)}</row>`
+  )).join('');
+  const job = [
+    vertexCell('A12', '1'),
+    vertexCell('B12', '1'),
+    vertexCell('C12', 'Sample Warehouse / 900101'),
+    vertexCell('E12', 'Alex Sample'),
+    vertexCell('H12', '46374', { numeric: true, style: 2 }),
+    vertexCell('I12', '5', { numeric: true }),
+    vertexCell('K12', '46380', { numeric: true, style: 2 }),
+    vertexCell('L12', 'K'),
+    vertexCell('M12', '0', { numeric: true, style: 3 }),
+    vertexCell('O12', '46390', { numeric: true, style: 2 }),
+    vertexCell('P12', '46395', { numeric: true, style: 2 }),
+    vertexCell('Q12', '99', { numeric: true }),
+    vertexCell('S12', '46374', { numeric: true, style: 2 }),
+    vertexCell('T12', '46400', { numeric: true, style: 2 }),
+  ].join('');
+  const tasks = [
+    { row: 13, wbs: '1.1', task: 'Drawings', tons: '0', pm: 'Alex Sample', start: '46374', days: '4', end: '46377', color: 'G', done: '1', contractEnd: '46377' },
+    { row: 14, wbs: '1.2', task: 'Shop fab', tons: '42', pm: 'Alex Sample', start: '46378', days: '5', end: '46384', color: 'O', done: '0.75', contractEnd: '46384' },
+    { row: 15, wbs: '1.3', task: 'Sub fab rails', tons: '8', pm: 'Jordan Sample', start: '46385', days: '3', end: '46387', color: 'K', done: '0.5', contractEnd: '46387' },
+    { row: 16, wbs: '1.4', task: 'Erect steel', tons: '42', pm: 'Alex Sample', start: '46388', days: '6', end: '46394', color: 'R', done: '50', contractEnd: '46394' },
+    { row: 17, wbs: '1.5', task: 'Misc metals', tons: '6', pm: 'Alex Sample', start: '46396', days: '2', end: '46397', color: 'B', done: '0.25', contractEnd: '46397' },
+    { row: 18, wbs: '1.6', task: 'Deliver steel', tons: '42', pm: 'Alex Sample', start: '46398', days: '2', end: '46399', color: 'P', done: '0', contractEnd: '46400' },
+  ].map((item) => {
+    const cells = [
+      vertexCell(`A${item.row}`, '2'),
+      vertexCell(`B${item.row}`, item.wbs),
+      vertexCell(`C${item.row}`, item.task),
+      vertexCell(`D${item.row}`, item.tons, { numeric: true }),
+      vertexCell(`E${item.row}`, item.pm),
+      vertexCell(`H${item.row}`, item.start, { numeric: true, style: 2 }),
+      vertexCell(`I${item.row}`, item.days, { numeric: true }),
+      vertexCell(`K${item.row}`, item.end, { numeric: true, style: 2 }),
+      vertexCell(`L${item.row}`, item.color),
+      vertexCell(`M${item.row}`, item.done, { numeric: true, style: 3 }),
+      vertexCell(`N${item.row}`, 'Normal'),
+      vertexCell(`O${item.row}`, '46390', { numeric: true, style: 2 }),
+      vertexCell(`P${item.row}`, '46395', { numeric: true, style: 2 }),
+      vertexCell(`Q${item.row}`, '99', { numeric: true }),
+      vertexCell(`S${item.row}`, '46374', { numeric: true, style: 2 }),
+      vertexCell(`T${item.row}`, item.contractEnd, { numeric: true, style: 2 }),
+    ].join('');
+    return `<row r="${item.row}">${cells}</row>`;
+  }).join('');
+  const hiddenTask = `<row r="19" hidden="1">${vertexCell('A19', '2')}${vertexCell('B19', '1.7')}${vertexCell('C19', 'Hidden punch list')}${vertexCell('D19', '3', { numeric: true })}</row>`;
+  const gantt = `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+    <row r="1">${vertexCell('A1', 'Gantt Chart Template')}</row>
+    <row r="2">${vertexCell('A2', 'Project Start')} ${vertexCell('B2', '46374', { numeric: true, style: 2 })}</row>
+    ${formulaRows}
+    <row r="11">${headerCells}</row>
+    <row r="12">${job}</row>
+    ${tasks}
+    ${hiddenTask}
+  </sheetData></worksheet>`;
+  const helpRows = Array.from({ length: 40 }, (_, index) => `<row r="${index + 1}">${vertexCell(`A${index + 1}`, `Help row ${index + 1} Start Date End Date Task`)}</row>`).join('');
+  return zipSync({
+    '[Content_Types].xml': strToU8('<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet4.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'),
+    '_rels/.rels': strToU8('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'),
+    'xl/workbook.xml': strToU8('<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Help &amp; Settings" sheetId="1" r:id="rId1"/><sheet name="Holidays" sheetId="2" r:id="rId2"/><sheet name="GanttChart" sheetId="3" r:id="rId3"/><sheet name="TermsOfUse" sheetId="4" r:id="rId4"/></sheets></workbook>'),
+    'xl/_rels/workbook.xml.rels': strToU8('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/><Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet4.xml"/></Relationships>'),
+    'xl/styles.xml': strToU8('<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><cellXfs count="4"><xf numFmtId="0" fillId="0"/><xf numFmtId="0" fillId="0"/><xf numFmtId="14" fillId="0" applyNumberFormat="1"/><xf numFmtId="9" fillId="0" applyNumberFormat="1"/></cellXfs></styleSheet>'),
+    'xl/worksheets/sheet1.xml': strToU8(`<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${helpRows}</sheetData></worksheet>`),
+    'xl/worksheets/sheet2.xml': strToU8('<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Date</t></is></c><c r="B1" t="inlineStr"><is><t>Holiday</t></is></c></row><row r="2"><c r="A2" s="2"><v>46374</v></c><c r="B2" t="inlineStr"><is><t>Sample holiday</t></is></c></row></sheetData></worksheet>'),
+    'xl/worksheets/sheet3.xml': strToU8(gantt),
+    'xl/worksheets/sheet4.xml': strToU8('<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Terms of use</t></is></c></row></sheetData></worksheet>'),
+  });
+}
+
+test('Vertex42 Gantt Pro workbook maps columns, dates, tons, PMs, colors, and WBS with zero shift', () => {
+  const preview = previewSpreadsheet(buildVertex42Gantt(), 'vertex42-gantt.xlsx', { kind: 'auto' });
+  assert.equal(preview.sheetName, 'GanttChart');
+  assert.equal(preview.detectedType, 'schedule');
+  assert.equal(preview.skippedHiddenRows, 5);
+  assert.equal(preview.parsedPayload.schedule.some((row) => row.task === 'Hidden punch list' || row.task.startsWith('Hidden formula')), false);
+  assert.match(String(preview.detectedColumns.wbs ?? ''), /wbs/i);
+  assert.equal(preview.detectedColumns.level?.replace(/\s+/g, ' ').toLowerCase().includes('wbs'), true);
+  assert.equal(preview.detectedColumns.tons, 'Tons');
+  assert.match(String(preview.detectedColumns.assignedTo ?? ''), /assign/i);
+  assert.match(String(preview.detectedColumns.startDate ?? '').replace(/\s+/g, ' ').toLowerCase(), /start date/);
+  assert.match(String(preview.detectedColumns.endDate ?? '').replace(/\s+/g, ' ').toLowerCase(), /end date/);
+  assert.match(String(preview.detectedColumns.contractStart ?? '').toLowerCase(), /contract start/);
+  assert.match(String(preview.detectedColumns.contractEnd ?? '').toLowerCase(), /contract end/);
+
+  const job = preview.parsedPayload.schedule.find((row) => row.level === 1);
+  assert.equal(job?.wbs, '1');
+  assert.equal(job?.jobNumber, '900101');
+  assert.equal(job?.task, 'Sample Warehouse / 900101');
+  assert.equal(job?.assignedTo, 'Alex Sample');
+  assert.equal(job?.startDate, '2026-12-18');
+  assert.equal(job?.endDate, '2026-12-24');
+  assert.equal(job?.workDays, 5);
+  assert.equal(job?.category, 'Sub Fab');
+  assert.equal(job?.contractStart, '2026-12-18');
+  assert.equal(job?.contractEnd, '2027-01-13');
+
+  const expected = [
+    { wbs: '1.1', task: 'Drawings', tons: 0, assignedTo: 'Alex Sample', startDate: '2026-12-18', workDays: 4, endDate: '2026-12-21', category: 'Drawings', percentDone: 100, contractEnd: '2026-12-21' },
+    { wbs: '1.2', task: 'Shop fab', tons: 42, assignedTo: 'Alex Sample', startDate: '2026-12-22', workDays: 5, endDate: '2026-12-28', category: 'Shop', percentDone: 75, contractEnd: '2026-12-28' },
+    { wbs: '1.3', task: 'Sub fab rails', tons: 8, assignedTo: 'Jordan Sample', startDate: '2026-12-29', workDays: 3, endDate: '2026-12-31', category: 'Sub Fab', percentDone: 50, contractEnd: '2026-12-31' },
+    { wbs: '1.4', task: 'Erect steel', tons: 42, assignedTo: 'Alex Sample', startDate: '2027-01-01', workDays: 6, endDate: '2027-01-07', category: 'Field - Structural', percentDone: 50, contractEnd: '2027-01-07' },
+    { wbs: '1.5', task: 'Misc metals', tons: 6, assignedTo: 'Alex Sample', startDate: '2027-01-09', workDays: 2, endDate: '2027-01-10', category: 'Field - Misc. Metal', percentDone: 25, contractEnd: '2027-01-10' },
+    { wbs: '1.6', task: 'Deliver steel', tons: 42, assignedTo: 'Alex Sample', startDate: '2027-01-11', workDays: 2, endDate: '2027-01-12', category: 'Delivery', percentDone: 0, contractEnd: '2027-01-13' },
+  ];
+  for (const item of expected) {
+    const row = preview.parsedPayload.schedule.find((task) => task.wbs === item.wbs);
+    assert.equal(row?.level, 2);
+    assert.equal(row?.jobNumber, '900101');
+    assert.equal(row?.task, item.task);
+    assert.equal(row?.tons, item.tons);
+    assert.equal(row?.assignedTo, item.assignedTo);
+    assert.equal(row?.startDate, item.startDate);
+    assert.equal(row?.workDays, item.workDays);
+    assert.equal(row?.endDate, item.endDate);
+    assert.equal(row?.category, item.category);
+    assert.equal(row?.percentDone, item.percentDone);
+    assert.equal(row?.contractStart, '2026-12-18');
+    assert.equal(row?.contractEnd, item.contractEnd);
+    assert.notEqual(row?.startDate, '2027-01-03');
+    assert.notEqual(row?.endDate, '2027-01-08');
+    assert.notEqual(row?.workDays, 99);
+    assert.equal(typeof row?.tons, 'number');
+    assert.equal(String(row?.assignedTo).includes('-'), false);
+  }
+});
+
 test('sparse Gantt rows with omitted cells preview without throwing', () => {
   const preview = previewSpreadsheet(buildSparseGantt(), 'sparse-gantt.xlsx', { kind: 'schedule' });
   assert.equal(preview.detectedType, 'schedule');

@@ -5,6 +5,7 @@ import {
   DEFAULT_CATEGORIES,
   excelSerialToIso,
   type ScheduleCategory,
+  type SchedulePriority,
   type ScheduleTask,
 } from './schedule';
 
@@ -101,7 +102,7 @@ function xmlText(value: string): string {
 }
 
 function colIndex(ref: string): number {
-  const letters = ref.replace(/\d+/g, '');
+  const letters = ref.replace(/\d+/g, '').toUpperCase();
   let index = 0;
   for (const char of letters) index = index * 26 + (char.charCodeAt(0) - 64);
   return index - 1;
@@ -374,8 +375,22 @@ function cellFill(row: SpreadsheetCell[] | undefined, index: number): string {
   return String(row?.[index]?.fill ?? '');
 }
 
+function normalizeHeader(value: string): string {
+  return String(value ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
 function headerKey(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return normalizeHeader(value).replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function headerEquals(header: string, alias: string): boolean {
+  const left = normalizeHeader(header);
+  const right = normalizeHeader(alias);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const leftKey = headerKey(header);
+  const rightKey = headerKey(alias);
+  return Boolean(leftKey) && leftKey === rightKey;
 }
 
 function fuzzyScore(header: string, aliases: string[]): number {
@@ -383,10 +398,12 @@ function fuzzyScore(header: string, aliases: string[]): number {
   if (!key) return 0;
   let best = 0;
   for (const alias of aliases) {
-    if (key === alias) best = Math.max(best, 100);
-    else if (key.includes(alias) || alias.includes(key)) best = Math.max(best, 70);
+    const aliasKey = headerKey(alias);
+    if (!aliasKey) continue;
+    if (key === aliasKey) best = Math.max(best, 100);
+    else if (key.includes(aliasKey) || (key.length >= 4 && aliasKey.includes(key))) best = Math.max(best, 70);
     else {
-      const words = alias.split(' ');
+      const words = aliasKey.split(' ');
       if (words.every((word) => key.includes(word))) best = Math.max(best, 60);
     }
   }
@@ -412,20 +429,32 @@ const DELIVERY_ALIASES: Record<string, string[]> = {
   pmName: ['pm', 'project manager'],
 };
 
-const SCHEDULE_ALIASES: Record<string, string[]> = {
-  jobNumber: ['job number', 'job no', 'job #', 'job id', 'job'],
-  jobName: ['job name', 'project name', 'project', 'task name', 'task'],
-  pmName: ['pm', 'project manager', 'assign to', 'assigned to'],
-  foreman: ['foreman', 'superintendent'],
-  phase: ['phase', 'activity', 'task', 'work'],
-  startDate: ['start date', 'start', 'begin'],
-  endDate: ['end date', 'end', 'finish', 'finish date'],
-  color: ['color', 'colour', 'category', 'code'],
-  tons: ['tons', 'ton'],
-  notes: ['notes', 'note'],
-  wbs: ['wbs', 'wbs lvl', 'id'],
-  percentDone: ['percent done', 'done', '% done', 'complete'],
-};
+const SCHEDULE_FIELD_ALIASES: [string, string[]][] = [
+  ['level', ['wbs lvl', 'wbs level']],
+  ['wbs', ['wbs']],
+  ['jobNumber', ['job number', 'job no', 'job #', 'job id']],
+  ['task', ['task', 'task name']],
+  ['jobName', ['job name', 'project name', 'project']],
+  ['phase', ['phase', 'activity']],
+  ['tons', ['tons', 'tonnage', 'weight', 'ton']],
+  ['assignedTo', ['assign to', 'assigned to', 'pm', 'project manager', 'owner']],
+  ['foreman', ['foreman', 'superintendent']],
+  ['predecessors', ['predecessors', 'predecessor']],
+  ['leadLag', ['lead / lag', 'lead/lag', 'lead lag']],
+  ['startDate', ['start date']],
+  ['workDays', ['work days', 'workdays']],
+  ['calendarDays', ['cal. days', 'cal days', 'calendar days']],
+  ['endDate', ['end date', 'finish date']],
+  ['color', ['color', 'colour', 'category']],
+  ['percentDone', ['% done', 'percent done', '% complete']],
+  ['priority', ['priority']],
+  ['contractStart', ['contract start']],
+  ['contractEnd', ['contract end']],
+  ['notes', ['notes', 'note']],
+  ['startDate', ['start', 'begin']],
+  ['endDate', ['end', 'finish']],
+  ['jobNumber', ['job']],
+];
 
 function mapColumns(headers: string[], aliases: Record<string, string[]>): Record<string, number> {
   const used = new Set<number>();
@@ -439,6 +468,41 @@ function mapColumns(headers: string[], aliases: Record<string, string[]>): Recor
     used.add(item.index);
   }
   return mapped;
+}
+
+function findHeaderIndex(headers: string[], aliases: string[], used: Set<number>): number | undefined {
+  for (const alias of aliases) {
+    for (let index = 0; index < headers.length; index += 1) {
+      if (used.has(index)) continue;
+      if (headerEquals(String(headers[index] ?? ''), alias)) return index;
+    }
+  }
+  return undefined;
+}
+
+function mapScheduleColumns(headers: string[]): Record<string, number> {
+  const used = new Set<number>();
+  const mapped: Record<string, number> = {};
+  for (const [field, aliases] of SCHEDULE_FIELD_ALIASES) {
+    if (mapped[field] != null) continue;
+    const index = findHeaderIndex(headers, aliases, used);
+    if (index == null) continue;
+    mapped[field] = index;
+    used.add(index);
+  }
+  const startFallback = findHeaderIndex(headers, ['start', 'begin'], used);
+  if (mapped.startDate != null && startFallback != null) mapped.startDateFallback = startFallback;
+  const endFallback = findHeaderIndex(headers, ['end', 'finish'], used);
+  if (mapped.endDate != null && endFallback != null) mapped.endDateFallback = endFallback;
+  const workFallback = findHeaderIndex(headers, ['work days', 'workdays'], used);
+  if (mapped.workDays != null && workFallback != null) mapped.workDaysFallback = workFallback;
+  const calendarFallback = findHeaderIndex(headers, ['cal. days', 'cal days', 'calendar days'], used);
+  if (mapped.calendarDays != null && calendarFallback != null) mapped.calendarDaysFallback = calendarFallback;
+  return mapped;
+}
+
+function isWbsSchedule(mapped: Record<string, number>): boolean {
+  return mapped.wbs != null && (mapped.task != null || mapped.jobName != null || mapped.phase != null);
 }
 
 export function parseFlexibleDate(value: string): string {
@@ -466,13 +530,15 @@ function looksLikeDate(value: string): boolean {
 function headerRowIndex(rows: SpreadsheetCell[][]): number {
   let best = 0;
   let bestScore = -1;
-  const limit = Math.min(rows.length, 15);
+  const limit = Math.min(rows.length, 20);
   for (let index = 0; index < limit; index += 1) {
     const headers = headerValues(rows[index]);
     const delivery = Object.keys(mapColumns(headers, DELIVERY_ALIASES)).length;
-    const schedule = Object.keys(mapColumns(headers, SCHEDULE_ALIASES)).length;
+    const scheduleMapped = mapScheduleColumns(headers);
+    const schedule = Object.keys(scheduleMapped).filter((field) => !field.endsWith('Fallback')).length;
     const dates = headers.filter((header) => looksLikeDate(header)).length;
-    const score = delivery * 3 + schedule * 3 + dates;
+    const vertex = isWbsSchedule(scheduleMapped) && scheduleMapped.startDate != null ? 12 : 0;
+    const score = delivery * 3 + schedule * 3 + dates + vertex;
     if (score > bestScore) {
       best = index;
       bestScore = score;
@@ -529,19 +595,28 @@ function categoryFromCode(value: string, categories: ScheduleCategory[]): string
   return canonicalCategory(raw, categories);
 }
 
+function helperSheetName(name: string): boolean {
+  return /holiday|help|setting|terms/.test(name);
+}
+
 function pickSheet(sheets: SpreadsheetSheet[], kind: ImportKind): SpreadsheetSheet {
   if (sheets.length === 1) return sheets[0];
+  const gantt = sheets.find((sheet) => sheet.name.trim().toLowerCase() === 'ganttchart');
+  if (gantt && kind !== 'deliveries') return gantt;
   const scored = sheets.map((sheet) => {
     const headers = headerValues(sheet.rows[headerRowIndex(sheet.rows)]);
     const name = sheet.name.toLowerCase();
+    const scheduleMapped = mapScheduleColumns(headers);
     let score = sheet.rows.length;
-    if (/gantt|schedule/.test(name)) score += 40;
+    if (helperSheetName(name)) score -= 1000;
+    if (/gantt|schedule/.test(name)) score += 80;
     if (/deliver|ship|load/.test(name)) score += 40;
     score += dateColumns(headers).length * 4;
     score += Object.keys(mapColumns(headers, DELIVERY_ALIASES)).length * 3;
-    score += Object.keys(mapColumns(headers, SCHEDULE_ALIASES)).length * 3;
+    score += Object.keys(scheduleMapped).filter((field) => !field.endsWith('Fallback')).length * 3;
     if (kind === 'deliveries' && /deliver|ship/.test(name)) score += 20;
     if (kind === 'schedule' && /gantt|schedule/.test(name)) score += 20;
+    if (isWbsSchedule(scheduleMapped)) score += 30;
     return { sheet, score };
   });
   return scored.sort((a, b) => b.score - a.score)[0]?.sheet ?? sheets[0];
@@ -552,7 +627,7 @@ function detectType(sheet: SpreadsheetSheet, kind: ImportKind): DetectedType {
   const headerIndex = headerRowIndex(sheet.rows);
   const headers = headerValues(sheet.rows[headerIndex]);
   const deliveryCols = mapColumns(headers, DELIVERY_ALIASES);
-  const scheduleCols = mapColumns(headers, SCHEDULE_ALIASES);
+  const scheduleCols = mapScheduleColumns(headers);
   const dates = dateColumns(headers);
   const name = sheet.name.toLowerCase();
   let delivery = 0;
@@ -564,13 +639,56 @@ function detectType(sheet: SpreadsheetSheet, kind: ImportKind): DetectedType {
   if (deliveryCols.shipper != null) delivery += 1;
   if (/deliver|ship|load/.test(name)) delivery += 4;
   if (scheduleCols.startDate != null && scheduleCols.endDate != null) schedule += 4;
-  if (scheduleCols.jobNumber != null && (scheduleCols.phase != null || scheduleCols.jobName != null)) schedule += 3;
+  if (scheduleCols.jobNumber != null && (scheduleCols.phase != null || scheduleCols.jobName != null || scheduleCols.task != null)) schedule += 3;
+  if (scheduleCols.task != null && (scheduleCols.startDate != null || scheduleCols.wbs != null)) schedule += 3;
   if (dates.length >= 3) schedule += 6;
   if (scheduleCols.wbs != null) schedule += 3;
   if (/gantt|schedule/.test(name)) schedule += 4;
   const fills = sheet.rows.slice(headerIndex + 1).some((row) => denseRow(row).some((cell) => cell.fill && !isBlankFill(cell.fill)));
   if (fills && dates.length) schedule += 3;
   return schedule > delivery ? 'schedule' : 'deliveries';
+}
+
+function parseTons(value: string): number | undefined {
+  const raw = value.replace(/,/g, '').trim();
+  if (!raw || /[a-z]/i.test(raw) || /^\d{4}-\d{2}-\d{2}$/.test(raw)) return undefined;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : undefined;
+}
+
+function parseAssignedTo(value: string): string {
+  const raw = value.trim();
+  if (!raw || looksLikeDate(raw)) return '';
+  return raw;
+}
+
+function parsePercentDone(value: string): number {
+  const raw = value.trim().replace('%', '');
+  if (!raw) return 0;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return 0;
+  const scaled = num > 0 && num <= 1 ? num * 100 : num;
+  return Math.max(0, Math.min(100, Math.round(scaled)));
+}
+
+function parsePriority(value: string): SchedulePriority {
+  const raw = value.trim();
+  return raw === 'Low' || raw === 'High' || raw === 'Critical' ? raw : 'Normal';
+}
+
+function parseWorkDays(value: string, start: string, end: string): number {
+  const num = Number(String(value).replace(/,/g, '').trim());
+  if (Number.isFinite(num) && num > 0) return Math.round(num);
+  return workDaysBetween(start, end);
+}
+
+function mappedDate(row: SpreadsheetCell[], mapped: Record<string, number>, field: string, fallbackField: string): string {
+  return parseFlexibleDate(cellValue(row, mapped[field] ?? -1))
+    || parseFlexibleDate(cellValue(row, mapped[fallbackField] ?? -1));
+}
+
+function mappedNumberText(row: SpreadsheetCell[], mapped: Record<string, number>, field: string, fallbackField: string): string {
+  return cellValue(row, mapped[field] ?? -1) || cellValue(row, mapped[fallbackField] ?? -1);
 }
 
 function namedColumns(headers: string[], mapped: Record<string, number>): Record<string, string> {
@@ -650,13 +768,99 @@ function barSpan(row: SpreadsheetCell[], dates: { index: number; date: string }[
   };
 }
 
+function scheduleDetectedColumns(headers: string[], mapped: Record<string, number>, dates: { index: number; date: string }[]): Record<string, string> {
+  const visible = Object.fromEntries(Object.entries(mapped).filter(([field]) => !field.endsWith('Fallback')));
+  return {
+    ...namedColumns(headers, visible),
+    ...(dates.length ? { dateColumns: `${dates[0].date} … ${dates[dates.length - 1].date}` } : {}),
+  };
+}
+
+function parseWbsSchedule(sheet: SpreadsheetSheet, categories: ScheduleCategory[], headerIndex: number, headers: string[], mapped: Record<string, number>): { jobs: ImportedJob[]; schedule: ScheduleTask[]; warnings: string[]; detectedColumns: Record<string, string>; totalRows: number } {
+  const warnings: string[] = [];
+  const dates = dateColumns(headers);
+  const jobs = new Map<string, ImportedJob>();
+  const schedule: ScheduleTask[] = [];
+  let currentJob = '';
+  let currentJobName = '';
+  const data = sheet.rows.slice(headerIndex + 1);
+  data.forEach((raw, rowIndex) => {
+    const row = denseRow(raw);
+    const title = cellValue(row, mapped.task ?? mapped.jobName ?? mapped.phase ?? -1);
+    if (!title) return;
+    const wbs = cellValue(row, mapped.wbs ?? -1);
+    const levelRaw = Number(cellValue(row, mapped.level ?? -1) || (wbs.includes('.') ? 2 : 1));
+    const level: 1 | 2 = levelRaw === 1 ? 1 : 2;
+    const explicitJob = cellValue(row, mapped.jobNumber ?? -1) || jobNumberFrom(title);
+    if (level === 1) {
+      currentJob = explicitJob || currentJob;
+      currentJobName = title;
+    }
+    const jobNumber = explicitJob || currentJob;
+    if (!jobNumber) return;
+    currentJob = jobNumber;
+    const span = barSpan(row, dates, categories);
+    const startDate = mappedDate(row, mapped, 'startDate', 'startDateFallback') || span.start;
+    const endDate = mappedDate(row, mapped, 'endDate', 'endDateFallback') || span.end || startDate;
+    if (!startDate) warnings.push(`Row ${headerIndex + rowIndex + 2}: no start date was found.`);
+    const colorText = cellValue(row, mapped.color ?? -1);
+    const fillCategory = denseRow(row).find((cell) => cell.fill && nearestScheduleColor(cell.fill, categories))?.fill ?? '';
+    const category = categoryFromCode(colorText, categories)
+      || span.category
+      || nearestScheduleColor(fillCategory, categories)?.label
+      || (level === 1 ? 'Sub Fab' : 'Shop');
+    const assignedTo = parseAssignedTo(cellValue(row, mapped.assignedTo ?? -1)) || parseAssignedTo(cellValue(row, mapped.foreman ?? -1));
+    const tons = parseTons(cellValue(row, mapped.tons ?? -1));
+    const workDays = parseWorkDays(mappedNumberText(row, mapped, 'workDays', 'workDaysFallback'), startDate, endDate);
+    const calendarRaw = Number(mappedNumberText(row, mapped, 'calendarDays', 'calendarDaysFallback'));
+    if (!jobs.has(jobNumber)) {
+      jobs.set(jobNumber, {
+        jobNumber,
+        jobName: currentJobName || title,
+        pmName: assignedTo,
+        foreman: parseAssignedTo(cellValue(row, mapped.foreman ?? -1)),
+      });
+    }
+    schedule.push({
+      id: `imp-${schedule.length + 1}`,
+      wbs: wbs || (level === 1 ? String(jobs.size) : `${jobs.size}.${schedule.filter((task) => task.jobNumber === jobNumber && task.level === 2).length + 1}`),
+      level,
+      jobNumber,
+      task: title,
+      tons,
+      assignedTo,
+      predecessors: cellValue(row, mapped.predecessors ?? -1),
+      leadLagDays: Number(cellValue(row, mapped.leadLag ?? -1) || 0) || 0,
+      startDate: startDate || new Date().toISOString().slice(0, 10),
+      workDays,
+      calendarDays: Number.isFinite(calendarRaw) ? calendarRaw : 0,
+      endDate: endDate || startDate,
+      contractStart: parseFlexibleDate(cellValue(row, mapped.contractStart ?? -1)),
+      contractEnd: parseFlexibleDate(cellValue(row, mapped.contractEnd ?? -1)),
+      category,
+      percentDone: parsePercentDone(cellValue(row, mapped.percentDone ?? -1)),
+      priority: parsePriority(cellValue(row, mapped.priority ?? -1)),
+      notes: [cellValue(row, mapped.notes ?? -1), span.color ? `Fill ${span.color}` : ''].filter(Boolean).join(' · ').slice(0, 240),
+    });
+  });
+  if (!schedule.length) warnings.push('No schedule rows were found.');
+  return {
+    jobs: [...jobs.values()],
+    schedule,
+    warnings,
+    detectedColumns: scheduleDetectedColumns(headers, mapped, dates),
+    totalRows: data.filter((row) => denseRow(row).some((cell) => cell.value.trim() || cell.fill)).length,
+  };
+}
+
 function parseSchedule(sheet: SpreadsheetSheet, categories: ScheduleCategory[]): { jobs: ImportedJob[]; schedule: ScheduleTask[]; warnings: string[]; detectedColumns: Record<string, string>; totalRows: number } {
   const warnings: string[] = [];
   const headerIndex = headerRowIndex(sheet.rows);
   const headers = headerValues(sheet.rows[headerIndex]);
-  const mapped = mapColumns(headers, SCHEDULE_ALIASES);
+  const mapped = mapScheduleColumns(headers);
+  if (isWbsSchedule(mapped)) return parseWbsSchedule(sheet, categories, headerIndex, headers, mapped);
   const dates = dateColumns(headers);
-  if (mapped.jobNumber == null && mapped.jobName == null && mapped.phase == null) {
+  if (mapped.jobNumber == null && mapped.jobName == null && mapped.phase == null && mapped.task == null) {
     warnings.push('No job or task column was found.');
   }
   const jobs = new Map<string, ImportedJob>();
@@ -666,15 +870,15 @@ function parseSchedule(sheet: SpreadsheetSheet, categories: ScheduleCategory[]):
   data.forEach((raw, rowIndex) => {
     const row = denseRow(raw);
     const jobName = cellValue(row, mapped.jobName ?? -1);
-    const phase = cellValue(row, mapped.phase ?? -1);
+    const phase = cellValue(row, mapped.phase ?? mapped.task ?? -1);
     const explicitJob = cellValue(row, mapped.jobNumber ?? -1) || jobNumberFrom(`${jobName} ${phase}`);
     const jobNumber = explicitJob || currentJob;
     const title = phase || jobName;
     if (!jobNumber || !title) return;
     currentJob = jobNumber;
     const span = barSpan(row, dates, categories);
-    const startDate = parseFlexibleDate(cellValue(row, mapped.startDate ?? -1)) || span.start;
-    const endDate = parseFlexibleDate(cellValue(row, mapped.endDate ?? -1)) || span.end || startDate;
+    const startDate = mappedDate(row, mapped, 'startDate', 'startDateFallback') || span.start;
+    const endDate = mappedDate(row, mapped, 'endDate', 'endDateFallback') || span.end || startDate;
     if (!startDate) warnings.push(`Row ${headerIndex + rowIndex + 2}: no start date was found.`);
     const colorText = cellValue(row, mapped.color ?? -1);
     const fillCategory = denseRow(row).find((cell) => cell.fill && nearestScheduleColor(cell.fill, categories))?.fill ?? '';
@@ -682,9 +886,9 @@ function parseSchedule(sheet: SpreadsheetSheet, categories: ScheduleCategory[]):
       || span.category
       || nearestScheduleColor(fillCategory, categories)?.label
       || 'Shop';
-    const pmName = cellValue(row, mapped.pmName ?? -1);
-    const foreman = cellValue(row, mapped.foreman ?? -1);
-    const tonsRaw = cellValue(row, mapped.tons ?? -1);
+    const pmName = parseAssignedTo(cellValue(row, mapped.assignedTo ?? -1));
+    const foreman = parseAssignedTo(cellValue(row, mapped.foreman ?? -1));
+    const tons = parseTons(cellValue(row, mapped.tons ?? -1));
     if (!jobs.has(jobNumber)) {
       jobs.set(jobNumber, { jobNumber, jobName: jobName || `Job ${jobNumber}`, pmName, foreman });
       schedule.push({
@@ -697,11 +901,11 @@ function parseSchedule(sheet: SpreadsheetSheet, categories: ScheduleCategory[]):
         predecessors: '',
         leadLagDays: 0,
         startDate: startDate || new Date().toISOString().slice(0, 10),
-        workDays: workDaysBetween(startDate, endDate),
+        workDays: parseWorkDays(mappedNumberText(row, mapped, 'workDays', 'workDaysFallback'), startDate, endDate),
         calendarDays: 0,
         endDate: endDate || startDate,
-        contractStart: '',
-        contractEnd: '',
+        contractStart: parseFlexibleDate(cellValue(row, mapped.contractStart ?? -1)),
+        contractEnd: parseFlexibleDate(cellValue(row, mapped.contractEnd ?? -1)),
         category: 'Sub Fab',
         percentDone: 0,
         priority: 'Normal',
@@ -723,28 +927,24 @@ function parseSchedule(sheet: SpreadsheetSheet, categories: ScheduleCategory[]):
       level: 2,
       jobNumber,
       task: title,
-      tons: tonsRaw ? Number(tonsRaw) : undefined,
+      tons,
       assignedTo: pmName || foreman,
-      predecessors: '',
-      leadLagDays: 0,
+      predecessors: cellValue(row, mapped.predecessors ?? -1),
+      leadLagDays: Number(cellValue(row, mapped.leadLag ?? -1) || 0) || 0,
       startDate: startDate || new Date().toISOString().slice(0, 10),
-      workDays: workDaysBetween(startDate, endDate),
+      workDays: parseWorkDays(mappedNumberText(row, mapped, 'workDays', 'workDaysFallback'), startDate, endDate),
       calendarDays: 0,
       endDate: endDate || startDate,
-      contractStart: '',
-      contractEnd: '',
+      contractStart: parseFlexibleDate(cellValue(row, mapped.contractStart ?? -1)),
+      contractEnd: parseFlexibleDate(cellValue(row, mapped.contractEnd ?? -1)),
       category,
-      percentDone: Number(String(cellValue(row, mapped.percentDone ?? -1)).replace('%', '') || 0) || 0,
-      priority: 'Normal',
+      percentDone: parsePercentDone(cellValue(row, mapped.percentDone ?? -1)),
+      priority: parsePriority(cellValue(row, mapped.priority ?? -1)),
       notes: [cellValue(row, mapped.notes ?? -1), span.color ? `Fill ${span.color}` : ''].filter(Boolean).join(' · ').slice(0, 240),
     });
   });
   if (!schedule.length) warnings.push('No schedule rows were found.');
-  const detectedColumns = {
-    ...namedColumns(headers, mapped),
-    ...(dates.length ? { dateColumns: `${dates[0].date} … ${dates[dates.length - 1].date}` } : {}),
-  };
-  return { jobs: [...jobs.values()], schedule, warnings, detectedColumns, totalRows: data.filter((row) => denseRow(row).some((cell) => cell.value.trim() || cell.fill)).length };
+  return { jobs: [...jobs.values()], schedule, warnings, detectedColumns: scheduleDetectedColumns(headers, mapped, dates), totalRows: data.filter((row) => denseRow(row).some((cell) => cell.value.trim() || cell.fill)).length };
 }
 
 function sampleFromDeliveries(rows: ImportedDelivery[]): Record<string, string>[] {
