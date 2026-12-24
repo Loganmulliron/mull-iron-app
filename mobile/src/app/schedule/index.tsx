@@ -625,6 +625,7 @@ const GanttBoard = memo(function GanttBoard({
                   contract={contract}
                   dayOffset={dayOffset}
                   onHover={setHover}
+                  onHoverOut={(id) => setHover((current) => (current?.id === id ? null : current))}
                   onSelect={onSelect}
                 />
               ))}
@@ -633,7 +634,7 @@ const GanttBoard = memo(function GanttBoard({
         </View>
       </ScrollView>
       {hover ? (
-        <View testID="schedule-tooltip" style={{ position: 'absolute', right: 12, top: headerHeight + 8, width: 260, backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 8, padding: 8, gap: 2 }}>
+        <View testID="schedule-tooltip" pointerEvents="none" style={{ position: 'absolute', right: 12, top: headerHeight + 8, width: 260, backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 8, padding: 8, gap: 2 }}>
           <Text style={{ fontWeight: '800' }}>{hover.task}</Text>
           <Text style={{ fontSize: 12 }}>Job # {hover.jobNumber}</Text>
           <Text style={{ fontSize: 12 }}>{formatMonthDay(hover.startDate)} → {formatMonthDay(hover.endDate)}</Text>
@@ -747,6 +748,7 @@ const ScheduleBarRow = memo(function ScheduleBarRow({
   contract,
   dayOffset,
   onHover,
+  onHoverOut,
   onSelect,
 }: {
   task: ScheduleTask;
@@ -757,7 +759,8 @@ const ScheduleBarRow = memo(function ScheduleBarRow({
   holidaySet: Set<string>;
   contract: boolean;
   dayOffset: (iso: string) => number;
-  onHover: (task: ScheduleTask | null) => void;
+  onHover: (task: ScheduleTask) => void;
+  onHoverOut: (id: string) => void;
   onSelect: (task: ScheduleTask) => void;
 }) {
   const left = Math.max(0, dayOffset(task.startDate)) * dayWidth;
@@ -768,7 +771,7 @@ const ScheduleBarRow = memo(function ScheduleBarRow({
   return (
     <Pressable
       onHoverIn={() => onHover(task)}
-      onHoverOut={() => onHover(null)}
+      onHoverOut={() => onHoverOut(task.id)}
       onPress={() => task.level === 2 && onSelect(task)}
       style={{ height: ROW, borderBottomWidth: 1, borderColor: theme.line }}
     >
