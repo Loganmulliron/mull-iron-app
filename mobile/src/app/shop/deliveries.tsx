@@ -40,7 +40,7 @@ type Options = {
 };
 
 const COLS: { key: string; label: string; width: number; filter?: DeliveryFilterColumn }[] = [
-  { key: 'done', label: 'Done', width: 64, filter: 'done' },
+  { key: 'done', label: 'Done', width: 86, filter: 'done' },
   { key: 'job', label: 'Job #', width: 96, filter: 'job' },
   { key: 'project', label: 'Project Name', width: 168, filter: 'project' },
   { key: 'load', label: 'Load', width: 104, filter: 'load' },
@@ -52,7 +52,7 @@ const COLS: { key: string; label: string; width: number; filter?: DeliveryFilter
   { key: 'time', label: 'Delivery Time', width: 124, filter: 'time' },
   { key: 'address', label: 'Delivery Address', width: 212, filter: 'address' },
   { key: 'contact', label: 'Site Contact(s)', width: 148, filter: 'contact' },
-  { key: 'phone', label: 'Site Contact Number(s)', width: 168, filter: 'phone' },
+  { key: 'phone', label: 'Site Contact Number(s)', width: 196, filter: 'phone' },
   { key: 'pm', label: 'PM', width: 140, filter: 'pm' },
   { key: 'edit', label: '', width: 36 },
 ];
@@ -312,7 +312,7 @@ export default function DeliveriesScreen() {
                 {COLS.map((col) => {
                   const active = Boolean(col.filter && (columnFilters[col.filter] || columnSort?.column === col.filter));
                   return (
-                    <View key={col.key} style={{ width: col.width, paddingHorizontal: 6, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                    <View key={col.key} style={{ width: col.width, paddingHorizontal: 4, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                       <Text numberOfLines={1} style={{ flex: 1, fontWeight: '800', fontSize: 12, color: theme.white }}>{col.key === 'pm' ? pmLabel : col.label}</Text>
                       {col.filter ? (
                         <Pressable
