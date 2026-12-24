@@ -40,6 +40,7 @@ export default function ScheduleScreen() {
   const [holidays, setHolidays] = useState<ScheduleHoliday[]>([]);
   const [categories, setCategories] = useState<ScheduleCategory[]>([]);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const collapseTouched = useRef(false);
   const [zoom, setZoom] = useState<ScheduleZoom>('week');
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [contract, setContract] = useState(false);
@@ -70,6 +71,31 @@ export default function ScheduleScreen() {
     setTasks(data.tasks);
     setHolidays(data.holidays);
     setCategories(data.categories);
+    collapseIfHuge(data.tasks);
+  }
+
+  function collapseIfHuge(nextTasks: ScheduleTask[]) {
+    if (collapseTouched.current) return;
+    const rows = activeScheduleRows(nextTasks);
+    if (rows.length <= 150) return;
+    const next: Record<string, boolean> = {};
+    for (const task of rows) {
+      if (task.level === 1) next[task.jobNumber] = true;
+    }
+    setCollapsed(next);
+  }
+
+  function setAllCollapsed(value: boolean) {
+    collapseTouched.current = true;
+    if (!value) {
+      setCollapsed({});
+      return;
+    }
+    const next: Record<string, boolean> = {};
+    for (const task of tasks) {
+      if (task.level === 1) next[task.jobNumber] = true;
+    }
+    setCollapsed(next);
   }
 
   useEffect(() => {
@@ -147,7 +173,7 @@ export default function ScheduleScreen() {
       if (category && canonicalCategory(task.category, categories) !== category) return false;
       if (query && !`${task.task} ${task.jobNumber} ${task.assignedTo}`.toLowerCase().includes(query.trim().toLowerCase())) return false;
       if (overdueOnly && !isOverdue(task, today)) return false;
-      if (collapsed[task.jobNumber]) return false;
+      if (!job && !pm && !category && !query && !overdueOnly && collapsed[task.jobNumber]) return false;
       return true;
     });
   }, [active, job, pm, category, query, overdueOnly, collapsed, today, categories]);
@@ -281,6 +307,7 @@ export default function ScheduleScreen() {
     return Math.round((new Date(`${iso}T00:00:00`).getTime() - new Date(`${span.start}T00:00:00`).getTime()) / 86400000);
   }
   function toggleJob(jobNumber: string) {
+    collapseTouched.current = true;
     setCollapsed((current) => ({ ...current, [jobNumber]: !current[jobNumber] }));
   }
   function pickColor(id: string) {
@@ -316,6 +343,8 @@ export default function ScheduleScreen() {
           {(['day', 'week', 'month', 'quarter'] as ScheduleZoom[]).map((item) => <Chip key={item} testID={`schedule-zoom-${item}`} label={item === 'day' ? 'Daily' : item === 'week' ? 'Weekly' : item === 'month' ? 'Monthly' : 'Quarterly'} active={zoom === item} onPress={() => setZoom(item)} />)}
           <Chip testID="schedule-overdue" label={overdueOnly ? 'Show Overdue: on' : 'Show Overdue'} active={overdueOnly} onPress={() => setOverdueOnly((value) => !value)} />
           <Chip testID="schedule-contract" label={contract ? 'Display Contract: on' : 'Display Contract'} active={contract} onPress={() => setContract((value) => !value)} />
+          <Chip testID="schedule-expand-all" label="Expand all" active={false} onPress={() => setAllCollapsed(false)} />
+          <Chip testID="schedule-collapse-all" label="Collapse all" active={false} onPress={() => setAllCollapsed(true)} />
           <Chip testID="schedule-hidden" label={`Hidden (${hiddenRows.length})`} active={hiddenOpen} onPress={() => setHiddenOpen(true)} />
           {jobs.map((item) => <Chip key={item} label={item} active={job === item} onPress={() => setJob(job === item ? '' : item)} />)}
           {pms.map((item) => <Chip key={item} label={item} active={pm === item} onPress={() => setPm(pm === item ? '' : item)} />)}
@@ -351,6 +380,7 @@ export default function ScheduleScreen() {
               void api<{ tasks: ScheduleTask[]; holidays: ScheduleHoliday[] }>('/api/schedule/import', { method: 'POST', token, body: { xlsxBase64: pendingFile } }).then((data) => {
                 setTasks(data.tasks);
                 setHolidays(data.holidays);
+                collapseIfHuge(data.tasks);
                 setPreview('');
               }).catch((err) => setError(errorText(err)));
             }} />
@@ -613,22 +643,30 @@ const GanttBoard = memo(function GanttBoard({
           <ScrollView horizontal style={{ flex: 1 }}>
             <View style={{ width: chartWidth }}>
               <HeaderRows header={header} dayWidth={dayWidth} zoom={zoom} height={headerHeight} today={today} spanStart={spanStart} holidays={holidaySet} />
-              {visible.map((task) => (
-                <ScheduleBarRow
-                  key={task.id}
-                  task={task}
-                  categories={categories}
-                  today={today}
-                  header={header}
+              <View style={{ position: 'relative' }}>
+                <TimelineBackdrop
+                  days={header.days}
+                  columnDays={header.columnDays}
                   dayWidth={dayWidth}
                   holidaySet={holidaySet}
-                  contract={contract}
-                  dayOffset={dayOffset}
-                  onHover={setHover}
-                  onHoverOut={(id) => setHover((current) => (current?.id === id ? null : current))}
-                  onSelect={onSelect}
+                  todayOffset={dayOffset(today)}
+                  height={visible.length * ROW}
                 />
-              ))}
+                {visible.map((task) => (
+                  <ScheduleBarRow
+                    key={task.id}
+                    task={task}
+                    categories={categories}
+                    today={today}
+                    dayWidth={dayWidth}
+                    contract={contract}
+                    dayOffset={dayOffset}
+                    onHover={setHover}
+                    onHoverOut={(id) => setHover((current) => (current?.id === id ? null : current))}
+                    onSelect={onSelect}
+                  />
+                ))}
+              </View>
             </View>
           </ScrollView>
         </View>
@@ -738,13 +776,67 @@ const ScheduleLeftRow = memo(function ScheduleLeftRow({
   );
 });
 
+function shadeBands(days: string[], holidays: Set<string>, dayWidth: number): { left: number; width: number; color: string }[] {
+  const bands: { left: number; width: number; color: string }[] = [];
+  let index = 0;
+  while (index < days.length) {
+    const holiday = holidays.has(days[index]);
+    const weekend = isWeekend(days[index]);
+    if (!holiday && !weekend) {
+      index += 1;
+      continue;
+    }
+    const color = holiday ? '#FDE68A' : '#F3F4F6';
+    let end = index + 1;
+    while (end < days.length) {
+      const nextHoliday = holidays.has(days[end]);
+      const nextWeekend = isWeekend(days[end]);
+      const nextColor = nextHoliday ? '#FDE68A' : nextWeekend ? '#F3F4F6' : '';
+      if (nextColor !== color) break;
+      end += 1;
+    }
+    bands.push({ left: index * dayWidth, width: (end - index) * dayWidth, color });
+    index = end;
+  }
+  return bands;
+}
+
+const TimelineBackdrop = memo(function TimelineBackdrop({
+  days,
+  columnDays,
+  dayWidth,
+  holidaySet,
+  todayOffset,
+  height,
+}: {
+  days: string[];
+  columnDays: number[];
+  dayWidth: number;
+  holidaySet: Set<string>;
+  todayOffset: number;
+  height: number;
+}) {
+  const shades = shadeBands(days, holidaySet, dayWidth);
+  const grid = columnDays.map((span, index) => columnDays.slice(0, index).reduce((sum, item) => sum + item, 0) * dayWidth);
+  const todayLeft = todayOffset * dayWidth;
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, height }}>
+      {shades.map((band) => (
+        <View key={`shade-${band.left}`} style={{ position: 'absolute', left: band.left, top: 0, bottom: 0, width: band.width, backgroundColor: band.color }} />
+      ))}
+      {grid.map((left) => (
+        <View key={`grid-${left}`} style={{ position: 'absolute', left, top: 0, bottom: 0, width: 1, backgroundColor: '#E5E7EB' }} />
+      ))}
+      {todayLeft >= 0 ? <View style={{ position: 'absolute', left: todayLeft, top: 0, bottom: 0, width: 2, backgroundColor: theme.red }} /> : null}
+    </View>
+  );
+});
+
 const ScheduleBarRow = memo(function ScheduleBarRow({
   task,
   categories,
   today,
-  header,
   dayWidth,
-  holidaySet,
   contract,
   dayOffset,
   onHover,
@@ -754,9 +846,7 @@ const ScheduleBarRow = memo(function ScheduleBarRow({
   task: ScheduleTask;
   categories: ScheduleCategory[];
   today: string;
-  header: ReturnType<typeof ganttHeader>;
   dayWidth: number;
-  holidaySet: Set<string>;
   contract: boolean;
   dayOffset: (iso: string) => number;
   onHover: (task: ScheduleTask) => void;
@@ -766,23 +856,14 @@ const ScheduleBarRow = memo(function ScheduleBarRow({
   const left = Math.max(0, dayOffset(task.startDate)) * dayWidth;
   const barDays = Math.max(1, dayOffset(task.endDate) - dayOffset(task.startDate) + 1);
   const bar = Math.max(dayWidth, barDays * dayWidth);
-  const todayLeft = dayOffset(today) * dayWidth;
   const milestone = task.level === 2 && isMilestone(task.category, categories);
   return (
     <Pressable
       onHoverIn={() => onHover(task)}
       onHoverOut={() => onHoverOut(task.id)}
       onPress={() => task.level === 2 && onSelect(task)}
-      style={{ height: ROW, borderBottomWidth: 1, borderColor: theme.line }}
+      style={{ height: ROW, borderBottomWidth: 1, borderColor: theme.line, backgroundColor: 'transparent' }}
     >
-      {header.days.map((day, index) => (
-        (isWeekend(day) || holidaySet.has(day)) ? <View key={day} style={{ position: 'absolute', left: index * dayWidth, top: 0, bottom: 0, width: dayWidth, backgroundColor: holidaySet.has(day) ? '#FDE68A' : '#F3F4F6' }} /> : null
-      ))}
-      {header.columnDays.map((spanDays, index) => {
-        const leftEdge = header.columnDays.slice(0, index).reduce((sum, item) => sum + item, 0) * dayWidth;
-        return <View key={`grid-${leftEdge}`} style={{ position: 'absolute', left: leftEdge, top: 0, bottom: 0, width: 1, backgroundColor: '#E5E7EB' }} />;
-      })}
-      {todayLeft >= 0 ? <View style={{ position: 'absolute', left: todayLeft, top: 0, bottom: 0, width: 2, backgroundColor: theme.red }} /> : null}
       {contract && task.contractStart ? <View style={{ position: 'absolute', left: Math.max(0, dayOffset(task.contractStart)) * dayWidth, top: 28, width: Math.max(dayWidth, (dayOffset(task.contractEnd || task.contractStart) - dayOffset(task.contractStart) + 1) * dayWidth), height: 3, backgroundColor: theme.ink }} /> : null}
       {milestone ? (
         <View style={{ position: 'absolute', left: left + dayWidth / 2 - 7, top: 10, width: 14, height: 14, backgroundColor: barColor(task, categories), transform: [{ rotate: '45deg' }] }} />
