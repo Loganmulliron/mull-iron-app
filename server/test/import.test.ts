@@ -27,6 +27,7 @@ function buildXlsx(options: {
   sheetName: string;
   rows: string[][];
   fills?: Record<string, string>;
+  hiddenRows?: number[];
 }): Uint8Array {
   const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'];
   const fillIndex = new Map<string, number>();
@@ -45,7 +46,8 @@ function buildXlsx(options: {
       const style = fill ? ` s="${styleFor(fill)}"` : '';
       return `<c r="${ref}" t="inlineStr"${style}><is><t>${xml(value)}</t></is></c>`;
     }).join('');
-    return `<row r="${rowIndex + 1}">${cells}</row>`;
+    const hidden = options.hiddenRows?.includes(rowIndex + 1) ? ' hidden="1"' : '';
+    return `<row r="${rowIndex + 1}"${hidden}>${cells}</row>`;
   }).join('');
   const xfs = ['<xf numFmtId="0" fillId="0"/>', '<xf numFmtId="0" fillId="0"/>', ...[...fillIndex.values()].map((id) => `<xf numFmtId="0" fillId="${id}" applyFill="1"/>`)].join('');
   return zipSync({
@@ -116,6 +118,50 @@ function buildSparseGantt(): Uint8Array {
   });
 }
 
+test('hidden Excel rows are skipped by default and kept when requested', () => {
+  const deliveries = buildXlsx({
+    sheetName: 'Deliveries',
+    hiddenRows: [3, 4],
+    rows: [
+      ['Job #', 'Project Name', 'Load', 'Delivery Date', 'Status', 'Vendor'],
+      ['900601', 'Acme Warehouse', 'L-1', '2026-12-24', 'Ready to Ship', 'Sample Steel'],
+      ['900602', 'Hidden Yard', 'L-2', '2026-12-28', 'Fabrication', 'Sample Steel'],
+      ['', '', '', '', '', ''],
+    ],
+  });
+  const skippedDeliveries = previewSpreadsheet(deliveries, 'deliveries.xlsx', { kind: 'deliveries' });
+  assert.equal(skippedDeliveries.detectedType, 'deliveries');
+  assert.equal(skippedDeliveries.deliveryCount, 1);
+  assert.equal(skippedDeliveries.skippedHiddenRows, 1);
+  assert.equal(skippedDeliveries.parsedPayload.deliveries.some((row) => row.jobNumber === '900602'), false);
+  assert.equal(skippedDeliveries.warnings.includes('Skipped 1 hidden Excel rows'), true);
+
+  const keptDeliveries = previewSpreadsheet(deliveries, 'deliveries.xlsx', { kind: 'deliveries', skipHiddenRows: false });
+  assert.equal(keptDeliveries.deliveryCount, 2);
+  assert.equal(keptDeliveries.skippedHiddenRows, 0);
+  assert.equal(keptDeliveries.parsedPayload.deliveries.some((row) => row.jobNumber === '900602'), true);
+
+  const gantt = buildXlsx({
+    sheetName: 'GanttChart',
+    hiddenRows: [3],
+    rows: [
+      ['Job #', 'Job Name', 'PM', 'Phase', 'Start', 'End', 'Color'],
+      ['900701', 'Sample Yard', 'Alex Sample', 'Drawings', '2026-12-21', '2026-12-23', 'G'],
+      ['900701', 'Sample Yard', 'Alex Sample', 'Hidden fab', '2026-12-24', '2026-12-29', 'O'],
+      ['900701', 'Sample Yard', 'Alex Sample', 'Field steel', '2026-12-30', '2026-12-31', 'R'],
+    ],
+  });
+  const skippedSchedule = previewSpreadsheet(gantt, 'gantt.xlsx', { kind: 'schedule' });
+  assert.equal(skippedSchedule.detectedType, 'schedule');
+  assert.equal(skippedSchedule.skippedHiddenRows, 1);
+  assert.equal(skippedSchedule.parsedPayload.schedule.some((row) => row.task === 'Hidden fab'), false);
+  assert.equal(skippedSchedule.parsedPayload.schedule.some((row) => row.task === 'Field steel'), true);
+
+  const keptSchedule = previewSpreadsheet(gantt, 'gantt.xlsx', { kind: 'schedule', skipHiddenRows: false });
+  assert.equal(keptSchedule.skippedHiddenRows, 0);
+  assert.equal(keptSchedule.parsedPayload.schedule.some((row) => row.task === 'Hidden fab'), true);
+});
+
 test('sparse Gantt rows with omitted cells preview without throwing', () => {
   const preview = previewSpreadsheet(buildSparseGantt(), 'sparse-gantt.xlsx', { kind: 'schedule' });
   assert.equal(preview.detectedType, 'schedule');
@@ -185,6 +231,33 @@ test('smart import preview and apply stay inside the company', { timeout: 90_000
     assert.equal(sparse.status, 200);
     assert.equal(sparse.data.detectedType, 'schedule');
     assert.equal((sparse.data.parsedPayload.schedule as { jobNumber: string; task: string }[]).some((row) => row.jobNumber === '900501' && row.task === 'Shop fab'), true);
+
+    const hiddenGantt = buildXlsx({
+      sheetName: 'GanttChart',
+      hiddenRows: [3],
+      rows: [
+        ['Job #', 'Job Name', 'PM', 'Phase', 'Start', 'End', 'Color'],
+        ['900801', 'Sample Yard', 'Alex Sample', 'Drawings', '2026-12-21', '2026-12-23', 'G'],
+        ['900801', 'Sample Yard', 'Alex Sample', 'Hidden fab', '2026-12-24', '2026-12-29', 'O'],
+      ],
+    });
+    const hiddenPreview = await call('/api/import/preview', {
+      method: 'POST',
+      token: admin.token,
+      body: { filename: 'hidden-gantt.xlsx', contentBase64: toBase64(hiddenGantt), kind: 'schedule' },
+    });
+    assert.equal(hiddenPreview.status, 200);
+    assert.equal(hiddenPreview.data.skippedHiddenRows, 1);
+    assert.equal((hiddenPreview.data.parsedPayload.schedule as { task: string }[]).some((row) => row.task === 'Hidden fab'), false);
+
+    const shownHidden = await call('/api/import/preview', {
+      method: 'POST',
+      token: admin.token,
+      body: { filename: 'hidden-gantt.xlsx', contentBase64: toBase64(hiddenGantt), kind: 'schedule', skipHiddenRows: false },
+    });
+    assert.equal(shownHidden.status, 200);
+    assert.equal(shownHidden.data.skippedHiddenRows, 0);
+    assert.equal((shownHidden.data.parsedPayload.schedule as { task: string }[]).some((row) => row.task === 'Hidden fab'), true);
 
     const broken = await call('/api/import/preview', {
       method: 'POST',

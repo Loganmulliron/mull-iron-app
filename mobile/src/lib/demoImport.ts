@@ -46,6 +46,7 @@ export function routeDemoImport(
     if (!filename || !contentBase64) throw new DemoImportHttp(400, 'Send a file name and the file contents.');
     const preview = previewSpreadsheet(decodeImportBytes(contentBase64), filename, {
       kind: body.kind === 'deliveries' || body.kind === 'schedule' ? body.kind : 'auto',
+      skipHiddenRows: body.skipHiddenRows !== false && body.skipHiddenRows !== 'false' && body.skipHiddenRows !== 0,
       categories: DEFAULT_CATEGORIES,
     });
     const previewId = `imp-${Date.now()}-${Math.random().toString(16).slice(2)}`;

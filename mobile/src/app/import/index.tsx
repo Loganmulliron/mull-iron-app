@@ -20,6 +20,7 @@ type Preview = {
   sampleRows: Record<string, string>[];
   warnings: string[];
   detectedColumns: Record<string, string>;
+  skippedHiddenRows?: number;
 };
 
 type Applied = {
@@ -44,33 +45,46 @@ export default function ImportScreen() {
   const dropRef = useRef<ComponentRef<typeof View>>(null);
   const [kind, setKind] = useState<Kind>('auto');
   const [mode, setMode] = useState<Mode>('merge');
+  const [skipHiddenRows, setSkipHiddenRows] = useState(true);
   const [filename, setFilename] = useState('');
+  const [fileBytes, setFileBytes] = useState<Uint8Array | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [applied, setApplied] = useState<Applied | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState(false);
 
-  async function sendFile(file: File) {
+  async function previewBytes(name: string, bytes: Uint8Array, skipHidden = skipHiddenRows) {
     if (!token) return;
     setBusy(true);
     setError('');
     setApplied(null);
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
       const data = await api<Preview>('/api/import/preview', {
         method: 'POST',
         token,
         timeoutMs: 30000,
-        body: { filename: file.name, contentBase64: bytesToBase64(bytes), kind },
+        body: { filename: name, contentBase64: bytesToBase64(bytes), kind, skipHiddenRows: skipHidden },
       });
-      setFilename(file.name);
+      setFilename(name);
+      setFileBytes(bytes);
       setPreview(data);
     } catch (err) {
       setError(errorText(err));
     } finally {
       setBusy(false);
     }
+  }
+
+  async function sendFile(file: File) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    await previewBytes(file.name, bytes);
+  }
+
+  async function toggleSkipHiddenRows() {
+    const next = !skipHiddenRows;
+    setSkipHiddenRows(next);
+    if (filename && fileBytes) await previewBytes(filename, fileBytes, next);
   }
 
   function pickFile() {
@@ -108,7 +122,7 @@ export default function ImportScreen() {
       node.removeEventListener('dragleave', leave);
       node.removeEventListener('drop', drop);
     };
-  }, [kind, token]);
+  }, [kind, skipHiddenRows, token]);
 
   async function confirm() {
     if (!token || !preview) return;
@@ -172,6 +186,9 @@ export default function ImportScreen() {
             </Pressable>
           ))}
         </View>
+        <Pressable testID="import-skip-hidden" onPress={() => void toggleSkipHiddenRows()} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, backgroundColor: skipHiddenRows ? theme.blue : theme.white, borderWidth: 1, borderColor: theme.line }}>
+          <Text style={{ color: skipHiddenRows ? theme.white : theme.ink, fontWeight: '700' }}>{skipHiddenRows ? 'Skip hidden Excel rows: On' : 'Skip hidden Excel rows: Off'}</Text>
+        </Pressable>
         <View
           ref={dropRef}
           testID="import-drop"
@@ -185,8 +202,9 @@ export default function ImportScreen() {
           <View testID="import-preview" style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 14, gap: 8 }}>
             <Text style={{ fontWeight: '800' }}>{preview.detectedType === 'schedule' ? 'Master Gantt Schedule' : 'Delivery Schedule'}</Text>
             <Text>Sheet {preview.sheetName || '—'} · {preview.totalRows} rows · {preview.jobCount} jobs · {preview.deliveryCount} deliveries · {preview.scheduleRowCount} schedule rows</Text>
+            {(preview.skippedHiddenRows ?? 0) > 0 ? <Text testID="import-skipped-hidden">Skipped {preview.skippedHiddenRows} hidden rows from Excel</Text> : null}
             {columns.length ? <Text style={{ color: theme.muted }}>Mapped: {columns.map(([field, header]) => `${field} → ${header}`).join(', ')}</Text> : null}
-            {preview.warnings.map((warning) => <Text key={warning} style={{ color: theme.red }}>{warning}</Text>)}
+            {preview.warnings.filter((warning) => !/^Skipped \d+ hidden Excel rows$/.test(warning)).map((warning) => <Text key={warning} style={{ color: theme.red }}>{warning}</Text>)}
             <View style={{ gap: 6 }}>
               {preview.sampleRows.map((row, index) => (
                 <View key={`${row.jobNumber}-${index}`} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', borderTopWidth: 1, borderTopColor: theme.line, paddingTop: 6 }}>

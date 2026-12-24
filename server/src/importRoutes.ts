@@ -51,6 +51,10 @@ function readKind(value: unknown): ImportKind {
   return value === 'deliveries' || value === 'schedule' ? value : 'auto';
 }
 
+function readSkipHiddenRows(value: unknown): boolean {
+  return value !== false && value !== 'false' && value !== 0;
+}
+
 function numberImportedWbs(kept: ScheduleTask[], imported: ScheduleTask[]): ScheduleTask[] {
   const maxJob = kept
     .filter((task) => task.level === 1)
@@ -212,6 +216,7 @@ export function mountImportRoutes(app: Express, db: Database, rawDb: Database, a
     try {
       preview = previewSpreadsheet(bytes, filename, {
         kind: readKind(req.body?.kind),
+        skipHiddenRows: readSkipHiddenRows(req.body?.skipHiddenRows),
         categories: await companyCategories(user),
         deliverySettings: await deliverySettings(user),
       });

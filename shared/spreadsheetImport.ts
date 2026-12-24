@@ -20,6 +20,7 @@ export type SpreadsheetCell = {
 export type SpreadsheetSheet = {
   name: string;
   rows: SpreadsheetCell[][];
+  skippedHiddenRows: number;
 };
 
 export type ImportedJob = {
@@ -65,12 +66,14 @@ export type ImportPreview = {
   warnings: string[];
   detectedColumns: Record<string, string>;
   parsedPayload: ImportPayload;
+  skippedHiddenRows: number;
 };
 
 export type ImportParseOptions = {
   kind?: ImportKind;
   categories?: ScheduleCategory[];
   deliverySettings?: DeliverySettings;
+  skipHiddenRows?: boolean;
 };
 
 const INDEXED_COLORS = [
@@ -106,6 +109,16 @@ function colIndex(ref: string): number {
 
 function attr(tag: string, name: string): string {
   return new RegExp(`${name}="([^"]*)"`).exec(tag)?.[1] ?? '';
+}
+
+function rowIsHidden(attrs: string): boolean {
+  const value = /(?:^|\s)hidden\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
+  const raw = (value?.[1] ?? value?.[2] ?? '').trim().toLowerCase();
+  return raw === '1' || raw === 'true';
+}
+
+function rowHasContent(row: SpreadsheetCell[]): boolean {
+  return denseRow(row).some((cell) => cell.value.trim() || cell.fill);
 }
 
 function hexRgb(value: string): string {
@@ -221,13 +234,16 @@ function readSheetCells(
   shared: string[],
   fills: string[],
   dateStyles: boolean[],
-): SpreadsheetCell[][] {
-  if (!path || !files[path]) return [];
+  skipHiddenRows = true,
+): { rows: SpreadsheetCell[][]; skippedHiddenRows: number } {
+  if (!path || !files[path]) return { rows: [], skippedHiddenRows: 0 };
   const sheet = strFromU8(files[path]);
   const rows: SpreadsheetCell[][] = [];
-  for (const rowMatch of sheet.matchAll(/<row\b[^>]*\/>|<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+  let skippedHiddenRows = 0;
+  for (const rowMatch of sheet.matchAll(/<row\b([^>]*)\/>|<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
+    const rowAttrs = rowMatch[1] ?? rowMatch[2] ?? '';
     const row: SpreadsheetCell[] = [];
-    for (const cell of (rowMatch[1] ?? '').matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>|<c\b([^>]*)\/>/g)) {
+    for (const cell of (rowMatch[3] ?? '').matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>|<c\b([^>]*)\/>/g)) {
       const attrs = cell[1] ?? cell[3] ?? '';
       const body = cell[2] ?? '';
       const ref = attr(attrs, 'r');
@@ -244,9 +260,14 @@ function readSheetCells(
       if (index < 0) continue;
       row[index] = { value, fill: fills[style] ?? '', date: Boolean(date) };
     }
-    rows.push(denseRow(row));
+    const dense = denseRow(row);
+    if (skipHiddenRows && rowIsHidden(rowAttrs)) {
+      if (rowHasContent(dense)) skippedHiddenRows += 1;
+      continue;
+    }
+    rows.push(dense);
   }
-  return rows;
+  return { rows, skippedHiddenRows };
 }
 
 function denseRow(row: SpreadsheetCell[] | undefined): SpreadsheetCell[] {
@@ -305,10 +326,12 @@ function csvSheets(text: string): SpreadsheetSheet[] {
   return [{
     name: 'CSV',
     rows: parseCsv(text).map((row) => row.map((value) => ({ value, fill: '', date: false }))),
+    skippedHiddenRows: 0,
   }];
 }
 
-export function readSpreadsheet(bytes: Uint8Array, filename = ''): SpreadsheetSheet[] {
+export function readSpreadsheet(bytes: Uint8Array, filename = '', options: { skipHiddenRows?: boolean } = {}): SpreadsheetSheet[] {
+  const skipHiddenRows = options.skipHiddenRows !== false;
   const lower = filename.toLowerCase();
   const zip = bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b;
   if (!zip || lower.endsWith('.csv')) {
@@ -331,10 +354,14 @@ export function readSpreadsheet(bytes: Uint8Array, filename = ''): SpreadsheetSh
   }).filter((sheet) => sheet.path);
   const fallback = Object.keys(files).filter((name) => /^xl\/worksheets\/sheet\d+\.xml$/.test(name)).sort();
   const list = sheets.length ? sheets : fallback.map((path, index) => ({ name: `Sheet${index + 1}`, path }));
-  return list.map((sheet) => ({
-    name: sheet.name,
-    rows: readSheetCells(files, sheet.path, shared, styles.fills, styles.dateStyles),
-  }));
+  return list.map((sheet) => {
+    const parsed = readSheetCells(files, sheet.path, shared, styles.fills, styles.dateStyles, skipHiddenRows);
+    return {
+      name: sheet.name,
+      rows: parsed.rows,
+      skippedHiddenRows: parsed.skippedHiddenRows,
+    };
+  });
 }
 
 function cellValue(row: SpreadsheetCell[] | undefined, index: number): string {
@@ -743,12 +770,18 @@ function sampleFromSchedule(rows: ScheduleTask[], categories: ScheduleCategory[]
   }));
 }
 
+function hiddenRowNote(count: number): string[] {
+  return count > 0 ? [`Skipped ${count} hidden Excel rows`] : [];
+}
+
 export function previewSpreadsheet(bytes: Uint8Array, filename: string, options: ImportParseOptions = {}): ImportPreview {
   const kind = options.kind ?? 'auto';
   const categories = options.categories?.length ? options.categories : DEFAULT_CATEGORIES;
   const settings = options.deliverySettings ?? defaultDeliverySettings('Company');
-  const sheets = readSpreadsheet(bytes, filename);
+  const skipHiddenRows = options.skipHiddenRows !== false;
+  const sheets = readSpreadsheet(bytes, filename, { skipHiddenRows });
   if (!sheets.length || sheets.every((sheet) => !sheet.rows.length)) {
+    const skippedHiddenRows = sheets.reduce((sum, sheet) => sum + (sheet.skippedHiddenRows ?? 0), 0);
     return {
       detectedType: kind === 'schedule' ? 'schedule' : 'deliveries',
       sheetName: '',
@@ -757,12 +790,14 @@ export function previewSpreadsheet(bytes: Uint8Array, filename: string, options:
       deliveryCount: 0,
       scheduleRowCount: 0,
       sampleRows: [],
-      warnings: ['The file is empty.'],
+      warnings: ['The file is empty.', ...hiddenRowNote(skippedHiddenRows)],
       detectedColumns: {},
       parsedPayload: { jobs: [], deliveries: [], schedule: [] },
+      skippedHiddenRows,
     };
   }
   const sheet = pickSheet(sheets, kind);
+  const skippedHiddenRows = sheet.skippedHiddenRows ?? 0;
   const detectedType = detectType(sheet, kind);
   if (detectedType === 'schedule') {
     const parsed = parseSchedule(sheet, categories);
@@ -774,9 +809,10 @@ export function previewSpreadsheet(bytes: Uint8Array, filename: string, options:
       deliveryCount: 0,
       scheduleRowCount: parsed.schedule.length,
       sampleRows: sampleFromSchedule(parsed.schedule, categories),
-      warnings: parsed.warnings,
+      warnings: [...parsed.warnings, ...hiddenRowNote(skippedHiddenRows)],
       detectedColumns: parsed.detectedColumns,
       parsedPayload: { jobs: parsed.jobs, deliveries: [], schedule: parsed.schedule },
+      skippedHiddenRows,
     };
   }
   const parsed = parseDeliveries(sheet, settings);
@@ -788,9 +824,10 @@ export function previewSpreadsheet(bytes: Uint8Array, filename: string, options:
     deliveryCount: parsed.deliveries.length,
     scheduleRowCount: 0,
     sampleRows: sampleFromDeliveries(parsed.deliveries),
-    warnings: parsed.warnings,
+    warnings: [...parsed.warnings, ...hiddenRowNote(skippedHiddenRows)],
     detectedColumns: parsed.detectedColumns,
     parsedPayload: { jobs: parsed.jobs, deliveries: parsed.deliveries, schedule: [] },
+    skippedHiddenRows,
   };
 }
 
