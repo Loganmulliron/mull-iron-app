@@ -8,7 +8,7 @@ Shop is a delivery schedule. Fabrication is a status on that schedule, matching 
 
 Outbound loads are the same records as the per-job Shipping tab and the live board. The toolbar starts on **Active**, which hides delivered loads. **Delivered (N)** shows only delivered loads, newest mark first, so a load just marked delivered is the first row and can be unchecked in one click. **All** shows both. Marking a load Delivered shows an Undo banner. Each column header has an Excel-style filter for sort, search, and value checkboxes. Search covers job number, project name, load, trailer, contact, and PM. Filters cover status, shipper, truck type, and PM.
 
-Each load has 13 columns: Job #, Project Name, Load, Trailer #, Status, Shipper / Carrier, Truck Type, Due Date, Delivery Time, Delivery Address, Site Contact(s), Site Contact Number(s), and PM. Pieces, weight, and notes stay optional.
+Each load has 13 columns: Job #, Project Name, Load, Trailer #, Status, Shipper / Carrier, Truck Type, Due Date, Delivery Time, Delivery Address, Site Contact(s), Site Contact Number(s), and PM. Pieces, weight, and notes stay optional. Status, Truck Type, Shipper, and PM show as color-coded pills in the list, the column filter, and the inline picker. Shipper and PM colors come from a hash of the name, so each company keeps its own labels. The table header is a dark brand-blue bar with a filter button beside every column label.
 
 Core statuses are Not started, Fabrication, Loading, Ready to Ship, and Delivered. Company settings can add outside-vendor pickup statuses, such as At Galvanizer or To Pick Up - Galvanizer, and the shipper list. Truck type is Trailer, Stake Bed, Pickup, or Boom Truck.
 

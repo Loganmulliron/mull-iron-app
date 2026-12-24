@@ -3,6 +3,83 @@ import { findPhones } from './phoneText';
 
 export const CORE_STATUSES = ['Not started', 'Fabrication', 'Loading', 'Ready to Ship', 'Delivered'] as const;
 export const TRUCK_TYPES = ['Trailer', 'Stake Bed', 'Pickup', 'Boom Truck'] as const;
+
+export type DeliveryTone = { bg: string; fg: string };
+
+const TRUCK_TONES = {
+  blue: { bg: '#DBEAFE', fg: '#1E40AF' },
+  amber: { bg: '#FEF3C7', fg: '#92400E' },
+  teal: { bg: '#CCFBF1', fg: '#115E59' },
+  purple: { bg: '#F3E8FF', fg: '#6B21A8' },
+  rose: { bg: '#FFE4E6', fg: '#9F1239' },
+  green: { bg: '#DCFCE7', fg: '#166534' },
+  slate: { bg: '#E0E7FF', fg: '#3730A3' },
+  blank: { bg: '#F3F4F6', fg: '#4B5563' },
+} as const;
+
+const TRUCK_HASH_TONES: DeliveryTone[] = [
+  { bg: '#E0F2FE', fg: '#075985' },
+  { bg: '#FCE7F3', fg: '#9D174D' },
+  { bg: '#FFEDD5', fg: '#9A3412' },
+  { bg: '#ECFCCB', fg: '#3F6212' },
+  { bg: '#EDE9FE', fg: '#5B21B6' },
+  { bg: '#CFFAFE', fg: '#155E75' },
+  { bg: '#FEE2E2', fg: '#991B1B' },
+  { bg: '#F1F5F9', fg: '#334155' },
+];
+
+function normalizeTruckType(value: string): string {
+  return value.trim().toLowerCase().replace(/[_/]+/g, ' ').replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function hashTruckTone(value: string): DeliveryTone {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return TRUCK_HASH_TONES[hash % TRUCK_HASH_TONES.length] ?? TRUCK_TONES.blank;
+}
+
+export function truckTypeTone(value: string): DeliveryTone {
+  const raw = normalizeTruckType(value);
+  if (!raw || raw === 'blank') return TRUCK_TONES.blank;
+  if (/\b(customer pickup|will call)\b/.test(raw)) return TRUCK_TONES.slate;
+  if (/\b(step deck|stepdeck|lowboy|rgn)\b/.test(raw)) return TRUCK_TONES.purple;
+  if (/\b(boom truck|crane truck|crane)\b/.test(raw) || raw.includes('boom')) return TRUCK_TONES.rose;
+  if (/\b(stake bed|stakebed)\b/.test(raw) || raw === 'stake') return TRUCK_TONES.amber;
+  if (/\bflat ?bed\b/.test(raw)) return TRUCK_TONES.teal;
+  if (/\b(pickup|van|box truck|boxtruck)\b/.test(raw)) return TRUCK_TONES.green;
+  if (/\b(trailer|semi|tractor trailer)\b/.test(raw)) return TRUCK_TONES.blue;
+  return hashTruckTone(raw);
+}
+
+const NAME_TONES: DeliveryTone[] = [
+  { bg: '#DBEAFE', fg: '#1E40AF' },
+  { bg: '#FEF3C7', fg: '#92400E' },
+  { bg: '#DCFCE7', fg: '#166534' },
+  { bg: '#F3E8FF', fg: '#6B21A8' },
+  { bg: '#FFE4E6', fg: '#9F1239' },
+  { bg: '#CCFBF1', fg: '#115E59' },
+  { bg: '#E0E7FF', fg: '#3730A3' },
+  { bg: '#FFEDD5', fg: '#9A3412' },
+  { bg: '#FCE7F3', fg: '#9D174D' },
+  { bg: '#E0F2FE', fg: '#075985' },
+  { bg: '#ECFCCB', fg: '#3F6212' },
+  { bg: '#F1F5F9', fg: '#334155' },
+];
+
+export function deliveryNameTone(value: string): DeliveryTone {
+  const raw = value.trim().toLowerCase();
+  if (!raw || raw === '(blank)') return TRUCK_TONES.blank;
+  let hash = 2166136261;
+  for (let index = 0; index < raw.length; index += 1) {
+    hash ^= raw.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return NAME_TONES[hash % NAME_TONES.length] ?? TRUCK_TONES.blank;
+}
+
 export const DEFAULT_VENDOR_STATUSES = ['At Galvanizer', 'To Pick Up - Galvanizer', 'To Pick Up - Coater'];
 
 export const DELIVERY_COLUMNS = [

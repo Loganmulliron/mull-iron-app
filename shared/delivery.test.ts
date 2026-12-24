@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { activeDeliveryFilterCount, allStatuses, applyDeliveryColumnFilters, BLANK_FILTER, boardColumn, bulkTargets, defaultDeliverySettings, deliveriesForListView, fillFromJob, filterDeliveries, hideDelivered, nextDeliveryStatus, normalizeStatus, parseDeliveryCsv, readDeliverySettings, rowsFromDeliveryTable, sortDeliveredNewestFirst, toDeliveryCsv, uniqueDeliveryColumnValues, withDeliveredStamp } from './delivery';
+import { activeDeliveryFilterCount, allStatuses, applyDeliveryColumnFilters, BLANK_FILTER, boardColumn, bulkTargets, defaultDeliverySettings, deliveriesForListView, deliveryNameTone, fillFromJob, filterDeliveries, hideDelivered, nextDeliveryStatus, normalizeStatus, parseDeliveryCsv, readDeliverySettings, rowsFromDeliveryTable, sortDeliveredNewestFirst, toDeliveryCsv, truckTypeTone, uniqueDeliveryColumnValues, withDeliveredStamp } from './delivery';
 import { readXlsxTable, writeXlsxTable } from './xlsxTable';
 import { DELIVERY_COLUMNS } from './delivery';
 
@@ -98,4 +98,31 @@ test('delivered list view keeps newest marks first and stamps delivered time', (
   const cleared = withDeliveredStamp({ status: 'Ready to Ship', deliveredAt: stamped.deliveredAt, deliveredBy: stamped.deliveredBy }, 'Delivered', 'Parker Singh');
   assert.equal(cleared.deliveredAt, null);
   assert.equal(cleared.deliveredBy, null);
+});
+
+test('truck type pills keep named colors and a stable hash for custom values', () => {
+  assert.deepEqual(truckTypeTone('Trailer'), truckTypeTone('Semi'));
+  assert.deepEqual(truckTypeTone('Trailer'), truckTypeTone('Tractor-Trailer'));
+  assert.deepEqual(truckTypeTone('Stake Bed'), { bg: '#FEF3C7', fg: '#92400E' });
+  assert.deepEqual(truckTypeTone('Flatbed'), { bg: '#CCFBF1', fg: '#115E59' });
+  assert.deepEqual(truckTypeTone('Step Deck'), truckTypeTone('Lowboy'));
+  assert.deepEqual(truckTypeTone('Lowboy'), truckTypeTone('RGN'));
+  assert.deepEqual(truckTypeTone('Boom Truck'), truckTypeTone('Crane Truck'));
+  assert.deepEqual(truckTypeTone('Pickup'), truckTypeTone('Van'));
+  assert.deepEqual(truckTypeTone('Van'), truckTypeTone('Box Truck'));
+  assert.deepEqual(truckTypeTone('Customer Pickup'), truckTypeTone('Will Call'));
+  assert.notDeepEqual(truckTypeTone('Customer Pickup'), truckTypeTone('Pickup'));
+  assert.deepEqual(truckTypeTone('Hotshot'), truckTypeTone('Hotshot'));
+  assert.notDeepEqual(truckTypeTone('Hotshot'), truckTypeTone('Trailer'));
+  assert.deepEqual(truckTypeTone(''), { bg: '#F3F4F6', fg: '#4B5563' });
+});
+
+test('shipper and PM pills hash each unique name without fixed labels', () => {
+  assert.deepEqual(deliveryNameTone('North Freight'), deliveryNameTone('north freight'));
+  assert.deepEqual(deliveryNameTone('North Freight'), deliveryNameTone(' North Freight '));
+  assert.notDeepEqual(deliveryNameTone('North Freight'), deliveryNameTone('South Cartage'));
+  assert.deepEqual(deliveryNameTone('Alex Rivera'), deliveryNameTone('Alex Rivera'));
+  assert.notDeepEqual(deliveryNameTone('Alex Rivera'), deliveryNameTone('Sam Patel'));
+  assert.deepEqual(deliveryNameTone(''), { bg: '#F3F4F6', fg: '#4B5563' });
+  assert.deepEqual(deliveryNameTone('(Blank)'), { bg: '#F3F4F6', fg: '#4B5563' });
 });
