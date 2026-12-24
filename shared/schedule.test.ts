@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SEED_SCHEDULE } from '../content/scheduleSeed';
-import { activeScheduleRows, addWorkDays, canEditSchedule, canSeeSchedule, canonicalCategory, categoryCode, categoryColor, DEFAULT_CATEGORIES, defaultHolidays, deleteScheduleRows, ganttHeader, isOverdue, moveScheduleRow, readScheduleCategories, recalculateSchedule, scheduleSheetRows, setScheduleHidden, tasksFromSheet, visibleScheduleJobs } from './schedule';
+import { activeScheduleRows, addWorkDays, canEditSchedule, canSeeSchedule, canonicalCategory, categoryCode, categoryColor, DEFAULT_CATEGORIES, defaultHolidays, deleteScheduleRows, ganttHeader, isOverdue, moveScheduleRow, readScheduleCategories, recalculateSchedule, scheduleSheetRows, scheduleSpanFromEnd, scheduleSpanFromStartDays, setScheduleHidden, tasksFromSheet, visibleScheduleJobs, workDaysBetween } from './schedule';
 import { readXlsxTable, writeXlsxTable } from './xlsxTable';
 
 test('schedule math, rollups, overdue filter, roles, and workbook round trip', () => {
@@ -100,4 +100,19 @@ test('schedule math, rollups, overdue filter, roles, and workbook round trip', (
   assert.equal(kept.ok, true);
   if (kept.ok) assert.equal(kept.tasks.find((task) => task.id === 'a')?.startDate, '2026-12-23');
   assert.equal(SEED_SCHEDULE.some((task) => isOverdue(task, '2026-12-21')), true);
+});
+
+test('working days from start and end skip weekends and holidays', () => {
+  const holidays = defaultHolidays([2026]).map((item) => item.date);
+  assert.equal(addWorkDays('2026-12-21', 2, holidays), '2026-12-22');
+  assert.equal(workDaysBetween('2026-12-21', '2026-12-22', holidays), 2);
+  assert.equal(workDaysBetween('2026-12-24', '2026-12-28', holidays), 2);
+  assert.equal(workDaysBetween('2026-12-21', '2026-12-21', holidays), 1);
+  assert.equal(workDaysBetween('2026-12-22', '2026-12-21', holidays), 1);
+  assert.deepEqual(scheduleSpanFromStartDays('2026-12-24', 2, holidays), { startDate: '2026-12-24', workDays: 2, endDate: '2026-12-28' });
+  assert.deepEqual(scheduleSpanFromStartDays('2026-12-26', 1, holidays), { startDate: '2026-12-28', workDays: 1, endDate: '2026-12-28' });
+  assert.deepEqual(scheduleSpanFromEnd('2026-12-21', '2026-12-24', holidays), { startDate: '2026-12-21', workDays: 4, endDate: '2026-12-24' });
+  assert.deepEqual(scheduleSpanFromEnd('2026-12-21', '2026-12-18', holidays), { startDate: '2026-12-21', workDays: 1, endDate: '2026-12-21' });
+  assert.equal(scheduleSpanFromEnd('2026-12-24', '2026-12-27', holidays).endDate, '2026-12-24');
+  assert.equal(scheduleSpanFromEnd('2026-12-24', '2026-12-28', holidays).workDays, 2);
 });

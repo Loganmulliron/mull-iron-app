@@ -16,6 +16,7 @@ import {
   recalculateSchedule,
   renumberWbs,
   scheduleSheetRows,
+  scheduleSpanFromEnd,
   tasksFromSheet,
   visibleScheduleJobs,
   type ScheduleCategory,
@@ -27,6 +28,8 @@ import { allows } from '../../../shared/permissions';
 import { demoAccess } from './demoPermissions';
 import { defaultView, type ViewRole } from '../../../shared/roles';
 import { getActiveView } from './viewRole';
+import { usersForCompany } from '../../../shared/tenantUsers';
+import { CO_MULL } from '../../../shared/company';
 import type { User } from './domain';
 
 type Db = {
@@ -69,7 +72,8 @@ export function routeDemoSchedule(db: Db, method: string, path: string, body: Re
   const visible = () => (db.scheduleTasks ?? []).filter((task) => allowed.has(task.jobNumber));
 
   if (method === 'GET' && path === '/api/schedule') {
-    return { status: 200, json: { tasks: visible(), holidays: db.scheduleHolidays, categories: db.scheduleCategories, jobs: [...allowed] } };
+    const pms = usersForCompany(db.companyId ?? CO_MULL).filter((person) => person.role === 'pm' || person.projectManager).map((person) => person.name);
+    return { status: 200, json: { tasks: visible(), holidays: db.scheduleHolidays, categories: db.scheduleCategories, jobs: [...allowed], pms } };
   }
   if (method === 'POST' && path === '/api/schedule/tasks') {
     const jobNumber = String(body.jobNumber ?? '');
@@ -108,8 +112,15 @@ export function routeDemoSchedule(db: Db, method: string, path: string, body: Re
     const id = decodeURIComponent(patch[1]);
     const current = (db.scheduleTasks ?? []).find((task) => task.id === id && allowed.has(task.jobNumber));
     if (!current) throw new DemoScheduleHttp(404, 'Task not found.');
-    const updated = (db.scheduleTasks ?? []).map((task) => task.id === id ? { ...task, ...body, id: task.id, jobNumber: task.jobNumber, level: task.level, category: canonicalCategory(String(body.category ?? task.category), db.scheduleCategories) } : task);
-    const next = recalculateSchedule(updated, db.scheduleHolidays ?? [], body.startDate ? [id] : []);
+    const patchBody = { ...body } as Partial<ScheduleTask> & { endDate?: string };
+    if (current.level === 2 && patchBody.endDate) {
+      const span = scheduleSpanFromEnd(String(patchBody.startDate ?? current.startDate), String(patchBody.endDate), (db.scheduleHolidays ?? []).map((item) => item.date));
+      patchBody.startDate = span.startDate;
+      patchBody.workDays = span.workDays;
+      patchBody.endDate = span.endDate;
+    }
+    const updated = (db.scheduleTasks ?? []).map((task) => task.id === id ? { ...task, ...patchBody, id: task.id, jobNumber: task.jobNumber, level: task.level, category: canonicalCategory(String(patchBody.category ?? task.category), db.scheduleCategories) } : task);
+    const next = recalculateSchedule(updated, db.scheduleHolidays ?? [], patchBody.startDate || patchBody.workDays != null || patchBody.endDate ? [id] : []);
     if (!next.ok) throw new DemoScheduleHttp(400, next.error);
     db.scheduleTasks = next.tasks;
     return { status: 200, json: { tasks: visible() } };

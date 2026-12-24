@@ -197,6 +197,33 @@ export function calendarDaysBetween(start: string, end: string): number {
   return Math.max(0, Math.round(ms / 86400000) + 1);
 }
 
+export function workDaysBetween(start: string, end: string, holidays: Iterable<string>): number {
+  if (!start) return 1;
+  const finish = !end || end < start ? start : end;
+  const set = holidays instanceof Set ? holidays : new Set(holidays);
+  let cursor = start;
+  let count = 0;
+  while (cursor <= finish) {
+    if (isWorkday(cursor, set)) count += 1;
+    if (cursor === finish) break;
+    cursor = addCalendarDays(cursor, 1);
+  }
+  return Math.max(1, count);
+}
+
+export function scheduleSpanFromStartDays(start: string, workDays: number, holidays: Iterable<string>): { startDate: string; workDays: number; endDate: string } {
+  const startDate = start ? nextWorkday(start, holidays) : start;
+  const days = Math.max(1, Math.round(Number(workDays) || 1));
+  return { startDate, workDays: days, endDate: startDate ? addWorkDays(startDate, days, holidays) : '' };
+}
+
+export function scheduleSpanFromEnd(start: string, end: string, holidays: Iterable<string>): { startDate: string; workDays: number; endDate: string } {
+  const startDate = start ? nextWorkday(start, holidays) : start;
+  const picked = !end || (startDate && end < startDate) ? startDate : end;
+  const workDays = workDaysBetween(startDate, picked, holidays);
+  return { startDate, workDays, endDate: startDate ? addWorkDays(startDate, workDays, holidays) : picked };
+}
+
 function nthWeekday(year: number, month: number, weekday: number, nth: number): string {
   const date = new Date(year, month, 1);
   const delta = (weekday - date.getDay() + 7) % 7;
