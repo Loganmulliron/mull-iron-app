@@ -8,9 +8,11 @@ import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { downloadExport, emailExport } from '@/lib/exportFile';
 import { loadAllForecasts } from '@/lib/weather';
+import { usePlans } from '@/lib/plans';
 import { theme } from '@/lib/theme';
 import { filterOfficeJobs, sortOfficeJobs, type OfficeBoard, type OfficeJob, type SortKey } from '../../../shared/desktop';
 import { exportAllowed } from '../../../shared/reports';
+import type { JobForecast } from '../../../shared/weather';
 
 const COLUMNS: { key: SortKey; label: string; width: number }[] = [
   { key: 'jobNumber', label: 'Job', width: 88 },
@@ -30,6 +32,7 @@ export function OfficeHome() {
   const router = useRouter();
   const { token, view } = useAuth();
   const filters = useDesktopFilters();
+  const { plans } = usePlans();
   const [board, setBoard] = useState<OfficeBoard | null>(null);
   const [error, setError] = useState('');
   const [sortKey, setSortKey] = useState<SortKey>('jobNumber');
@@ -40,21 +43,13 @@ export function OfficeHome() {
     if (!token) return;
     let cancelled = false;
     void api<OfficeBoard>('/api/office/dashboard', { token })
-      .then(async (data) => {
-        const forecasts = await loadAllForecasts().catch(() => null);
+      .then((data) => {
         if (cancelled) return;
-        if (!forecasts) {
-          setBoard(data);
-          return;
-        }
-        const jobs = data.jobs.map((job) => {
-          const cast = forecasts.find((item) => item.jobNumber === job.jobNumber);
-          if (!cast) return job;
-          const wind = `${cast.level === 'stop' ? 'Stop' : cast.level === 'caution' ? 'Caution' : 'OK'} · ${cast.sustainedMph ?? '—'} mph`;
-          return { ...job, wind, windLevel: cast.level, rainChance: cast.precipChance };
-        });
-        const windAlerts = jobs.filter((job) => job.windLevel === 'caution' || job.windLevel === 'stop').length;
-        setBoard({ ...data, jobs, kpis: { ...data.kpis, windAlerts } });
+        setBoard(data);
+        void loadAllForecasts(undefined, plans).then((forecasts) => {
+          if (cancelled || !forecasts) return;
+          setBoard((current) => mergeForecasts(current ?? data, forecasts));
+        }).catch(() => undefined);
       })
       .catch((err) => {
         if (!cancelled) setError(errorText(err));
@@ -62,7 +57,7 @@ export function OfficeHome() {
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, plans]);
 
   const rows = useMemo(() => {
     const filtered = (board?.jobs ?? []).filter((job) => {
@@ -162,6 +157,17 @@ export function OfficeHome() {
       </View>
     </ScrollView>
   );
+}
+
+function mergeForecasts(board: OfficeBoard, forecasts: JobForecast[]): OfficeBoard {
+  const jobs = board.jobs.map((job) => {
+    const cast = forecasts.find((item) => item.jobNumber === job.jobNumber);
+    if (!cast) return job;
+    const wind = `${cast.level === 'stop' ? 'Stop' : cast.level === 'caution' ? 'Caution' : 'OK'} · ${cast.sustainedMph ?? '—'} mph`;
+    return { ...job, wind, windLevel: cast.level, rainChance: cast.precipChance };
+  });
+  const windAlerts = jobs.filter((job) => job.windLevel === 'caution' || job.windLevel === 'stop').length;
+  return { ...board, jobs, kpis: { ...board.kpis, windAlerts } };
 }
 
 function JobLine({ job, onPress }: { job: OfficeJob; onPress: () => void }) {

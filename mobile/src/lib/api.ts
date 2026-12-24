@@ -37,6 +37,37 @@ type Options = {
   timeoutMs?: number;
 };
 
+const GET_TTL_MS = 30_000;
+const getCache = new Map<string, { at: number; data: unknown }>();
+const getInflight = new Map<string, Promise<unknown>>();
+
+export function clearApiCache(): void {
+  getCache.clear();
+  getInflight.clear();
+}
+
+function methodOf(options: Options): string {
+  return (options.method ?? 'GET').toUpperCase();
+}
+
+function cacheKey(path: string, options: Options): string {
+  return `${path}::${options.token ?? ''}::${getActiveView() ?? ''}`;
+}
+
+function cachedGet<T>(key: string): T | null {
+  const row = getCache.get(key);
+  if (!row) return null;
+  if (Date.now() - row.at >= GET_TTL_MS) {
+    getCache.delete(key);
+    return null;
+  }
+  return cloneCache(row.data) as T;
+}
+
+function cloneCache<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
 async function request(path: string, options: Options = {}): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 8000);
@@ -64,13 +95,14 @@ function needsPinConfirm(status: number, message: string): boolean {
   return status === 401 && message.includes('Confirm with your PIN');
 }
 
-export async function api<T>(path: string, options: Options = {}): Promise<T> {
+async function readApi<T>(path: string, options: Options): Promise<T> {
   if (isDemoMode()) {
     const result = await Promise.resolve(handleDemo(path, options));
     const data = (result.json ?? {}) as { error?: string; errors?: string[] };
     if (result.status === 401 && String(data.error ?? '').includes('session has ended')) {
       await clearAuth();
       await clearOfflineCache();
+      clearApiCache();
     }
     if (needsPinConfirm(result.status, String(data.error ?? '')) && !options.stepUpPin) {
       const pin = await requestStepUpPin();
@@ -101,6 +133,30 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
     throw new ApiError(response.status, data.error || `Request failed (${response.status}).`, data.errors);
   }
   return data as T;
+}
+
+export async function api<T>(path: string, options: Options = {}): Promise<T> {
+  const method = methodOf(options);
+  if (method !== 'GET') {
+    const data = await readApi<T>(path, options);
+    clearApiCache();
+    return data;
+  }
+  const key = cacheKey(path, options);
+  const hit = cachedGet<T>(key);
+  if (hit != null) return hit;
+  const pending = getInflight.get(key);
+  if (pending) return pending as Promise<T>;
+  const promise = readApi<T>(path, options).then((data) => {
+    getCache.set(key, { at: Date.now(), data: cloneCache(data) });
+    getInflight.delete(key);
+    return data;
+  }).catch((error) => {
+    getInflight.delete(key);
+    throw error;
+  });
+  getInflight.set(key, promise);
+  return promise;
 }
 
 export async function apiText(path: string, token: string): Promise<string> {

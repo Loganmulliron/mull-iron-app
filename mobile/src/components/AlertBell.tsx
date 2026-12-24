@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { api } from '@/lib/api';
 import { useCompany } from '@/lib/company';
@@ -27,13 +27,16 @@ export function AlertBell() {
   const [notes, setNotes] = useState<Note[]>([]);
   const [open, setOpen] = useState(false);
   const [preview, setPreview] = useState<Note | null>(null);
+  const loadedAt = useRef(0);
   const show = view === 'projectManager' || view === 'fieldSuperintendent' || view === 'foreman';
 
-  async function loadNotes() {
+  async function loadNotes(force = false) {
     if (!token || !show) return;
+    if (!force && Date.now() - loadedAt.current < 15_000) return;
     try {
       const data = await api<{ notifications: Note[] }>('/api/notifications', { token });
       setNotes(data.notifications);
+      loadedAt.current = Date.now();
     } catch {
       setNotes([]);
     }
@@ -52,6 +55,7 @@ export function AlertBell() {
         try {
           await api(`/api/notifications/${note.id}/read`, { method: 'POST', token });
           setNotes((current) => current.map((item) => (item.id === note.id ? { ...item, readAt: new Date().toISOString() } : item)));
+          loadedAt.current = 0;
         } catch {
           // Keep the inbox usable if marking read fails.
         }
@@ -69,7 +73,7 @@ export function AlertBell() {
         testID="alert-bell"
         onPress={() => {
           setOpen((value) => !value);
-          void loadNotes();
+          void loadNotes(true);
         }}
         style={{ alignSelf: 'flex-start', borderWidth: 1, borderColor: theme.line, backgroundColor: theme.white, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 }}
       >

@@ -6,6 +6,7 @@ import { Button, ErrorText, TextField, TopBar } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { loadAllForecasts } from '@/lib/weather';
+import { usePlans } from '@/lib/plans';
 import { theme } from '@/lib/theme';
 import { DEFAULT_DIGEST, DEFAULT_WIND, isFieldSuperintendent, type WindLimits } from '../../../../shared/compliance';
 import type { JobForecast } from '../../../../shared/weather';
@@ -42,6 +43,7 @@ function flagColor(level: JobForecast['level']) {
 }
 
 function Digest({ token, admin }: { token: string; admin: boolean }) {
+  const { plans } = usePlans();
   const [limits, setLimits] = useState<WindLimits>(DEFAULT_WIND);
   const [time, setTime] = useState(DEFAULT_DIGEST.time);
   const [rows, setRows] = useState<JobForecast[] | null>(null);
@@ -49,7 +51,7 @@ function Digest({ token, admin }: { token: string; admin: boolean }) {
   const [note, setNote] = useState('');
 
   async function load(next = limits) {
-    const forecasts = await loadAllForecasts(next);
+    const forecasts = await loadAllForecasts(next, plans);
     setRows(forecasts);
     if (!forecasts) setError('Weather is offline. Try again when you have a signal.');
     else setError('');
@@ -67,7 +69,7 @@ function Digest({ token, admin }: { token: string; admin: boolean }) {
         setError(errorText(err));
       }
     })();
-  }, [token]);
+  }, [token, plans]);
 
   async function saveSettings() {
     try {
