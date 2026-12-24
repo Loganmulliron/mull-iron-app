@@ -1,4 +1,4 @@
-import { Stack } from 'expo-router';
+import { Slot, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import type { ReactNode } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -19,6 +19,12 @@ function Frame({ children }: { children: ReactNode }) {
   return <DesktopShell>{children}</DesktopShell>;
 }
 
+function Routes() {
+  const desktop = useDesktop();
+  if (desktop) return <Slot />;
+  return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }} />;
+}
+
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
@@ -31,7 +37,7 @@ export default function RootLayout() {
               <StatusBar style="light" />
               <AppGate>
                 <Frame>
-                  <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }} />
+                  <Routes />
                 </Frame>
               </AppGate>
             </PlansProvider>

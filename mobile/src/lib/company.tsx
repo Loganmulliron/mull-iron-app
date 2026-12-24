@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '@/lib/api';
 import { applyBrand } from '@/lib/theme';
 import { readSecret, writeSecret } from '@/lib/storage';
@@ -53,7 +53,8 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  return <CompanyContext.Provider value={{ company, setCompany }}>{children}</CompanyContext.Provider>;
+  const value = useMemo(() => ({ company, setCompany }), [company]);
+  return <CompanyContext.Provider value={value}>{children}</CompanyContext.Provider>;
 }
 
 export function useCompany(): Company | null {

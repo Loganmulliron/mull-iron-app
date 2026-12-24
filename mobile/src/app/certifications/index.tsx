@@ -70,17 +70,17 @@ function Book({ token, userId, coordinator, admin, showOnboarding, desktop }: { 
   const [onboarding, setOnboarding] = useState<{ workmaxId: string; name: string; onboardingStatus: string | null }[]>([]);
 
   async function reload() {
-    const data = await api<{ certifications: Certification[] }>('/api/certifications', { token });
+    const [data, directory, synced] = await Promise.all([
+      api<{ certifications: Certification[] }>('/api/certifications', { token }),
+      coordinator ? api<{ people: Person[] }>('/api/people', { token }) : Promise.resolve(null),
+      showOnboarding ? api<{ employees: { workmaxId: string; name: string; onboardingStatus: string | null }[] }>('/api/integrations/workmax/employees', { token }) : Promise.resolve(null),
+    ]);
     setCerts(data.certifications);
-    if (coordinator) {
-      const directory = await api<{ people: Person[] }>('/api/people', { token });
+    if (directory) {
       setPeople(directory.people);
       setPersonId((current) => current || directory.people[0]?.id || '');
     }
-    if (showOnboarding) {
-      const synced = await api<{ employees: { workmaxId: string; name: string; onboardingStatus: string | null }[] }>('/api/integrations/workmax/employees', { token });
-      setOnboarding(synced.employees.filter((person) => person.onboardingStatus === 'incomplete'));
-    }
+    if (synced) setOnboarding(synced.employees.filter((person) => person.onboardingStatus === 'incomplete'));
   }
 
   useEffect(() => {
