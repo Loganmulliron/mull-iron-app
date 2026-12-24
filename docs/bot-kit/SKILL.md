@@ -13,7 +13,7 @@ Shop → Deliveries is the schedule. Shop → Live board shows the same loads in
 
 The 13 columns are Job #, Project Name, Load, Trailer #, Status, Shipper / Carrier, Truck Type, Due Date, Delivery Time, Delivery Address, Site Contact(s), Site Contact Number(s), and PM.
 
-This is a delivery schedule. Statuses are Not started, Fabrication, Loading, Ready to Ship, Delivered, and the company's vendor pickup statuses. Hide Delivered is the normal view. Job pick fills address, contact, phone, and PM. A vendor stop can override those fields.
+This is a delivery schedule. Statuses are Not started, Fabrication, Loading, Ready to Ship, Delivered, and the company's vendor pickup statuses. Active is the default view and hides delivered loads. Delivered (N) shows delivered loads newest first, and marking a load Delivered shows an Undo banner. Job pick fills address, contact, phone, and PM. A vendor stop can override those fields.
 
 ## Authentication
 

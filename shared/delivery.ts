@@ -3,6 +3,83 @@ import { findPhones } from './phoneText';
 
 export const CORE_STATUSES = ['Not started', 'Fabrication', 'Loading', 'Ready to Ship', 'Delivered'] as const;
 export const TRUCK_TYPES = ['Trailer', 'Stake Bed', 'Pickup', 'Boom Truck'] as const;
+
+export type DeliveryTone = { bg: string; fg: string };
+
+const TRUCK_TONES = {
+  blue: { bg: '#DBEAFE', fg: '#1E40AF' },
+  amber: { bg: '#FEF3C7', fg: '#92400E' },
+  teal: { bg: '#CCFBF1', fg: '#115E59' },
+  purple: { bg: '#F3E8FF', fg: '#6B21A8' },
+  rose: { bg: '#FFE4E6', fg: '#9F1239' },
+  green: { bg: '#DCFCE7', fg: '#166534' },
+  slate: { bg: '#E0E7FF', fg: '#3730A3' },
+  blank: { bg: '#F3F4F6', fg: '#4B5563' },
+} as const;
+
+const TRUCK_HASH_TONES: DeliveryTone[] = [
+  { bg: '#E0F2FE', fg: '#075985' },
+  { bg: '#FCE7F3', fg: '#9D174D' },
+  { bg: '#FFEDD5', fg: '#9A3412' },
+  { bg: '#ECFCCB', fg: '#3F6212' },
+  { bg: '#EDE9FE', fg: '#5B21B6' },
+  { bg: '#CFFAFE', fg: '#155E75' },
+  { bg: '#FEE2E2', fg: '#991B1B' },
+  { bg: '#F1F5F9', fg: '#334155' },
+];
+
+function normalizeTruckType(value: string): string {
+  return value.trim().toLowerCase().replace(/[_/]+/g, ' ').replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function hashTruckTone(value: string): DeliveryTone {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return TRUCK_HASH_TONES[hash % TRUCK_HASH_TONES.length] ?? TRUCK_TONES.blank;
+}
+
+export function truckTypeTone(value: string): DeliveryTone {
+  const raw = normalizeTruckType(value);
+  if (!raw || raw === 'blank') return TRUCK_TONES.blank;
+  if (/\b(customer pickup|will call)\b/.test(raw)) return TRUCK_TONES.slate;
+  if (/\b(step deck|stepdeck|lowboy|rgn)\b/.test(raw)) return TRUCK_TONES.purple;
+  if (/\b(boom truck|crane truck|crane)\b/.test(raw) || raw.includes('boom')) return TRUCK_TONES.rose;
+  if (/\b(stake bed|stakebed)\b/.test(raw) || raw === 'stake') return TRUCK_TONES.amber;
+  if (/\bflat ?bed\b/.test(raw)) return TRUCK_TONES.teal;
+  if (/\b(pickup|van|box truck|boxtruck)\b/.test(raw)) return TRUCK_TONES.green;
+  if (/\b(trailer|semi|tractor trailer)\b/.test(raw)) return TRUCK_TONES.blue;
+  return hashTruckTone(raw);
+}
+
+const NAME_TONES: DeliveryTone[] = [
+  { bg: '#DBEAFE', fg: '#1E40AF' },
+  { bg: '#FEF3C7', fg: '#92400E' },
+  { bg: '#DCFCE7', fg: '#166534' },
+  { bg: '#F3E8FF', fg: '#6B21A8' },
+  { bg: '#FFE4E6', fg: '#9F1239' },
+  { bg: '#CCFBF1', fg: '#115E59' },
+  { bg: '#E0E7FF', fg: '#3730A3' },
+  { bg: '#FFEDD5', fg: '#9A3412' },
+  { bg: '#FCE7F3', fg: '#9D174D' },
+  { bg: '#E0F2FE', fg: '#075985' },
+  { bg: '#ECFCCB', fg: '#3F6212' },
+  { bg: '#F1F5F9', fg: '#334155' },
+];
+
+export function deliveryNameTone(value: string): DeliveryTone {
+  const raw = value.trim().toLowerCase();
+  if (!raw || raw === '(blank)') return TRUCK_TONES.blank;
+  let hash = 2166136261;
+  for (let index = 0; index < raw.length; index += 1) {
+    hash ^= raw.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return NAME_TONES[hash % NAME_TONES.length] ?? TRUCK_TONES.blank;
+}
+
 export const DEFAULT_VENDOR_STATUSES = ['At Galvanizer', 'To Pick Up - Galvanizer', 'To Pick Up - Coater'];
 
 export const DELIVERY_COLUMNS = [
@@ -156,6 +233,180 @@ export function fillFromJob(
 
 export function hideDelivered<T extends { status: string }>(rows: T[], hide: boolean): T[] {
   return hide ? rows.filter((row) => normalizeStatus(row.status) !== 'Delivered') : rows;
+}
+
+export type DeliveryListView = 'active' | 'delivered' | 'all';
+
+export function deliveriesForListView<T extends { status: string }>(rows: T[], view: DeliveryListView): T[] {
+  if (view === 'active') return hideDelivered(rows, true);
+  if (view === 'delivered') return rows.filter((row) => normalizeStatus(row.status) === 'Delivered');
+  return rows;
+}
+
+export type DeliveredSortLoad = {
+  deliveredAt?: string | null;
+  history?: { at?: string }[];
+  shipDate?: string;
+};
+
+export function deliveredNewestKey(load: DeliveredSortLoad): string {
+  if (load.deliveredAt) return load.deliveredAt;
+  const history = load.history ?? [];
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    if (history[index]?.at) return String(history[index].at);
+  }
+  return String(load.shipDate ?? '');
+}
+
+export function sortDeliveredNewestFirst<T extends DeliveredSortLoad>(rows: T[]): T[] {
+  return [...rows].sort((left, right) => deliveredNewestKey(right).localeCompare(deliveredNewestKey(left)));
+}
+
+export function withDeliveredStamp<T extends { status: string; deliveredAt?: string | null; deliveredBy?: string | null }>(
+  row: T,
+  previousStatus: string,
+  by: string,
+  at = new Date().toISOString(),
+): T {
+  const next = normalizeStatus(row.status);
+  const prev = normalizeStatus(previousStatus);
+  if (next === 'Delivered') {
+    if (prev === 'Delivered') return row;
+    return { ...row, deliveredAt: at, deliveredBy: by };
+  }
+  if (prev === 'Delivered') return { ...row, deliveredAt: null, deliveredBy: null };
+  return row;
+}
+
+export const BLANK_FILTER = '(Blank)';
+
+export const DELIVERY_FILTER_COLUMNS = [
+  'done',
+  'job',
+  'project',
+  'load',
+  'trailer',
+  'status',
+  'shipper',
+  'truck',
+  'due',
+  'time',
+  'address',
+  'contact',
+  'phone',
+  'pm',
+] as const;
+
+export type DeliveryFilterColumn = (typeof DELIVERY_FILTER_COLUMNS)[number];
+
+export type DeliveryColumnFilters = Partial<Record<DeliveryFilterColumn, string[]>>;
+
+export type DeliveryColumnSort = {
+  column: DeliveryFilterColumn;
+  dir: 'asc' | 'desc';
+};
+
+export type DeliveryFilterLoad = {
+  jobNumber: string;
+  jobName: string;
+  loadNumber: string;
+  trailer?: string;
+  truck?: string;
+  status: string;
+  shipper?: string;
+  truckType?: string;
+  shipDate: string;
+  deliveryTime?: string;
+  shipTime?: string;
+  deliveryAddress?: string;
+  siteContacts?: string;
+  siteContactPhones?: string;
+  pmName?: string;
+};
+
+export function deliveryColumnKind(column: DeliveryFilterColumn): 'text' | 'date' | 'number' {
+  if (column === 'due') return 'date';
+  if (column === 'time') return 'number';
+  return 'text';
+}
+
+export function deliveryColumnValue(load: DeliveryFilterLoad, column: DeliveryFilterColumn): string {
+  if (column === 'done') return normalizeStatus(load.status) === 'Delivered' ? 'Delivered' : 'Not delivered';
+  if (column === 'job') return load.jobNumber.trim();
+  if (column === 'project') return load.jobName.trim();
+  if (column === 'load') return load.loadNumber.trim();
+  if (column === 'trailer') return String(load.trailer || load.truck || '').trim();
+  if (column === 'status') return normalizeStatus(load.status);
+  if (column === 'shipper') return String(load.shipper ?? '').trim();
+  if (column === 'truck') return String(load.truckType ?? '').trim();
+  if (column === 'due') return String(load.shipDate ?? '').trim();
+  if (column === 'time') return deliveryTimeLabel(load.deliveryTime || load.shipTime);
+  if (column === 'address') return String(load.deliveryAddress ?? '').trim();
+  if (column === 'contact') return String(load.siteContacts ?? '').trim();
+  if (column === 'phone') return String(load.siteContactPhones ?? '').trim();
+  return String(load.pmName ?? '').trim();
+}
+
+export function deliveryFilterLabel(value: string): string {
+  return value ? value : BLANK_FILTER;
+}
+
+export function uniqueDeliveryColumnValues(rows: DeliveryFilterLoad[], column: DeliveryFilterColumn): string[] {
+  const values = new Set<string>();
+  let blank = false;
+  for (const row of rows) {
+    const value = deliveryColumnValue(row, column);
+    if (!value) blank = true;
+    else values.add(value);
+  }
+  const sorted = [...values].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+  return blank ? [...sorted, BLANK_FILTER] : sorted;
+}
+
+export function activeDeliveryFilterCount(filters: DeliveryColumnFilters): number {
+  return DELIVERY_FILTER_COLUMNS.filter((column) => Array.isArray(filters[column])).length;
+}
+
+function compareDeliveryValues(left: string, right: string, column: DeliveryFilterColumn, dir: 'asc' | 'desc'): number {
+  const leftBlank = !left;
+  const rightBlank = !right;
+  if (leftBlank || rightBlank) {
+    if (leftBlank && rightBlank) return 0;
+    const blankOrder = leftBlank ? 1 : -1;
+    return dir === 'asc' ? blankOrder : -blankOrder;
+  }
+  let result = 0;
+  if (column === 'due') result = left.localeCompare(right);
+  else if (column === 'time') {
+    const leftMin = deliveryMinutes(left);
+    const rightMin = deliveryMinutes(right);
+    if (leftMin != null && rightMin != null) result = leftMin - rightMin;
+    else result = left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' });
+  } else {
+    const leftNum = Number(left);
+    const rightNum = Number(right);
+    if (left !== '' && right !== '' && Number.isFinite(leftNum) && Number.isFinite(rightNum) && /^-?\d+(\.\d+)?$/.test(left) && /^-?\d+(\.\d+)?$/.test(right)) {
+      result = leftNum - rightNum;
+    } else {
+      result = left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' });
+    }
+  }
+  return dir === 'asc' ? result : -result;
+}
+
+export function applyDeliveryColumnFilters<T extends DeliveryFilterLoad>(
+  rows: T[],
+  filters: DeliveryColumnFilters,
+  sort: DeliveryColumnSort | null = null,
+): T[] {
+  const next = rows.filter((row) => DELIVERY_FILTER_COLUMNS.every((column) => {
+    const selected = filters[column];
+    if (!selected) return true;
+    const label = deliveryFilterLabel(deliveryColumnValue(row, column));
+    return selected.includes(label);
+  }));
+  if (!sort) return next;
+  return [...next].sort((a, b) => compareDeliveryValues(deliveryColumnValue(a, sort.column), deliveryColumnValue(b, sort.column), sort.column, sort.dir));
 }
 
 export function deliverySearchText(load: {
