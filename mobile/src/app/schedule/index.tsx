@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { Button, ErrorText, TopBar } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
@@ -40,6 +40,7 @@ export default function ScheduleScreen() {
   const [holidays, setHolidays] = useState<ScheduleHoliday[]>([]);
   const [categories, setCategories] = useState<ScheduleCategory[]>([]);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const collapseTouched = useRef(false);
   const [zoom, setZoom] = useState<ScheduleZoom>('week');
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [contract, setContract] = useState(false);
@@ -55,7 +56,6 @@ export default function ScheduleScreen() {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropId, setDropId] = useState<string | null>(null);
   const [picker, setPicker] = useState<string | null>(null);
-  const [hover, setHover] = useState<ScheduleTask | null>(null);
   const [holidayOpen, setHolidayOpen] = useState(false);
   const [holidayDraft, setHolidayDraft] = useState('');
   const [preview, setPreview] = useState('');
@@ -71,6 +71,31 @@ export default function ScheduleScreen() {
     setTasks(data.tasks);
     setHolidays(data.holidays);
     setCategories(data.categories);
+    collapseIfHuge(data.tasks);
+  }
+
+  function collapseIfHuge(nextTasks: ScheduleTask[]) {
+    if (collapseTouched.current) return;
+    const rows = activeScheduleRows(nextTasks);
+    if (rows.length <= 150) return;
+    const next: Record<string, boolean> = {};
+    for (const task of rows) {
+      if (task.level === 1) next[task.jobNumber] = true;
+    }
+    setCollapsed(next);
+  }
+
+  function setAllCollapsed(value: boolean) {
+    collapseTouched.current = true;
+    if (!value) {
+      setCollapsed({});
+      return;
+    }
+    const next: Record<string, boolean> = {};
+    for (const task of tasks) {
+      if (task.level === 1) next[task.jobNumber] = true;
+    }
+    setCollapsed(next);
   }
 
   useEffect(() => {
@@ -148,7 +173,7 @@ export default function ScheduleScreen() {
       if (category && canonicalCategory(task.category, categories) !== category) return false;
       if (query && !`${task.task} ${task.jobNumber} ${task.assignedTo}`.toLowerCase().includes(query.trim().toLowerCase())) return false;
       if (overdueOnly && !isOverdue(task, today)) return false;
-      if (collapsed[task.jobNumber]) return false;
+      if (!job && !pm && !category && !query && !overdueOnly && collapsed[task.jobNumber]) return false;
       return true;
     });
   }, [active, job, pm, category, query, overdueOnly, collapsed, today, categories]);
@@ -281,6 +306,32 @@ export default function ScheduleScreen() {
     if (!iso) return 0;
     return Math.round((new Date(`${iso}T00:00:00`).getTime() - new Date(`${span.start}T00:00:00`).getTime()) / 86400000);
   }
+  function toggleJob(jobNumber: string) {
+    collapseTouched.current = true;
+    setCollapsed((current) => ({ ...current, [jobNumber]: !current[jobNumber] }));
+  }
+  function pickColor(id: string) {
+    setPicker((current) => (current === id ? null : id));
+  }
+  function cancelEdit() {
+    setEditing(null);
+  }
+  function saveEdit() {
+    void saveCell();
+  }
+  function addAfter(jobNumber: string, afterId: string) {
+    void add(2, jobNumber, afterId);
+  }
+  function openTask(task: ScheduleTask) {
+    setSelected(task);
+    setDraft({ ...task });
+  }
+  function hideTask(task: ScheduleTask) {
+    void hideRow(task, true);
+  }
+  function selectTask(task: ScheduleTask) {
+    setSelected(task);
+  }
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -292,6 +343,8 @@ export default function ScheduleScreen() {
           {(['day', 'week', 'month', 'quarter'] as ScheduleZoom[]).map((item) => <Chip key={item} testID={`schedule-zoom-${item}`} label={item === 'day' ? 'Daily' : item === 'week' ? 'Weekly' : item === 'month' ? 'Monthly' : 'Quarterly'} active={zoom === item} onPress={() => setZoom(item)} />)}
           <Chip testID="schedule-overdue" label={overdueOnly ? 'Show Overdue: on' : 'Show Overdue'} active={overdueOnly} onPress={() => setOverdueOnly((value) => !value)} />
           <Chip testID="schedule-contract" label={contract ? 'Display Contract: on' : 'Display Contract'} active={contract} onPress={() => setContract((value) => !value)} />
+          <Chip testID="schedule-expand-all" label="Expand all" active={false} onPress={() => setAllCollapsed(false)} />
+          <Chip testID="schedule-collapse-all" label="Collapse all" active={false} onPress={() => setAllCollapsed(true)} />
           <Chip testID="schedule-hidden" label={`Hidden (${hiddenRows.length})`} active={hiddenOpen} onPress={() => setHiddenOpen(true)} />
           {jobs.map((item) => <Chip key={item} label={item} active={job === item} onPress={() => setJob(job === item ? '' : item)} />)}
           {pms.map((item) => <Chip key={item} label={item} active={pm === item} onPress={() => setPm(pm === item ? '' : item)} />)}
@@ -327,6 +380,7 @@ export default function ScheduleScreen() {
               void api<{ tasks: ScheduleTask[]; holidays: ScheduleHoliday[] }>('/api/schedule/import', { method: 'POST', token, body: { xlsxBase64: pendingFile } }).then((data) => {
                 setTasks(data.tasks);
                 setHolidays(data.holidays);
+                collapseIfHuge(data.tasks);
                 setPreview('');
               }).catch((err) => setError(errorText(err)));
             }} />
@@ -353,118 +407,36 @@ export default function ScheduleScreen() {
           </View>
         ) : null}
         {desktop ? (
-          <View testID="schedule-gantt" style={{ borderWidth: 1, borderColor: theme.line, backgroundColor: theme.white }}>
-            <ScrollView style={{ maxHeight: 620 }}>
-              <View style={{ flexDirection: 'row' }}>
-                <View style={{ width: LEFT }}>
-                  <View style={{ height: headerHeight, flexDirection: 'row', alignItems: 'flex-end', backgroundColor: '#F3F4F6', borderBottomWidth: 1, borderColor: theme.line, paddingBottom: 4 }}>
-                    {[['', 22], ['', 22], ['WBS', 40], ['Task', 128], ['Color', 52], ['Tons', 40], ['PM', 56], ['Start', 62], ['Days', 40], ['End', 62], ['%', 32], ['', 92]].map(([label, size], index) => (
-                      <Text key={`${label}-${index}`} style={{ width: Number(size), fontWeight: '800', fontSize: 11, paddingLeft: 2 }}>{label}</Text>
-                    ))}
-                  </View>
-                  {visible.map((task) => (
-                    <View
-                      key={task.id}
-                      testID={`schedule-line-${task.id}`}
-                      // @ts-expect-error web data attribute for drag targets
-                      dataSet={{ scheduleId: task.id }}
-                      style={{ height: ROW, flexDirection: 'row', alignItems: 'center', backgroundColor: dropId === task.id ? '#DBEAFE' : task.level === 1 ? '#F3F4F6' : theme.white, borderBottomWidth: dropId === task.id ? 2 : 1, borderColor: dropId === task.id ? theme.blue : theme.line }}
-                    >
-                      <View
-                        testID={`schedule-grip-${displayWbs.get(task.id) ?? task.wbs}`}
-                        ref={(node) => {
-                          if (!editable || !node || typeof window === 'undefined') return;
-                          const el = node as unknown as HTMLElement;
-                          el.style.cursor = 'grab';
-                          el.onpointerdown = (event) => {
-                            event.preventDefault();
-                            dragRef.current = task.id;
-                            setDragId(task.id);
-                          };
-                        }}
-                        style={{ width: 22, alignItems: 'center' }}
-                      >
-                        <Text style={{ fontSize: 12, color: theme.muted }}>⋮⋮</Text>
-                      </View>
-                      <Pressable testID={task.level === 1 ? `schedule-collapse-${task.jobNumber}` : undefined} disabled={task.level !== 1} onPress={() => setCollapsed((current) => ({ ...current, [task.jobNumber]: !current[task.jobNumber] }))} style={{ width: 22, alignItems: 'center' }}>
-                        <Text style={{ fontSize: 12 }}>{task.level === 1 ? (collapsed[task.jobNumber] ? '▸' : '▾') : ''}</Text>
-                      </Pressable>
-                      <Text testID={`schedule-row-${displayWbs.get(task.id) ?? task.wbs}`} style={{ width: 40, fontWeight: task.level === 1 ? '800' : '600', fontSize: 12 }}>{displayWbs.get(task.id) ?? task.wbs}</Text>
-                      <EditableCell task={{ ...task, wbs: displayWbs.get(task.id) ?? task.wbs }} field="task" width={128} display={task.task} editable={editable && task.level === 2} editing={editing} setEditing={setEditing} onSave={() => void saveCell()} onCancel={() => setEditing(null)} />
-                      <Pressable testID={`schedule-color-${displayWbs.get(task.id) ?? task.wbs}`} disabled={!editable || task.level === 1} onPress={() => setPicker(picker === task.id ? null : task.id)} style={{ width: 52, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                        <View style={{ width: 14, height: 14, borderRadius: 3, backgroundColor: barColor(task, categories) }} />
-                        <Text style={{ fontWeight: '800', fontSize: 12 }}>{task.level === 1 ? 'K' : categoryCode(task.category, categories)}</Text>
-                      </Pressable>
-                      <EditableCell task={{ ...task, wbs: displayWbs.get(task.id) ?? task.wbs }} field="tons" width={40} display={task.tons == null ? '' : String(task.tons)} editable={editable && task.level === 2} editing={editing} setEditing={setEditing} onSave={() => void saveCell()} onCancel={() => setEditing(null)} />
-                      <EditableCell task={{ ...task, wbs: displayWbs.get(task.id) ?? task.wbs }} field="assignedTo" width={56} display={task.assignedTo.split(' ')[0]} editable={editable && task.level === 2} editing={editing} setEditing={setEditing} onSave={() => void saveCell()} onCancel={() => setEditing(null)} />
-                      <EditableCell task={{ ...task, wbs: displayWbs.get(task.id) ?? task.wbs }} field="startDate" width={62} display={formatShortDate(task.startDate)} editValue={task.startDate} editable={editable && task.level === 2} editing={editing} setEditing={setEditing} onSave={() => void saveCell()} onCancel={() => setEditing(null)} />
-                      <EditableCell task={{ ...task, wbs: displayWbs.get(task.id) ?? task.wbs }} field="workDays" width={40} display={String(task.workDays)} editable={editable && task.level === 2} editing={editing} setEditing={setEditing} onSave={() => void saveCell()} onCancel={() => setEditing(null)} />
-                      <Text style={{ width: 62, fontSize: 11, color: isOverdue(task, today) ? theme.red : theme.ink }}>{formatShortDate(task.endDate)}</Text>
-                      <EditableCell task={{ ...task, wbs: displayWbs.get(task.id) ?? task.wbs }} field="percentDone" width={32} display={String(task.percentDone)} editable={editable && task.level === 2} editing={editing} setEditing={setEditing} onSave={() => void saveCell()} onCancel={() => setEditing(null)} />
-                      {editable ? (
-                        <View style={{ width: 92, flexDirection: 'row', gap: 2 }}>
-                          <Pressable testID={`schedule-insert-${displayWbs.get(task.id) ?? task.wbs}`} onPress={() => void add(2, task.jobNumber, task.id)} style={iconBtn}><Text style={iconText}>+</Text></Pressable>
-                          {task.level === 2 ? <Pressable testID={`schedule-edit-${displayWbs.get(task.id) ?? task.wbs}`} onPress={() => { setSelected(task); setDraft({ ...task }); }} style={iconBtn}><Text style={iconText}>✎</Text></Pressable> : null}
-                          <Pressable testID={`schedule-hide-${displayWbs.get(task.id) ?? task.wbs}`} onPress={() => void hideRow(task, true)} style={hideBtn}><Text style={iconText}>Hide</Text></Pressable>
-                        </View>
-                      ) : <View style={{ width: 92 }} />}
-                    </View>
-                  ))}
-                </View>
-                <ScrollView horizontal style={{ flex: 1 }}>
-                  <View style={{ width: chartWidth }}>
-                    <HeaderRows header={header} dayWidth={dayWidth} zoom={zoom} height={headerHeight} today={today} spanStart={span.start} holidays={holidaySet} />
-                    {visible.map((task) => {
-                      const left = Math.max(0, dayOffset(task.startDate)) * dayWidth;
-                      const barDays = Math.max(1, dayOffset(task.endDate) - dayOffset(task.startDate) + 1);
-                      const bar = Math.max(dayWidth, barDays * dayWidth);
-                      const todayLeft = dayOffset(today) * dayWidth;
-                      const milestone = task.level === 2 && isMilestone(task.category, categories);
-                      return (
-                        <Pressable
-                          key={task.id}
-                          onHoverIn={() => setHover(task)}
-                          onHoverOut={() => setHover((current) => current?.id === task.id ? null : current)}
-                          onPress={() => task.level === 2 && setSelected(task)}
-                          style={{ height: ROW, borderBottomWidth: 1, borderColor: theme.line }}
-                        >
-                          {header.days.map((day, index) => (
-                            (isWeekend(day) || holidaySet.has(day)) ? <View key={day} style={{ position: 'absolute', left: index * dayWidth, top: 0, bottom: 0, width: dayWidth, backgroundColor: holidaySet.has(day) ? '#FDE68A' : '#F3F4F6' }} /> : null
-                          ))}
-                          {header.columnDays.map((spanDays, index) => {
-                            const leftEdge = header.columnDays.slice(0, index).reduce((sum, item) => sum + item, 0) * dayWidth;
-                            return <View key={`grid-${leftEdge}`} style={{ position: 'absolute', left: leftEdge, top: 0, bottom: 0, width: 1, backgroundColor: '#E5E7EB' }} />;
-                          })}
-                          {todayLeft >= 0 ? <View style={{ position: 'absolute', left: todayLeft, top: 0, bottom: 0, width: 2, backgroundColor: theme.red }} /> : null}
-                          {contract && task.contractStart ? <View style={{ position: 'absolute', left: Math.max(0, dayOffset(task.contractStart)) * dayWidth, top: 28, width: Math.max(dayWidth, (dayOffset(task.contractEnd || task.contractStart) - dayOffset(task.contractStart) + 1) * dayWidth), height: 3, backgroundColor: theme.ink }} /> : null}
-                          {milestone ? (
-                            <View style={{ position: 'absolute', left: left + dayWidth / 2 - 7, top: 10, width: 14, height: 14, backgroundColor: barColor(task, categories), transform: [{ rotate: '45deg' }] }} />
-                          ) : (
-                            <View style={{ position: 'absolute', left, top: 8, width: bar, height: 16, backgroundColor: barColor(task, categories), borderRadius: 3, borderWidth: isOverdue(task, today) ? 2 : 0, borderColor: theme.red, overflow: 'hidden' }}>
-                              <View style={{ width: `${task.percentDone}%`, height: 16, backgroundColor: 'rgba(255,255,255,0.35)' }} />
-                            </View>
-                          )}
-                          <Text style={{ position: 'absolute', left: left + bar + 6, top: 8, fontSize: 10, color: theme.ink }}>{formatDateRange(task.startDate, task.endDate)} · {task.percentDone}%</Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </ScrollView>
-              </View>
-            </ScrollView>
-            {hover ? (
-              <View testID="schedule-tooltip" style={{ position: 'absolute', right: 12, top: headerHeight + 8, width: 260, backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 8, padding: 8, gap: 2 }}>
-                <Text style={{ fontWeight: '800' }}>{hover.task}</Text>
-                <Text style={{ fontSize: 12 }}>Job # {hover.jobNumber}</Text>
-                <Text style={{ fontSize: 12 }}>{formatMonthDay(hover.startDate)} → {formatMonthDay(hover.endDate)}</Text>
-                <Text style={{ fontSize: 12 }}>Work days {hover.workDays} · Calendar days {hover.calendarDays}</Text>
-                <Text style={{ fontSize: 12 }}>Tons {hover.tons ?? '—'} · PM {hover.assignedTo || '—'}</Text>
-                <Text style={{ fontSize: 12 }}>{hover.percentDone}% done</Text>
-                <Text style={{ fontSize: 12 }}>Predecessors {hover.predecessors || '—'}</Text>
-                <Text style={{ fontSize: 12 }}>Contract {hover.contractStart ? `${formatMonthDay(hover.contractStart)} → ${formatMonthDay(hover.contractEnd)}` : '—'}</Text>
-              </View>
-            ) : null}
-          </View>
+          <GanttBoard
+            visible={visible}
+            displayWbs={displayWbs}
+            dropId={dropId}
+            collapsed={collapsed}
+            editing={editing}
+            editable={editable}
+            categories={categories}
+            today={today}
+            header={header}
+            headerHeight={headerHeight}
+            dayWidth={dayWidth}
+            chartWidth={chartWidth}
+            zoom={zoom}
+            spanStart={span.start}
+            holidaySet={holidaySet}
+            contract={contract}
+            dragRef={dragRef}
+            onDrag={setDragId}
+            onToggle={toggleJob}
+            onPick={pickColor}
+            onEdit={setEditing}
+            onSave={saveEdit}
+            onCancelEdit={cancelEdit}
+            onAdd={addAfter}
+            onOpen={openTask}
+            onHide={hideTask}
+            onSelect={selectTask}
+            dayOffset={dayOffset}
+          />
         ) : visible.map((task) => (
           <Pressable key={task.id} onPress={() => task.level === 1 ? setCollapsed((current) => ({ ...current, [task.jobNumber]: !current[task.jobNumber] })) : setSelected(task)} style={{ backgroundColor: theme.white, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: isOverdue(task, today) ? theme.red : theme.line, gap: 4 }}>
             <Text style={{ fontWeight: '800' }}>{task.wbs} · {task.task}</Text>
@@ -573,6 +545,337 @@ export default function ScheduleScreen() {
     </View>
   );
 }
+
+const GanttBoard = memo(function GanttBoard({
+  visible,
+  displayWbs,
+  dropId,
+  collapsed,
+  editing,
+  editable,
+  categories,
+  today,
+  header,
+  headerHeight,
+  dayWidth,
+  chartWidth,
+  zoom,
+  spanStart,
+  holidaySet,
+  contract,
+  dragRef,
+  onDrag,
+  onToggle,
+  onPick,
+  onEdit,
+  onSave,
+  onCancelEdit,
+  onAdd,
+  onOpen,
+  onHide,
+  onSelect,
+  dayOffset,
+}: {
+  visible: ScheduleTask[];
+  displayWbs: Map<string, string>;
+  dropId: string | null;
+  collapsed: Record<string, boolean>;
+  editing: { id: string; field: EditField; value: string } | null;
+  editable: boolean;
+  categories: ScheduleCategory[];
+  today: string;
+  header: ReturnType<typeof ganttHeader>;
+  headerHeight: number;
+  dayWidth: number;
+  chartWidth: number;
+  zoom: ScheduleZoom;
+  spanStart: string;
+  holidaySet: Set<string>;
+  contract: boolean;
+  dragRef: { current: string | null };
+  onDrag: (id: string) => void;
+  onToggle: (jobNumber: string) => void;
+  onPick: (id: string) => void;
+  onEdit: (next: { id: string; field: EditField; value: string } | null) => void;
+  onSave: () => void;
+  onCancelEdit: () => void;
+  onAdd: (jobNumber: string, afterId: string) => void;
+  onOpen: (task: ScheduleTask) => void;
+  onHide: (task: ScheduleTask) => void;
+  onSelect: (task: ScheduleTask) => void;
+  dayOffset: (iso: string) => number;
+}) {
+  const [hover, setHover] = useState<ScheduleTask | null>(null);
+  return (
+    <View testID="schedule-gantt" style={{ borderWidth: 1, borderColor: theme.line, backgroundColor: theme.white }}>
+      <ScrollView style={{ maxHeight: 620 }}>
+        <View style={{ flexDirection: 'row' }}>
+          <View style={{ width: LEFT }}>
+            <View style={{ height: headerHeight, flexDirection: 'row', alignItems: 'flex-end', backgroundColor: '#F3F4F6', borderBottomWidth: 1, borderColor: theme.line, paddingBottom: 4 }}>
+              {[['', 22], ['', 22], ['WBS', 40], ['Task', 128], ['Color', 52], ['Tons', 40], ['PM', 56], ['Start', 62], ['Days', 40], ['End', 62], ['%', 32], ['', 92]].map(([label, size], index) => (
+                <Text key={`${label}-${index}`} style={{ width: Number(size), fontWeight: '800', fontSize: 11, paddingLeft: 2 }}>{label}</Text>
+              ))}
+            </View>
+            {visible.map((task) => (
+              <ScheduleLeftRow
+                key={task.id}
+                task={task}
+                wbs={displayWbs.get(task.id) ?? task.wbs}
+                drop={dropId === task.id}
+                collapsed={Boolean(collapsed[task.jobNumber])}
+                editing={editing}
+                editable={editable}
+                categories={categories}
+                today={today}
+                dragRef={dragRef}
+                onDrag={onDrag}
+                onToggle={onToggle}
+                onPick={onPick}
+                onEdit={onEdit}
+                onSave={onSave}
+                onCancelEdit={onCancelEdit}
+                onAdd={onAdd}
+                onOpen={onOpen}
+                onHide={onHide}
+              />
+            ))}
+          </View>
+          <ScrollView horizontal style={{ flex: 1 }}>
+            <View style={{ width: chartWidth }}>
+              <HeaderRows header={header} dayWidth={dayWidth} zoom={zoom} height={headerHeight} today={today} spanStart={spanStart} holidays={holidaySet} />
+              <View style={{ position: 'relative' }}>
+                <TimelineBackdrop
+                  days={header.days}
+                  columnDays={header.columnDays}
+                  dayWidth={dayWidth}
+                  holidaySet={holidaySet}
+                  todayOffset={dayOffset(today)}
+                  height={visible.length * ROW}
+                />
+                {visible.map((task) => (
+                  <ScheduleBarRow
+                    key={task.id}
+                    task={task}
+                    categories={categories}
+                    today={today}
+                    dayWidth={dayWidth}
+                    contract={contract}
+                    dayOffset={dayOffset}
+                    onHover={setHover}
+                    onHoverOut={(id) => setHover((current) => (current?.id === id ? null : current))}
+                    onSelect={onSelect}
+                  />
+                ))}
+              </View>
+            </View>
+          </ScrollView>
+        </View>
+      </ScrollView>
+      {hover ? (
+        <View testID="schedule-tooltip" pointerEvents="none" style={{ position: 'absolute', right: 12, top: headerHeight + 8, width: 260, backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 8, padding: 8, gap: 2 }}>
+          <Text style={{ fontWeight: '800' }}>{hover.task}</Text>
+          <Text style={{ fontSize: 12 }}>Job # {hover.jobNumber}</Text>
+          <Text style={{ fontSize: 12 }}>{formatMonthDay(hover.startDate)} → {formatMonthDay(hover.endDate)}</Text>
+          <Text style={{ fontSize: 12 }}>Work days {hover.workDays} · Calendar days {hover.calendarDays}</Text>
+          <Text style={{ fontSize: 12 }}>Tons {hover.tons ?? '—'} · PM {hover.assignedTo || '—'}</Text>
+          <Text style={{ fontSize: 12 }}>{hover.percentDone}% done</Text>
+          <Text style={{ fontSize: 12 }}>Predecessors {hover.predecessors || '—'}</Text>
+          <Text style={{ fontSize: 12 }}>Contract {hover.contractStart ? `${formatMonthDay(hover.contractStart)} → ${formatMonthDay(hover.contractEnd)}` : '—'}</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+});
+
+const ScheduleLeftRow = memo(function ScheduleLeftRow({
+  task,
+  wbs,
+  drop,
+  collapsed,
+  editing,
+  editable,
+  categories,
+  today,
+  dragRef,
+  onDrag,
+  onToggle,
+  onPick,
+  onEdit,
+  onSave,
+  onCancelEdit,
+  onAdd,
+  onOpen,
+  onHide,
+}: {
+  task: ScheduleTask;
+  wbs: string;
+  drop: boolean;
+  collapsed: boolean;
+  editing: { id: string; field: EditField; value: string } | null;
+  editable: boolean;
+  categories: ScheduleCategory[];
+  today: string;
+  dragRef: { current: string | null };
+  onDrag: (id: string) => void;
+  onToggle: (jobNumber: string) => void;
+  onPick: (id: string) => void;
+  onEdit: (next: { id: string; field: EditField; value: string } | null) => void;
+  onSave: () => void;
+  onCancelEdit: () => void;
+  onAdd: (jobNumber: string, afterId: string) => void;
+  onOpen: (task: ScheduleTask) => void;
+  onHide: (task: ScheduleTask) => void;
+}) {
+  const rowTask = { ...task, wbs };
+  return (
+    <View
+      testID={`schedule-line-${task.id}`}
+      // @ts-expect-error web data attribute for drag targets
+      dataSet={{ scheduleId: task.id }}
+      style={{ height: ROW, flexDirection: 'row', alignItems: 'center', backgroundColor: drop ? '#DBEAFE' : task.level === 1 ? '#F3F4F6' : theme.white, borderBottomWidth: drop ? 2 : 1, borderColor: drop ? theme.blue : theme.line }}
+    >
+      <View
+        testID={`schedule-grip-${wbs}`}
+        ref={(node) => {
+          if (!editable || !node || typeof window === 'undefined') return;
+          const el = node as unknown as HTMLElement;
+          el.style.cursor = 'grab';
+          el.onpointerdown = (event) => {
+            event.preventDefault();
+            dragRef.current = task.id;
+            onDrag(task.id);
+          };
+        }}
+        style={{ width: 22, alignItems: 'center' }}
+      >
+        <Text style={{ fontSize: 12, color: theme.muted }}>⋮⋮</Text>
+      </View>
+      <Pressable testID={task.level === 1 ? `schedule-collapse-${task.jobNumber}` : undefined} disabled={task.level !== 1} onPress={() => onToggle(task.jobNumber)} style={{ width: 22, alignItems: 'center' }}>
+        <Text style={{ fontSize: 12 }}>{task.level === 1 ? (collapsed ? '▸' : '▾') : ''}</Text>
+      </Pressable>
+      <Text testID={`schedule-row-${wbs}`} style={{ width: 40, fontWeight: task.level === 1 ? '800' : '600', fontSize: 12 }}>{wbs}</Text>
+      <EditableCell task={rowTask} field="task" width={128} display={task.task} editable={editable && task.level === 2} editing={editing} setEditing={onEdit} onSave={onSave} onCancel={onCancelEdit} />
+      <Pressable testID={`schedule-color-${wbs}`} disabled={!editable || task.level === 1} onPress={() => onPick(task.id)} style={{ width: 52, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <View style={{ width: 14, height: 14, borderRadius: 3, backgroundColor: barColor(task, categories) }} />
+        <Text style={{ fontWeight: '800', fontSize: 12 }}>{task.level === 1 ? 'K' : categoryCode(task.category, categories)}</Text>
+      </Pressable>
+      <EditableCell task={rowTask} field="tons" width={40} display={task.tons == null ? '' : String(task.tons)} editable={editable && task.level === 2} editing={editing} setEditing={onEdit} onSave={onSave} onCancel={onCancelEdit} />
+      <EditableCell task={rowTask} field="assignedTo" width={56} display={task.assignedTo.split(' ')[0]} editable={editable && task.level === 2} editing={editing} setEditing={onEdit} onSave={onSave} onCancel={onCancelEdit} />
+      <EditableCell task={rowTask} field="startDate" width={62} display={formatShortDate(task.startDate)} editValue={task.startDate} editable={editable && task.level === 2} editing={editing} setEditing={onEdit} onSave={onSave} onCancel={onCancelEdit} />
+      <EditableCell task={rowTask} field="workDays" width={40} display={String(task.workDays)} editable={editable && task.level === 2} editing={editing} setEditing={onEdit} onSave={onSave} onCancel={onCancelEdit} />
+      <Text style={{ width: 62, fontSize: 11, color: isOverdue(task, today) ? theme.red : theme.ink }}>{formatShortDate(task.endDate)}</Text>
+      <EditableCell task={rowTask} field="percentDone" width={32} display={String(task.percentDone)} editable={editable && task.level === 2} editing={editing} setEditing={onEdit} onSave={onSave} onCancel={onCancelEdit} />
+      {editable ? (
+        <View style={{ width: 92, flexDirection: 'row', gap: 2 }}>
+          <Pressable testID={`schedule-insert-${wbs}`} onPress={() => onAdd(task.jobNumber, task.id)} style={iconBtn}><Text style={iconText}>+</Text></Pressable>
+          {task.level === 2 ? <Pressable testID={`schedule-edit-${wbs}`} onPress={() => onOpen(task)} style={iconBtn}><Text style={iconText}>✎</Text></Pressable> : null}
+          <Pressable testID={`schedule-hide-${wbs}`} onPress={() => onHide(task)} style={hideBtn}><Text style={iconText}>Hide</Text></Pressable>
+        </View>
+      ) : <View style={{ width: 92 }} />}
+    </View>
+  );
+});
+
+function shadeBands(days: string[], holidays: Set<string>, dayWidth: number): { left: number; width: number; color: string }[] {
+  const bands: { left: number; width: number; color: string }[] = [];
+  let index = 0;
+  while (index < days.length) {
+    const holiday = holidays.has(days[index]);
+    const weekend = isWeekend(days[index]);
+    if (!holiday && !weekend) {
+      index += 1;
+      continue;
+    }
+    const color = holiday ? '#FDE68A' : '#F3F4F6';
+    let end = index + 1;
+    while (end < days.length) {
+      const nextHoliday = holidays.has(days[end]);
+      const nextWeekend = isWeekend(days[end]);
+      const nextColor = nextHoliday ? '#FDE68A' : nextWeekend ? '#F3F4F6' : '';
+      if (nextColor !== color) break;
+      end += 1;
+    }
+    bands.push({ left: index * dayWidth, width: (end - index) * dayWidth, color });
+    index = end;
+  }
+  return bands;
+}
+
+const TimelineBackdrop = memo(function TimelineBackdrop({
+  days,
+  columnDays,
+  dayWidth,
+  holidaySet,
+  todayOffset,
+  height,
+}: {
+  days: string[];
+  columnDays: number[];
+  dayWidth: number;
+  holidaySet: Set<string>;
+  todayOffset: number;
+  height: number;
+}) {
+  const shades = shadeBands(days, holidaySet, dayWidth);
+  const grid = columnDays.map((span, index) => columnDays.slice(0, index).reduce((sum, item) => sum + item, 0) * dayWidth);
+  const todayLeft = todayOffset * dayWidth;
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, height }}>
+      {shades.map((band) => (
+        <View key={`shade-${band.left}`} style={{ position: 'absolute', left: band.left, top: 0, bottom: 0, width: band.width, backgroundColor: band.color }} />
+      ))}
+      {grid.map((left) => (
+        <View key={`grid-${left}`} style={{ position: 'absolute', left, top: 0, bottom: 0, width: 1, backgroundColor: '#E5E7EB' }} />
+      ))}
+      {todayLeft >= 0 ? <View style={{ position: 'absolute', left: todayLeft, top: 0, bottom: 0, width: 2, backgroundColor: theme.red }} /> : null}
+    </View>
+  );
+});
+
+const ScheduleBarRow = memo(function ScheduleBarRow({
+  task,
+  categories,
+  today,
+  dayWidth,
+  contract,
+  dayOffset,
+  onHover,
+  onHoverOut,
+  onSelect,
+}: {
+  task: ScheduleTask;
+  categories: ScheduleCategory[];
+  today: string;
+  dayWidth: number;
+  contract: boolean;
+  dayOffset: (iso: string) => number;
+  onHover: (task: ScheduleTask) => void;
+  onHoverOut: (id: string) => void;
+  onSelect: (task: ScheduleTask) => void;
+}) {
+  const left = Math.max(0, dayOffset(task.startDate)) * dayWidth;
+  const barDays = Math.max(1, dayOffset(task.endDate) - dayOffset(task.startDate) + 1);
+  const bar = Math.max(dayWidth, barDays * dayWidth);
+  const milestone = task.level === 2 && isMilestone(task.category, categories);
+  return (
+    <Pressable
+      onHoverIn={() => onHover(task)}
+      onHoverOut={() => onHoverOut(task.id)}
+      onPress={() => task.level === 2 && onSelect(task)}
+      style={{ height: ROW, borderBottomWidth: 1, borderColor: theme.line, backgroundColor: 'transparent' }}
+    >
+      {contract && task.contractStart ? <View style={{ position: 'absolute', left: Math.max(0, dayOffset(task.contractStart)) * dayWidth, top: 28, width: Math.max(dayWidth, (dayOffset(task.contractEnd || task.contractStart) - dayOffset(task.contractStart) + 1) * dayWidth), height: 3, backgroundColor: theme.ink }} /> : null}
+      {milestone ? (
+        <View style={{ position: 'absolute', left: left + dayWidth / 2 - 7, top: 10, width: 14, height: 14, backgroundColor: barColor(task, categories), transform: [{ rotate: '45deg' }] }} />
+      ) : (
+        <View style={{ position: 'absolute', left, top: 8, width: bar, height: 16, backgroundColor: barColor(task, categories), borderRadius: 3, borderWidth: isOverdue(task, today) ? 2 : 0, borderColor: theme.red, overflow: 'hidden' }}>
+          <View style={{ width: `${task.percentDone}%`, height: 16, backgroundColor: 'rgba(255,255,255,0.35)' }} />
+        </View>
+      )}
+      <Text style={{ position: 'absolute', left: left + bar + 6, top: 8, fontSize: 10, color: theme.ink }}>{formatDateRange(task.startDate, task.endDate)} · {task.percentDone}%</Text>
+    </Pressable>
+  );
+});
 
 function HeaderRows({ header, dayWidth, zoom, height, today, spanStart, holidays }: { header: ReturnType<typeof ganttHeader>; dayWidth: number; zoom: ScheduleZoom; height: number; today: string; spanStart: string; holidays: Set<string> }) {
   const todayLeft = Math.round((new Date(`${today}T00:00:00`).getTime() - new Date(`${spanStart}T00:00:00`).getTime()) / 86400000) * dayWidth;

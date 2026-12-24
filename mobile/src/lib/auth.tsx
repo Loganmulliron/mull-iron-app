@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { useAccess } from '@/lib/access';
-import { api, ApiError } from '@/lib/api';
+import { api, ApiError, clearApiCache } from '@/lib/api';
+import { clearWeatherCache } from '@/lib/weather';
 import { clearAuth, clearOfflineCache, loadAuth, saveAuth } from '@/lib/storage';
 import { setActiveView } from '@/lib/viewRole';
 import type { User } from '@/lib/domain';
@@ -163,6 +164,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     await clearAuth();
     await clearOfflineCache({ keepDemo: true });
+    clearApiCache();
+    clearWeatherCache();
     setToken(null);
     setUser(null);
     setViewState(null);
