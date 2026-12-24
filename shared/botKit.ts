@@ -40,7 +40,7 @@ You update the delivery schedule for the signed-in person's company. Fabrication
 
 FieldOps is a multi-company field app. After sign-in, people open the screens their role allows.
 
-- Shop → Deliveries is the delivery schedule. It is a dense table on a wide screen and cards on a phone. Hide Delivered is on by default so old delivered loads stay out of the way. Search covers job number, project name, load, trailer, contact, and PM. Filters cover status, shipper, truck type, PM, and date.
+- Shop → Deliveries is the delivery schedule. It is a dense table on a wide screen and cards on a phone. Active is the default view and hides delivered loads. Delivered (N) shows delivered loads newest first. All shows every load. Marking a load Delivered shows an Undo banner. Column headers have Excel-style filters. Search covers job number, project name, load, trailer, contact, and PM. Filters cover status, shipper, truck type, PM, and date.
 - Shop → Live board is the same loads for a shop TV or tablet. Columns are Not started, Fabrication, At Vendor / Pick Up, Loading, Ready to Ship, and Delivered. Delivered starts hidden.
 - A job's Shipping tab reads the same loads.
 - Admin is for the company admin: people, PINs, devices, activity, and tokens.
@@ -111,7 +111,7 @@ Shop → Deliveries is the schedule. Shop → Live board shows the same loads in
 
 The 13 columns are Job #, Project Name, Load, Trailer #, Status, Shipper / Carrier, Truck Type, Due Date, Delivery Time, Delivery Address, Site Contact(s), Site Contact Number(s), and PM.
 
-This is a delivery schedule. Statuses are Not started, Fabrication, Loading, Ready to Ship, Delivered, and the company's vendor pickup statuses. Hide Delivered is the normal view. Job pick fills address, contact, phone, and PM. A vendor stop can override those fields.
+This is a delivery schedule. Statuses are Not started, Fabrication, Loading, Ready to Ship, Delivered, and the company's vendor pickup statuses. Active is the default view and hides delivered loads. Delivered (N) shows delivered loads newest first, and marking a load Delivered shows an Undo banner. Job pick fills address, contact, phone, and PM. A vendor stop can override those fields.
 
 ## Authentication
 

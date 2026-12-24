@@ -6,7 +6,7 @@ Shop is a delivery schedule. Fabrication is a status on that schedule, matching 
 
 ## Deliveries
 
-Outbound loads are the same records as the per-job Shipping tab and the live board. Hide Delivered is on by default. Search covers job number, project name, load, trailer, contact, and PM. Filters cover status, shipper, truck type, PM, and the date bucket. A control groups the list by job.
+Outbound loads are the same records as the per-job Shipping tab and the live board. The toolbar starts on **Active**, which hides delivered loads. **Delivered (N)** shows only delivered loads, newest mark first, so a load just marked delivered is the first row and can be unchecked in one click. **All** shows both. Marking a load Delivered shows an Undo banner. Each column header has an Excel-style filter for sort, search, and value checkboxes. Search covers job number, project name, load, trailer, contact, and PM. Filters cover status, shipper, truck type, and PM.
 
 Each load has 13 columns: Job #, Project Name, Load, Trailer #, Status, Shipper / Carrier, Truck Type, Due Date, Delivery Time, Delivery Address, Site Contact(s), Site Contact Number(s), and PM. Pieces, weight, and notes stay optional.
 

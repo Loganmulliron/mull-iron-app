@@ -158,6 +158,180 @@ export function hideDelivered<T extends { status: string }>(rows: T[], hide: boo
   return hide ? rows.filter((row) => normalizeStatus(row.status) !== 'Delivered') : rows;
 }
 
+export type DeliveryListView = 'active' | 'delivered' | 'all';
+
+export function deliveriesForListView<T extends { status: string }>(rows: T[], view: DeliveryListView): T[] {
+  if (view === 'active') return hideDelivered(rows, true);
+  if (view === 'delivered') return rows.filter((row) => normalizeStatus(row.status) === 'Delivered');
+  return rows;
+}
+
+export type DeliveredSortLoad = {
+  deliveredAt?: string | null;
+  history?: { at?: string }[];
+  shipDate?: string;
+};
+
+export function deliveredNewestKey(load: DeliveredSortLoad): string {
+  if (load.deliveredAt) return load.deliveredAt;
+  const history = load.history ?? [];
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    if (history[index]?.at) return String(history[index].at);
+  }
+  return String(load.shipDate ?? '');
+}
+
+export function sortDeliveredNewestFirst<T extends DeliveredSortLoad>(rows: T[]): T[] {
+  return [...rows].sort((left, right) => deliveredNewestKey(right).localeCompare(deliveredNewestKey(left)));
+}
+
+export function withDeliveredStamp<T extends { status: string; deliveredAt?: string | null; deliveredBy?: string | null }>(
+  row: T,
+  previousStatus: string,
+  by: string,
+  at = new Date().toISOString(),
+): T {
+  const next = normalizeStatus(row.status);
+  const prev = normalizeStatus(previousStatus);
+  if (next === 'Delivered') {
+    if (prev === 'Delivered') return row;
+    return { ...row, deliveredAt: at, deliveredBy: by };
+  }
+  if (prev === 'Delivered') return { ...row, deliveredAt: null, deliveredBy: null };
+  return row;
+}
+
+export const BLANK_FILTER = '(Blank)';
+
+export const DELIVERY_FILTER_COLUMNS = [
+  'done',
+  'job',
+  'project',
+  'load',
+  'trailer',
+  'status',
+  'shipper',
+  'truck',
+  'due',
+  'time',
+  'address',
+  'contact',
+  'phone',
+  'pm',
+] as const;
+
+export type DeliveryFilterColumn = (typeof DELIVERY_FILTER_COLUMNS)[number];
+
+export type DeliveryColumnFilters = Partial<Record<DeliveryFilterColumn, string[]>>;
+
+export type DeliveryColumnSort = {
+  column: DeliveryFilterColumn;
+  dir: 'asc' | 'desc';
+};
+
+export type DeliveryFilterLoad = {
+  jobNumber: string;
+  jobName: string;
+  loadNumber: string;
+  trailer?: string;
+  truck?: string;
+  status: string;
+  shipper?: string;
+  truckType?: string;
+  shipDate: string;
+  deliveryTime?: string;
+  shipTime?: string;
+  deliveryAddress?: string;
+  siteContacts?: string;
+  siteContactPhones?: string;
+  pmName?: string;
+};
+
+export function deliveryColumnKind(column: DeliveryFilterColumn): 'text' | 'date' | 'number' {
+  if (column === 'due') return 'date';
+  if (column === 'time') return 'number';
+  return 'text';
+}
+
+export function deliveryColumnValue(load: DeliveryFilterLoad, column: DeliveryFilterColumn): string {
+  if (column === 'done') return normalizeStatus(load.status) === 'Delivered' ? 'Delivered' : 'Not delivered';
+  if (column === 'job') return load.jobNumber.trim();
+  if (column === 'project') return load.jobName.trim();
+  if (column === 'load') return load.loadNumber.trim();
+  if (column === 'trailer') return String(load.trailer || load.truck || '').trim();
+  if (column === 'status') return normalizeStatus(load.status);
+  if (column === 'shipper') return String(load.shipper ?? '').trim();
+  if (column === 'truck') return String(load.truckType ?? '').trim();
+  if (column === 'due') return String(load.shipDate ?? '').trim();
+  if (column === 'time') return deliveryTimeLabel(load.deliveryTime || load.shipTime);
+  if (column === 'address') return String(load.deliveryAddress ?? '').trim();
+  if (column === 'contact') return String(load.siteContacts ?? '').trim();
+  if (column === 'phone') return String(load.siteContactPhones ?? '').trim();
+  return String(load.pmName ?? '').trim();
+}
+
+export function deliveryFilterLabel(value: string): string {
+  return value ? value : BLANK_FILTER;
+}
+
+export function uniqueDeliveryColumnValues(rows: DeliveryFilterLoad[], column: DeliveryFilterColumn): string[] {
+  const values = new Set<string>();
+  let blank = false;
+  for (const row of rows) {
+    const value = deliveryColumnValue(row, column);
+    if (!value) blank = true;
+    else values.add(value);
+  }
+  const sorted = [...values].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+  return blank ? [...sorted, BLANK_FILTER] : sorted;
+}
+
+export function activeDeliveryFilterCount(filters: DeliveryColumnFilters): number {
+  return DELIVERY_FILTER_COLUMNS.filter((column) => Array.isArray(filters[column])).length;
+}
+
+function compareDeliveryValues(left: string, right: string, column: DeliveryFilterColumn, dir: 'asc' | 'desc'): number {
+  const leftBlank = !left;
+  const rightBlank = !right;
+  if (leftBlank || rightBlank) {
+    if (leftBlank && rightBlank) return 0;
+    const blankOrder = leftBlank ? 1 : -1;
+    return dir === 'asc' ? blankOrder : -blankOrder;
+  }
+  let result = 0;
+  if (column === 'due') result = left.localeCompare(right);
+  else if (column === 'time') {
+    const leftMin = deliveryMinutes(left);
+    const rightMin = deliveryMinutes(right);
+    if (leftMin != null && rightMin != null) result = leftMin - rightMin;
+    else result = left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' });
+  } else {
+    const leftNum = Number(left);
+    const rightNum = Number(right);
+    if (left !== '' && right !== '' && Number.isFinite(leftNum) && Number.isFinite(rightNum) && /^-?\d+(\.\d+)?$/.test(left) && /^-?\d+(\.\d+)?$/.test(right)) {
+      result = leftNum - rightNum;
+    } else {
+      result = left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' });
+    }
+  }
+  return dir === 'asc' ? result : -result;
+}
+
+export function applyDeliveryColumnFilters<T extends DeliveryFilterLoad>(
+  rows: T[],
+  filters: DeliveryColumnFilters,
+  sort: DeliveryColumnSort | null = null,
+): T[] {
+  const next = rows.filter((row) => DELIVERY_FILTER_COLUMNS.every((column) => {
+    const selected = filters[column];
+    if (!selected) return true;
+    const label = deliveryFilterLabel(deliveryColumnValue(row, column));
+    return selected.includes(label);
+  }));
+  if (!sort) return next;
+  return [...next].sort((a, b) => compareDeliveryValues(deliveryColumnValue(a, sort.column), deliveryColumnValue(b, sort.column), sort.column, sort.dir));
+}
+
 export function deliverySearchText(load: {
   jobNumber: string;
   jobName: string;

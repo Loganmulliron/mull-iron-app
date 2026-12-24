@@ -15,6 +15,7 @@ import {
   statusAllowed,
   toDeliveryCsv,
   TRUCK_TYPES,
+  withDeliveredStamp,
   type DeliverySettings,
 } from '../../shared/delivery';
 import { readShipmentInput, type Shipment } from '../../shared/fieldOps';
@@ -181,10 +182,12 @@ export function mountDeliveryRoutes(app: Express, db: Database, rawDb: Database,
     if (!parsed.ok) throw new HttpError(400, parsed.error);
     const settings = await settingsFor(user);
     if (!statusAllowed(parsed.value.status, settings)) throw new HttpError(400, 'Pick a status.');
-    const history = [...(current.history ?? []), { status: parsed.value.status, at: new Date().toISOString(), by: user.name, note: 'Updated' }];
+    const now = new Date().toISOString();
+    const stamped = withDeliveredStamp({ ...current, ...parsed.value }, current.status, user.name, now);
+    const history = [...(current.history ?? []), { status: parsed.value.status, at: now, by: user.name, note: 'Updated' }];
     await db.query(
-      `UPDATE shipments SET job_number=$1, job_name=$2, load_number=$3, pieces=$4, truck=$5, trailer=$5, driver=$6, ship_date=$7, ship_time=$8, delivery_time=$8, status=$9, notes=$10, shipper=$11, truck_type=$12, delivery_address=$13, site_contacts=$14, site_contact_phones=$15, pm_name=$16, history_json=$17 WHERE id=$18`,
-      [parsed.value.jobNumber, parsed.value.jobName, parsed.value.loadNumber, parsed.value.pieces, parsed.value.trailer || parsed.value.truck, parsed.value.driver, parsed.value.shipDate, parsed.value.deliveryTime || '', parsed.value.status, parsed.value.notes ?? '', parsed.value.shipper ?? '', parsed.value.truckType ?? '', parsed.value.deliveryAddress ?? '', parsed.value.siteContacts ?? '', parsed.value.siteContactPhones ?? '', parsed.value.pmName ?? '', JSON.stringify(history), id],
+      `UPDATE shipments SET job_number=$1, job_name=$2, load_number=$3, pieces=$4, truck=$5, trailer=$5, driver=$6, ship_date=$7, ship_time=$8, delivery_time=$8, status=$9, notes=$10, shipper=$11, truck_type=$12, delivery_address=$13, site_contacts=$14, site_contact_phones=$15, pm_name=$16, history_json=$17, delivered_at=$18, delivered_by=$19 WHERE id=$20`,
+      [parsed.value.jobNumber, parsed.value.jobName, parsed.value.loadNumber, parsed.value.pieces, parsed.value.trailer || parsed.value.truck, parsed.value.driver, parsed.value.shipDate, parsed.value.deliveryTime || '', parsed.value.status, parsed.value.notes ?? '', parsed.value.shipper ?? '', parsed.value.truckType ?? '', parsed.value.deliveryAddress ?? '', parsed.value.siteContacts ?? '', parsed.value.siteContactPhones ?? '', parsed.value.pmName ?? '', JSON.stringify(history), stamped.deliveredAt ?? null, stamped.deliveredBy ?? null, id],
     );
     const rows = await db.query('SELECT * FROM shipments WHERE id = $1', [id]);
     await audit(req, user, 'delivery.update', id, parsed.value.status, parsed.value.jobNumber);
@@ -219,8 +222,10 @@ export function mountDeliveryRoutes(app: Express, db: Database, rawDb: Database,
     const dryRun = req.body?.dryRun === true;
     if (!dryRun) {
       for (const load of targets) {
-        const history = [...(load.history ?? []), { status: toStatus, at: new Date().toISOString(), by: user.name, note: toStatus }];
-        await db.query('UPDATE shipments SET status = $1, history_json = $2 WHERE id = $3', [toStatus, JSON.stringify(history), load.id]);
+        const now = new Date().toISOString();
+        const stamped = withDeliveredStamp({ ...load, status: toStatus }, load.status, user.name, now);
+        const history = [...(load.history ?? []), { status: toStatus, at: now, by: user.name, note: toStatus }];
+        await db.query('UPDATE shipments SET status = $1, history_json = $2, delivered_at = $3, delivered_by = $4 WHERE id = $5', [toStatus, JSON.stringify(history), stamped.deliveredAt ?? null, stamped.deliveredBy ?? null, load.id]);
       }
       await audit(req, user, 'delivery.bulk', jobNumber || loadIds.join(','), `${dryRun ? 'Preview' : 'Updated'} ${targets.length} to ${toStatus}`, jobNumber);
     }

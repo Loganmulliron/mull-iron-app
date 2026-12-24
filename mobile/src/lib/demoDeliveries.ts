@@ -17,6 +17,7 @@ import {
   statusAllowed,
   toDeliveryCsv,
   TRUCK_TYPES,
+  withDeliveredStamp,
 } from '../../../shared/delivery';
 import { readShipmentInput, type Shipment } from '../../../shared/fieldOps';
 import { allows } from '../../../shared/permissions';
@@ -213,7 +214,9 @@ export function routeDemoDeliveries(
     const parsed = readShipmentInput({ ...shipment, ...body, jobNumber: nextJob, shipDate: body.shipDate ?? shipment.shipDate, loadNumber: body.loadNumber ?? shipment.loadNumber });
     if (!parsed.ok) throw new DemoDeliveryHttp(400, parsed.error);
     if (!statusAllowed(parsed.value.status, settings)) throw new DemoDeliveryHttp(400, 'Pick a status.');
+    const previousStatus = shipment.status;
     Object.assign(shipment, parsed.value);
+    Object.assign(shipment, withDeliveredStamp(shipment, previousStatus, user.name));
     shipment.history = [...(shipment.history ?? []), { status: shipment.status, at: new Date().toISOString(), by: user.name, note: 'Updated' }];
     audit(db, user, token, 'delivery.update', shipment.id, shipment.status, shipment.jobNumber);
     return { status: 200, json: { delivery: shipment } };
@@ -237,7 +240,9 @@ export function routeDemoDeliveries(
     const dryRun = body.dryRun === true;
     if (!dryRun) {
       for (const load of targets) {
+        const previousStatus = load.status;
         load.status = toStatus;
+        Object.assign(load, withDeliveredStamp(load, previousStatus, user.name));
         load.history = [...(load.history ?? []), { status: toStatus, at: new Date().toISOString(), by: user.name, note: toStatus }];
       }
       audit(db, user, token, 'delivery.bulk', jobNumber || loadIds.join(','), `Updated ${targets.length} to ${toStatus}`, jobNumber);

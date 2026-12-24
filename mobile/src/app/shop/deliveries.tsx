@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Platform } from 'react-native';
 import { Modal, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { Button, ErrorText, TopBar } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
@@ -7,7 +8,22 @@ import { downloadExport } from '@/lib/exportFile';
 import { localISODate } from '@/lib/domain';
 import { theme } from '@/lib/theme';
 import { statusLabel, type Shipment } from '../../../../shared/fieldOps';
-import { deliverySearchText, hideDelivered, TRUCK_TYPES, type JobFill } from '../../../../shared/delivery';
+import {
+  activeDeliveryFilterCount,
+  applyDeliveryColumnFilters,
+  BLANK_FILTER,
+  deliveryColumnKind,
+  deliveriesForListView,
+  deliverySearchText,
+  sortDeliveredNewestFirst,
+  TRUCK_TYPES,
+  uniqueDeliveryColumnValues,
+  type DeliveryColumnFilters,
+  type DeliveryColumnSort,
+  type DeliveryFilterColumn,
+  type DeliveryListView,
+  type JobFill,
+} from '../../../../shared/delivery';
 import type { ShopReceipt } from '../../../../shared/shop';
 import { usePermissions } from '@/lib/permissions';
 import { allows } from '../../../../shared/permissions';
@@ -21,21 +37,21 @@ type Options = {
   pmLabel: string;
 };
 
-const COLS: { key: string; label: string; width: number }[] = [
-  { key: 'done', label: 'Done', width: 52 },
-  { key: 'job', label: 'Job #', width: 78 },
-  { key: 'project', label: 'Project Name', width: 150 },
-  { key: 'load', label: 'Load', width: 88 },
-  { key: 'trailer', label: 'Trailer #', width: 78 },
-  { key: 'status', label: 'Status', width: 148 },
-  { key: 'shipper', label: 'Shipper', width: 120 },
-  { key: 'truck', label: 'Truck Type', width: 100 },
-  { key: 'due', label: 'Due Date', width: 96 },
-  { key: 'time', label: 'Delivery Time', width: 100 },
-  { key: 'address', label: 'Delivery Address', width: 200 },
-  { key: 'contact', label: 'Site Contact(s)', width: 130 },
-  { key: 'phone', label: 'Site Contact Number(s)', width: 140 },
-  { key: 'pm', label: 'PM', width: 110 },
+const COLS: { key: string; label: string; width: number; filter?: DeliveryFilterColumn }[] = [
+  { key: 'done', label: 'Done', width: 64, filter: 'done' },
+  { key: 'job', label: 'Job #', width: 90, filter: 'job' },
+  { key: 'project', label: 'Project Name', width: 162, filter: 'project' },
+  { key: 'load', label: 'Load', width: 100, filter: 'load' },
+  { key: 'trailer', label: 'Trailer #', width: 90, filter: 'trailer' },
+  { key: 'status', label: 'Status', width: 160, filter: 'status' },
+  { key: 'shipper', label: 'Shipper', width: 132, filter: 'shipper' },
+  { key: 'truck', label: 'Truck Type', width: 112, filter: 'truck' },
+  { key: 'due', label: 'Due Date', width: 108, filter: 'due' },
+  { key: 'time', label: 'Delivery Time', width: 112, filter: 'time' },
+  { key: 'address', label: 'Delivery Address', width: 212, filter: 'address' },
+  { key: 'contact', label: 'Site Contact(s)', width: 142, filter: 'contact' },
+  { key: 'phone', label: 'Site Contact Number(s)', width: 152, filter: 'phone' },
+  { key: 'pm', label: 'PM', width: 122, filter: 'pm' },
   { key: 'edit', label: '', width: 36 },
 ];
 
@@ -56,11 +72,15 @@ export default function DeliveriesScreen() {
   const [loads, setLoads] = useState<Shipment[]>([]);
   const [receipts, setReceipts] = useState<ShopReceipt[]>([]);
   const [options, setOptions] = useState<Options | null>(null);
-  const [hideDone, setHideDone] = useState(true);
+  const [listView, setListView] = useState<DeliveryListView>('active');
+  const [undoMark, setUndoMark] = useState<{ id: string; jobNumber: string; loadNumber: string; previousStatus: string } | null>(null);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
   const [jobFilter, setJobFilter] = useState('');
   const [truckType, setTruckType] = useState('');
+  const [columnFilters, setColumnFilters] = useState<DeliveryColumnFilters>({});
+  const [columnSort, setColumnSort] = useState<DeliveryColumnSort | null>(null);
+  const [openFilter, setOpenFilter] = useState<DeliveryFilterColumn | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const [selected, setSelected] = useState<Shipment | null>(null);
   const [adding, setAdding] = useState(false);
@@ -87,13 +107,26 @@ export default function DeliveriesScreen() {
     void reload().catch((err) => setError(errorText(err)));
   }, [token, view]);
 
-  const hiddenCount = loads.filter((load) => statusLabel(load.status) === 'Delivered').length;
-  const filtered = useMemo(() => hideDelivered(loads, hideDone).filter((load) => {
+  const deliveredCount = loads.filter((load) => statusLabel(load.status) === 'Delivered').length;
+  const viewRows = useMemo(() => deliveriesForListView(loads, listView), [loads, listView]);
+  const baseRows = useMemo(() => viewRows.filter((load) => {
     if (status && statusLabel(load.status) !== status) return false;
     if (jobFilter && load.jobNumber !== jobFilter) return false;
     if (truckType && (load.truckType ?? '') !== truckType) return false;
     return !query || deliverySearchText(load).includes(query.trim().toLowerCase());
-  }), [loads, hideDone, status, jobFilter, truckType, query]);
+  }), [viewRows, status, jobFilter, truckType, query]);
+  const filtered = useMemo(() => {
+    const next = applyDeliveryColumnFilters(baseRows, columnFilters, columnSort);
+    if (listView === 'delivered' && !columnSort) return sortDeliveredNewestFirst(next);
+    return next;
+  }, [baseRows, columnFilters, columnSort, listView]);
+  const filterCount = activeDeliveryFilterCount(columnFilters) + (columnSort ? 1 : 0);
+  const valueSource = useMemo(() => {
+    if (!openFilter) return baseRows;
+    const others = { ...columnFilters };
+    delete others[openFilter];
+    return applyDeliveryColumnFilters(baseRows, others, null);
+  }, [baseRows, columnFilters, openFilter]);
 
   if (!view || !allows(permissions.deliveries, 'view')) {
     return (
@@ -104,16 +137,44 @@ export default function DeliveriesScreen() {
     );
   }
 
-  async function savePatch(load: Shipment, patch: Partial<Shipment>) {
+  async function savePatch(load: Shipment, patch: Partial<Shipment>, options?: { undo?: boolean }) {
     if (!token) return;
     try {
       const data = await api<{ delivery: Shipment }>(`/api/deliveries/${load.id}`, { method: 'PATCH', token, body: patch });
       setLoads((rows) => rows.map((row) => (row.id === data.delivery.id ? data.delivery : row)));
       setSelected((current) => (current?.id === data.delivery.id ? data.delivery : current));
       setMenu(null);
+      const becameDelivered = statusLabel(load.status) !== 'Delivered' && statusLabel(data.delivery.status) === 'Delivered';
+      const leftDelivered = statusLabel(load.status) === 'Delivered' && statusLabel(data.delivery.status) !== 'Delivered';
+      if (becameDelivered && !options?.undo) {
+        setUndoMark({
+          id: data.delivery.id,
+          jobNumber: data.delivery.jobNumber,
+          loadNumber: data.delivery.loadNumber,
+          previousStatus: statusLabel(load.status),
+        });
+      } else if (leftDelivered && undoMark?.id === load.id) {
+        setUndoMark(null);
+      }
     } catch (err) {
       setError(errorText(err));
     }
+  }
+
+  async function undoDelivered() {
+    if (!undoMark) return;
+    const load = loads.find((row) => row.id === undoMark.id);
+    if (!load) {
+      setUndoMark(null);
+      return;
+    }
+    await savePatch(load, { status: undoMark.previousStatus }, { undo: true });
+    setUndoMark(null);
+  }
+
+  function showListView(next: DeliveryListView) {
+    setListView(next);
+    if (next === 'delivered') setColumnSort(null);
   }
 
   function fillFor(jobNumber: string): Partial<Shipment> {
@@ -188,14 +249,28 @@ export default function DeliveriesScreen() {
           <Pressable testID="deliveries-out" onPress={() => setTab('out')}><Text style={{ fontWeight: tab === 'out' ? '800' : '600', color: theme.blue }}>Outbound</Text></Pressable>
           <Pressable testID="deliveries-incoming" onPress={() => setTab('in')}><Text style={{ fontWeight: tab === 'in' ? '800' : '600', color: theme.muted }}>Incoming</Text></Pressable>
           <TextInput testID="deliveries-search" value={query} onChangeText={setQuery} placeholder="Search job, load, trailer, contact, address..." placeholderTextColor={theme.muted} style={{ flexGrow: 1, minWidth: 180, height: 34, borderWidth: 1, borderColor: theme.line, borderRadius: 8, paddingHorizontal: 8 }} />
-          <Chip testID="deliveries-hide-delivered" label={hideDone ? `Hide Delivered (${hiddenCount} hidden)` : 'Hide Delivered'} active={hideDone} onPress={() => setHideDone((value) => !value)} />
+          <Chip testID="deliveries-view-active" label="Active" active={listView === 'active'} onPress={() => showListView('active')} />
+          <Chip testID="deliveries-view-delivered" label={`Delivered (${deliveredCount})`} active={listView === 'delivered'} onPress={() => showListView('delivered')} />
+          <Chip testID="deliveries-view-all" label="All" active={listView === 'all'} onPress={() => showListView('all')} />
           <Filter testID="deliveries-filter-job" label={jobFilter || 'Job #'} values={jobs} onPick={(value) => setJobFilter(jobFilter === value ? '' : value)} />
           <Filter testID="deliveries-filter-status" label={status || 'Status'} values={options?.statuses ?? []} onPick={(value) => setStatus(status === value ? '' : value)} />
           <Filter testID="deliveries-filter-truck" label={truckType || 'Truck Type'} values={[...(options?.truckTypes ?? TRUCK_TYPES)]} onPick={(value) => setTruckType(truckType === value ? '' : value)} />
           {editable ? <Button testID="deliveries-add" label="+ Add Load" onPress={() => { setDraft({ status: 'Not started', deliveryTime: 'TBD', truckType: 'Trailer', shipDate: today }); setAdding(true); }} /> : null}
           {editable ? <Button testID="deliveries-import" label="Import Excel" tone="outline" onPress={() => void importSheet()} /> : null}
           <Button testID="deliveries-export" label="Export Excel" tone="outline" onPress={() => void exportSheet()} />
+          {filterCount ? (
+            <Chip testID="deliveries-clear-filters" label={`Clear filters (${filterCount})`} active onPress={() => { setColumnFilters({}); setColumnSort(null); setOpenFilter(null); }} />
+          ) : null}
+          <Text testID="deliveries-showing" style={{ color: theme.muted, fontSize: 12, fontWeight: '700' }}>Showing {filtered.length} of {viewRows.length} deliveries</Text>
         </View>
+        {undoMark ? (
+          <View testID="deliveries-undo-banner" style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#EEF1FA', borderWidth: 1, borderColor: theme.blue, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 }}>
+            <Text style={{ flex: 1, fontWeight: '700', color: theme.ink }}>Marked {undoMark.jobNumber} / {undoMark.loadNumber} as Delivered</Text>
+            <Pressable testID="deliveries-undo" onPress={() => void undoDelivered()} style={{ backgroundColor: theme.blue, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 }}>
+              <Text style={{ color: theme.white, fontWeight: '800' }}>Undo</Text>
+            </Pressable>
+          </View>
+        ) : null}
       </View>
       {tab === 'in' ? (
         <ScrollView testID="incoming-list" contentContainerStyle={{ padding: 12, gap: 8 }}>
@@ -212,7 +287,20 @@ export default function DeliveriesScreen() {
           <ScrollView horizontal testID="deliveries-table">
             <View>
               <View style={{ flexDirection: 'row', backgroundColor: '#EEF1FA', borderBottomWidth: 1, borderBottomColor: theme.line, position: 'sticky' as never, top: 0, zIndex: 3 }}>
-                {COLS.map((col) => <Text key={col.key} style={{ width: col.width, paddingHorizontal: 6, paddingVertical: 7, fontWeight: '800', fontSize: 12 }}>{col.key === 'pm' ? pmLabel : col.label}</Text>)}
+                {COLS.map((col) => (
+                  <View key={col.key} style={{ width: col.width, paddingHorizontal: 4, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+                    <Text numberOfLines={1} style={{ flex: 1, fontWeight: '800', fontSize: 12 }}>{col.key === 'pm' ? pmLabel : col.label}</Text>
+                    {col.filter ? (
+                      <Pressable
+                        testID={`delivery-filter-${col.filter}`}
+                        onPress={() => setOpenFilter(openFilter === col.filter ? null : col.filter ?? null)}
+                        style={{ width: 18, height: 18, borderRadius: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: columnFilters[col.filter] || columnSort?.column === col.filter ? theme.blue : 'transparent' }}
+                      >
+                        <Text style={{ color: columnFilters[col.filter] || columnSort?.column === col.filter ? theme.white : theme.blue, fontSize: 11, fontWeight: '800' }}>▾</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ))}
               </View>
               {filtered.map((load, index) => (
                 <View key={load.id} testID={`delivery-${load.loadNumber}`} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 34, backgroundColor: index % 2 ? '#F8FAFC' : theme.white, borderBottomWidth: 1, borderBottomColor: theme.line, zIndex: menu?.endsWith(load.id) ? 12 : 1, overflow: 'visible' }}>
@@ -245,7 +333,9 @@ export default function DeliveriesScreen() {
           {filtered.map((load) => (
             <View key={load.id} testID={`delivery-${load.loadNumber}`} style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 10, padding: 8, gap: 4 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Pressable testID={`delivery-done-${load.loadNumber}`} disabled={!editable} onPress={() => void savePatch(load, { status: statusLabel(load.status) === 'Delivered' ? 'Ready to Ship' : 'Delivered' })} style={{ width: 18, height: 18, borderWidth: 1, borderColor: theme.line, borderRadius: 4, backgroundColor: statusLabel(load.status) === 'Delivered' ? theme.blue : theme.white }} />
+                <Pressable testID={`delivery-done-${load.loadNumber}`} disabled={!editable} onPress={() => void savePatch(load, { status: statusLabel(load.status) === 'Delivered' ? 'Ready to Ship' : 'Delivered' })} style={{ width: 18, height: 18, borderWidth: 1, borderColor: theme.line, borderRadius: 4, backgroundColor: statusLabel(load.status) === 'Delivered' ? theme.blue : theme.white, alignItems: 'center', justifyContent: 'center' }}>
+                  {statusLabel(load.status) === 'Delivered' ? <Text style={{ color: theme.white, fontSize: 12, fontWeight: '800' }}>✓</Text> : null}
+                </Pressable>
                 <Pressable testID={`delivery-job-${load.loadNumber}`} onPress={() => editable && setMenu(menu === `job-${load.id}` ? null : `job-${load.id}`)}><Text style={{ fontWeight: '800' }}>{load.jobNumber}</Text></Pressable>
                 <Text style={{ flex: 1 }} numberOfLines={1}>{load.loadNumber} · {load.jobName}</Text>
                 <Pressable testID={`delivery-edit-${load.loadNumber}`} onPress={() => setSelected(load)}><Text>✎</Text></Pressable>
@@ -261,6 +351,24 @@ export default function DeliveriesScreen() {
           ))}
         </ScrollView>
       )}
+      <ColumnFilterMenu
+        column={openFilter}
+        label={COLS.find((col) => col.filter === openFilter)?.label ?? ''}
+        values={openFilter ? uniqueDeliveryColumnValues(valueSource, openFilter) : []}
+        selected={openFilter ? columnFilters[openFilter] : undefined}
+        sort={columnSort}
+        onSort={(dir) => openFilter && setColumnSort({ column: openFilter, dir })}
+        onChange={(next) => {
+          if (!openFilter) return;
+          setColumnFilters((current) => {
+            const copy = { ...current };
+            if (!next) delete copy[openFilter];
+            else copy[openFilter] = next;
+            return copy;
+          });
+        }}
+        onClose={() => setOpenFilter(null)}
+      />
       <Modal visible={adding || Boolean(selected)} transparent animationType="fade" onRequestClose={() => { setAdding(false); setSelected(null); }}>
         <View style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.35)', justifyContent: 'center', padding: 16 }}>
           <ScrollView testID={adding ? 'load-form' : 'delivery-detail'} style={{ maxHeight: '90%', backgroundColor: theme.white, borderRadius: 14 }} contentContainerStyle={{ padding: 14, gap: 8 }}>
@@ -295,6 +403,76 @@ export default function DeliveriesScreen() {
         </View>
       </Modal>
     </View>
+  );
+}
+
+function ColumnFilterMenu({
+  column,
+  label,
+  values,
+  selected,
+  sort,
+  onSort,
+  onChange,
+  onClose,
+}: {
+  column: DeliveryFilterColumn | null;
+  label: string;
+  values: string[];
+  selected?: string[];
+  sort: DeliveryColumnSort | null;
+  onSort: (dir: 'asc' | 'desc') => void;
+  onChange: (next: string[] | null) => void;
+  onClose: () => void;
+}) {
+  const [search, setSearch] = useState('');
+  useEffect(() => { setSearch(''); }, [column]);
+  useEffect(() => {
+    if (!column || Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [column, onClose]);
+  if (!column) return null;
+  const kind = deliveryColumnKind(column);
+  const checked = selected ?? values;
+  const visible = values.filter((value) => !search.trim() || value.toLowerCase().includes(search.trim().toLowerCase()));
+  const sortAsc = kind === 'date' ? 'Oldest → Newest' : kind === 'number' ? 'Low → High' : 'Sort A → Z';
+  const sortDesc = kind === 'date' ? 'Newest → Oldest' : kind === 'number' ? 'High → Low' : 'Sort Z → A';
+  function toggle(value: string) {
+    const next = checked.includes(value) ? checked.filter((item) => item !== value) : [...checked, value];
+    onChange(next.length === values.length ? null : next);
+  }
+  return (
+    <Modal visible transparent animationType="none" onRequestClose={onClose}>
+      <Pressable testID="delivery-filter-backdrop" onPress={onClose} style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.18)', justifyContent: 'center', alignItems: 'center', padding: 16 }}>
+        <Pressable testID={`delivery-filter-menu-${column}`} onPress={() => undefined} style={{ width: '100%', maxWidth: 320, maxHeight: '80%', backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 12, gap: 8 }}>
+          <Text style={{ fontWeight: '800' }}>{label || 'Filter'}</Text>
+          <Pressable testID="delivery-filter-sort-asc" onPress={() => onSort('asc')}><Text style={{ color: sort?.column === column && sort.dir === 'asc' ? theme.blue : theme.ink, fontWeight: '700' }}>{sortAsc}</Text></Pressable>
+          <Pressable testID="delivery-filter-sort-desc" onPress={() => onSort('desc')}><Text style={{ color: sort?.column === column && sort.dir === 'desc' ? theme.blue : theme.ink, fontWeight: '700' }}>{sortDesc}</Text></Pressable>
+          <TextInput testID="delivery-filter-search" value={search} onChangeText={setSearch} placeholder="Search values" placeholderTextColor={theme.muted} style={{ height: 34, borderWidth: 1, borderColor: theme.line, borderRadius: 8, paddingHorizontal: 8 }} />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Chip testID="delivery-filter-select-all" label="Select all" onPress={() => onChange(null)} />
+            <Chip testID="delivery-filter-clear" label="Clear" onPress={() => onChange([])} />
+          </View>
+          <ScrollView style={{ maxHeight: 220 }}>
+            {visible.map((value) => {
+              const on = checked.includes(value);
+              return (
+                <Pressable key={value} testID={`delivery-filter-value-${value}`} onPress={() => toggle(value)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 }}>
+                  <View style={{ width: 16, height: 16, borderWidth: 1, borderColor: theme.blue, borderRadius: 3, backgroundColor: on ? theme.blue : theme.white }} />
+                  <Text style={{ fontSize: 13 }}>{value || BLANK_FILTER}</Text>
+                </Pressable>
+              );
+            })}
+            {!visible.length ? <Text style={{ color: theme.muted }}>No values match.</Text> : null}
+          </ScrollView>
+          <Pressable testID="delivery-filter-close" onPress={onClose}><Text style={{ color: theme.blue, fontWeight: '800' }}>Close</Text></Pressable>
+        </Pressable>
+      </Pressable>
+    </Modal>
   );
 }
 
