@@ -1,7 +1,8 @@
+import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { RainChance } from '@/components/RainChance';
-import { ErrorText, TextField } from '@/components/ui';
+import { Button, ErrorText, TextField } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { loadForecast } from '@/lib/weather';
@@ -30,6 +31,8 @@ const TABS = ['Overview', 'Hours', 'Safety', 'Quality', 'Shipping', 'Daily', 'T&
 
 export function OfficeJob({ jobNumber }: { jobNumber: string }) {
   const { token } = useAuth();
+  const router = useRouter();
+  const [liftPlans, setLiftPlans] = useState<{ id: string; title: string; status: string }[]>([]);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [tab, setTab] = useState<(typeof TABS)[number]>('Overview');
   const [from, setFrom] = useState('2026-10-01');
@@ -42,6 +45,9 @@ export function OfficeJob({ jobNumber }: { jobNumber: string }) {
   useEffect(() => {
     if (!token || !jobNumber) return;
     void api<Detail>(`/api/office/jobs/${jobNumber}`, { token }).then(setDetail).catch((err) => setError(errorText(err)));
+    void api<{ plans: { id: string; title: string; status: string }[] }>(`/api/lift-plans?jobNumber=${encodeURIComponent(jobNumber)}`, { token })
+      .then((data) => setLiftPlans(data.plans))
+      .catch(() => setLiftPlans([]));
     const point = activeJobs().find((job) => job.jobNumber === jobNumber);
     if (!point) {
       setWind('No forecast for this site.');
@@ -70,7 +76,19 @@ export function OfficeJob({ jobNumber }: { jobNumber: string }) {
           </Pressable>
         ))}
       </View>
-      {tab === 'Overview' ? <Overview detail={detail} wind={wind} rain={rain} windReady={windReady} /> : null}
+      {tab === 'Overview' ? (
+        <View style={{ gap: 8 }}>
+          <Overview detail={detail} wind={wind} rain={rain} windReady={windReady} />
+          <Text style={{ fontWeight: '800' }}>Lift plans</Text>
+          {liftPlans.map((plan) => (
+            <Pressable key={plan.id} onPress={() => router.push({ pathname: '/lift-plans', params: { id: plan.id, job: jobNumber } })}>
+              <Text>{plan.title} · {plan.status}</Text>
+            </Pressable>
+          ))}
+          {!liftPlans.length ? <Text style={{ color: theme.muted }}>No lift plans on this job.</Text> : null}
+          <Button testID="job-overview-lift-plans" label="Open lift plans" tone="outline" onPress={() => router.push({ pathname: '/lift-plans', params: { job: jobNumber } })} />
+        </View>
+      ) : null}
       {tab === 'Hours' ? (
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -85,6 +103,14 @@ export function OfficeJob({ jobNumber }: { jobNumber: string }) {
       ) : null}
       {tab === 'Safety' ? (
         <View style={{ gap: 8 }}>
+          <Text style={{ fontWeight: '800' }}>Lift plans</Text>
+          {liftPlans.map((plan) => (
+            <Pressable key={plan.id} testID={`job-lift-${plan.id}`} onPress={() => router.push({ pathname: '/lift-plans', params: { id: plan.id, job: jobNumber } })}>
+              <Text>{plan.title} · {plan.status}</Text>
+            </Pressable>
+          ))}
+          {!liftPlans.length ? <Text style={{ color: theme.muted }}>No lift plans on this job.</Text> : null}
+          <Button testID="job-open-lift-plans" label="Open lift plans" tone="outline" onPress={() => router.push({ pathname: '/lift-plans', params: { job: jobNumber } })} />
           <Text style={{ fontWeight: '800' }}>JHAs</Text>
           {(detail?.jhas ?? []).map((jha) => (
             <Text key={jha.id}>{jha.jhaDate} · {jha.title}{jha.source === 'photo' ? ' · Photo proof' : ''}</Text>

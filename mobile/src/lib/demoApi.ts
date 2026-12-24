@@ -12,6 +12,7 @@ import { FieldHttp, freshField, routeField } from './fieldDemo';
 import { DemoDeliveryHttp, routeDemoDeliveries } from './demoDeliveries';
 import { DemoScheduleHttp, routeDemoSchedule } from './demoSchedule';
 import { DemoImportHttp, routeDemoImport } from './demoImport';
+import { DemoLiftHttp, routeDemoLiftPlans } from './demoLiftPlans';
 import { demoAccess, routeDemoPermissions } from './demoPermissions';
 import { allows } from '../../../shared/permissions';
 import { defaultDeliverySettings, readDeliverySettings } from '../../../shared/delivery';
@@ -1062,6 +1063,8 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     if (schedule) return schedule;
     const imported = routeDemoImport(db, method, path, body, options.token, requireUser);
     if (imported) return imported;
+    const lifts = routeDemoLiftPlans(method, path, url.searchParams, body, options.token, requireUser);
+    if (lifts) return lifts;
     if (path.startsWith('/api/admin/users/') && path.endsWith('/reset-password') && method === 'POST') {
       const actor = requireUser(options.token);
       if (actor.role !== 'admin' || activeView(actor) !== 'admin') throw new DemoHttp(403, 'You do not have access to that.');
@@ -1099,6 +1102,7 @@ function dispatch(db: DemoDb, method: string, url: URL, options: DemoOptions): D
     if (error instanceof DemoDeliveryHttp) throw new DemoHttp(error.status, error.message);
     if (error instanceof DemoScheduleHttp) throw new DemoHttp(error.status, error.message);
     if (error instanceof DemoImportHttp) throw new DemoHttp(error.status, error.message);
+    if (error instanceof DemoLiftHttp) throw new DemoHttp(error.status, error.message);
     throw error;
   }
   if (path.startsWith('/api/backups')) return routeDemoBackups(db, method, path, body, options.token);

@@ -196,6 +196,10 @@ export default function JobScreen() {
           {!talks.length ? <Text style={{ color: theme.muted }}>None yet.</Text> : null}
           <Button label="Open toolbox talks" tone="outline" onPress={() => router.push({ pathname: '/toolbox', params: { job: jobNumber } })} />
         </Section>
+        <Section title="Lift plans">
+          <Text style={{ color: theme.muted }}>Open, review, or export a crane lift plan for this job.</Text>
+          <Button testID="job-lift-plans" label="Open lift plans" tone="outline" onPress={() => router.push({ pathname: '/lift-plans', params: { job: jobNumber } })} />
+        </Section>
         <Section title="JHAs">
           {sortJhasForSignOff(jhas, user.id).map((jha) => {
             const needsSignOff = jhaNeedsSignOff(jha, user.id);

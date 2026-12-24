@@ -33,6 +33,7 @@ const TENANT_TABLES = new Set([
   'user_permissions',
   'backup_settings',
   'backup_runs',
+  'crane_lift_plans',
 ]);
 
 const ALIAS_WORDS = new Set(['set', 'where', 'join', 'left', 'right', 'inner', 'outer', 'on', 'order', 'group', 'limit', 'returning', 'values', 'select', 'as']);
