@@ -225,7 +225,17 @@ export default function LiftPlansScreen() {
             </Pressable>
           ))}
         </View>
-        <CraneScene3D config={config} calcs={calcs} camera={camera} onCamera={setCamera} captureRef={captureRef} />
+        <CraneScene3D
+          config={config}
+          calcs={calcs}
+          camera={camera}
+          onCamera={setCamera}
+          onPhase={(phase) => {
+            const next = PHASES.find(([id]) => id === phase);
+            if (next) patch({ liftPhase: phase, loadHeightFt: next[2], slewDeg: next[3] });
+          }}
+          captureRef={captureRef}
+        />
         <View style={{ backgroundColor: theme.white, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 14, gap: 6 }}>
           <Text style={{ fontWeight: '800' }}>Calculations</Text>
           <Text>Gross load {Math.round(calcs.grossLoadLbs)} lb</Text>
